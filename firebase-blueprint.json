@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "User Profile",
+      "description": "Private customer profile metadata stored per Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Customer display username."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp."
+        }
+      },
+      "required": ["uid", "email", "name", "createdAt", "updatedAt"]
+    },
+    "AdminRegistryDoc": {
+      "title": "Admin Registry",
+      "description": "Authoritative admin membership document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "PublicProductReviewDoc": {
+      "title": "Public Product Review",
+      "description": "Read-only public mirror of admin-approved product reviews (zero PII).",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "rating": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "verifiedPurchase": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Approved"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["productId", "customerName", "rating", "comment", "verifiedPurchase", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Private customer identity document accessible strictly by owner or admin."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRegistryDoc" },
+      "description": "Admin role registry readable only by the matching admin; writes denied from clients."
+    },
+    "/publicReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/PublicProductReviewDoc" },
+      "description": "Publicly readable approved product reviews with zero customer PII."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Barely Junk",
+  "description": "Tasty. Healthy. Barely Junk. Guilt-free roasted makhana chips, namkeen, and wholesome snacks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
