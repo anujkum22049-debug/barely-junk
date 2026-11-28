@@ -79,12 +79,19 @@ export function buildPgPoolConfig(connectionString: string): PoolConfig {
     ssl = false;
   }
 
+  const statementTimeoutMs = Math.max(
+    2000,
+    Number(process.env.DATABASE_STATEMENT_TIMEOUT_MS || '15000')
+  );
+
   return {
     connectionString: trimmed,
     ssl,
     max: Math.max(1, Number(process.env.DATABASE_POOL_MAX || '10')),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 15_000,
+    statement_timeout: statementTimeoutMs,
+    query_timeout: statementTimeoutMs,
   };
 }
 

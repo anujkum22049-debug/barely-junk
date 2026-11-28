@@ -23,6 +23,18 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   isStoreOpen: true,
   closureNotice:
     'We are temporarily paused for restocking. Fresh batches return shortly!',
+  legalEntityName: '',
+  businessAddress: '',
+  gstin: '',
+  fssaiLicense: '',
+  grievanceOfficerName: '',
+  grievanceOfficerEmail: '',
+  gstEnabled: false,
+  gstRatePercent: 0,
+  hsnCode: '',
+  pricesIncludeGst: true,
+  serviceabilityMode: 'all',
+  serviceablePincodesText: '',
 };
 
 export interface StoreSettingsRecord {
@@ -31,6 +43,12 @@ export interface StoreSettingsRecord {
   freeDeliveryThresholdPaise: number;
   handlingFeePaise: number;
   minOrderValuePaise: number;
+  gstEnabled: boolean;
+  gstRateBps: number;
+  hsnCode: string;
+  pricesIncludeGst: boolean;
+  serviceabilityMode: 'all' | 'allowlist' | 'blocklist';
+  serviceablePincodesText: string;
 }
 
 type DbOrTx = Pick<AppDatabase, 'select' | 'insert' | 'update'>;
@@ -55,6 +73,16 @@ export function serializeStoreSettingsRow(
     0,
     row?.minOrderValuePaise ?? rupeesToPaise(DEFAULT_STORE_SETTINGS.minOrderValueRupees)
   );
+  const gstEnabled = Boolean(row?.gstEnabled ?? DEFAULT_STORE_SETTINGS.gstEnabled);
+  const gstRateBps = Math.min(2800, Math.max(0, row?.gstRateBps ?? 0));
+  const hsnCode = row?.hsnCode?.trim() || '';
+  const pricesIncludeGst =
+    row?.pricesIncludeGst ?? Boolean(DEFAULT_STORE_SETTINGS.pricesIncludeGst);
+  const serviceabilityMode: 'all' | 'allowlist' | 'blocklist' =
+    row?.serviceabilityMode === 'allowlist' || row?.serviceabilityMode === 'blocklist'
+      ? row.serviceabilityMode
+      : 'all';
+  const serviceablePincodesText = row?.serviceablePincodesText?.trim() || '';
 
   const settings: StoreSettings = {
     storeName: row?.storeName?.trim() || DEFAULT_STORE_SETTINGS.storeName,
@@ -67,7 +95,11 @@ export function serializeStoreSettingsRow(
     minOrderValueRupees: paiseToRupees(minOrderValuePaise),
     onlineReservationTtlMinutes: Math.min(
       60,
-      Math.max(5, row?.onlineReservationTtlMinutes ?? DEFAULT_STORE_SETTINGS.onlineReservationTtlMinutes)
+      Math.max(
+        5,
+        row?.onlineReservationTtlMinutes ??
+          DEFAULT_STORE_SETTINGS.onlineReservationTtlMinutes
+      )
     ),
     lowStockThreshold: Math.min(
       100,
@@ -75,13 +107,28 @@ export function serializeStoreSettingsRow(
     ),
     estimatedDispatchHours: Math.min(
       168,
-      Math.max(1, row?.estimatedDispatchHours ?? DEFAULT_STORE_SETTINGS.estimatedDispatchHours)
+      Math.max(
+        1,
+        row?.estimatedDispatchHours ?? DEFAULT_STORE_SETTINGS.estimatedDispatchHours
+      )
     ),
     enableOnlinePayment:
       row?.enableOnlinePayment ?? DEFAULT_STORE_SETTINGS.enableOnlinePayment,
     isStoreOpen: row?.isStoreOpen ?? DEFAULT_STORE_SETTINGS.isStoreOpen,
     closureNotice:
       row?.closureNotice?.trim() || DEFAULT_STORE_SETTINGS.closureNotice,
+    legalEntityName: row?.legalEntityName?.trim() || '',
+    businessAddress: row?.businessAddress?.trim() || '',
+    gstin: row?.gstin?.trim() || '',
+    fssaiLicense: row?.fssaiLicense?.trim() || '',
+    grievanceOfficerName: row?.grievanceOfficerName?.trim() || '',
+    grievanceOfficerEmail: row?.grievanceOfficerEmail?.trim() || '',
+    gstEnabled,
+    gstRatePercent: gstRateBps / 100,
+    hsnCode,
+    pricesIncludeGst,
+    serviceabilityMode,
+    serviceablePincodesText,
     updatedAt: row?.updatedAt,
   };
 
@@ -91,6 +138,12 @@ export function serializeStoreSettingsRow(
     freeDeliveryThresholdPaise,
     handlingFeePaise,
     minOrderValuePaise,
+    gstEnabled,
+    gstRateBps,
+    hsnCode,
+    pricesIncludeGst,
+    serviceabilityMode,
+    serviceablePincodesText,
   };
 }
 
@@ -124,5 +177,38 @@ export const updateStoreSettingsSchema = z.object({
   estimatedDispatchHours: z.number().int().min(1).max(168),
   enableOnlinePayment: z.boolean(),
   isStoreOpen: z.boolean(),
-  closureNotice: z.string().trim().min(5).max(300),
+  closureNotice: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .default(DEFAULT_STORE_SETTINGS.closureNotice),
+  legalEntityName: z.string().trim().max(160).optional().default(''),
+  businessAddress: z.string().trim().max(400).optional().default(''),
+  gstin: z.string().trim().max(30).optional().default(''),
+  fssaiLicense: z.string().trim().max(30).optional().default(''),
+  grievanceOfficerName: z.string().trim().max(120).optional().default(''),
+  grievanceOfficerEmail: z
+    .string()
+    .trim()
+    .max(120)
+    .refine((v) => v === '' || z.string().email().safeParse(v).success, {
+      message: 'Enter a valid grievance officer email.',
+    })
+    .optional()
+    .default(''),
+  gstEnabled: z.boolean().optional().default(false),
+  gstRatePercent: z.number().min(0).max(28).optional().default(0),
+  hsnCode: z.string().trim().max(20).optional().default(''),
+  pricesIncludeGst: z.boolean().optional().default(true),
+  serviceabilityMode: z.enum(['all', 'allowlist', 'blocklist']).optional().default('all'),
+  serviceablePincodesText: z.string().trim().max(4000).optional().default(''),
+}).superRefine((val, ctx) => {
+  if (!val.isStoreOpen && val.closureNotice.trim().length < 5) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['closureNotice'],
+      message: 'Store paused notice must be at least 5 characters when store is closed.',
+    });
+  }
 });

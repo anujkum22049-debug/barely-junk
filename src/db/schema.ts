@@ -57,7 +57,10 @@ export const emailOtps = pgTable(
     expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
-  (table) => [index('idx_email_otps_email').on(table.email)]
+  (table) => [
+    index('idx_email_otps_email').on(table.email),
+    index('idx_email_otps_expires_at').on(table.expiresAt),
+  ]
 );
 
 // 4. addresses
@@ -146,9 +149,17 @@ export const orders = pgTable(
     subtotalPaise: integer('subtotal_paise').notNull(),
     deliveryFeePaise: integer('delivery_fee_paise').notNull(),
     handlingFeePaise: integer('handling_fee_paise').notNull(),
+    taxPaise: integer('tax_paise').notNull().default(0),
+    gstRateBps: integer('gst_rate_bps').notNull().default(0),
+    hsnCode: text('hsn_code').notNull().default(''),
+    gstMode: text('gst_mode').notNull().default('disabled'), // 'disabled' | 'inclusive' | 'exclusive'
     totalPaise: integer('total_paise').notNull(),
     currency: text('currency').notNull().default('INR'),
     shippingAddressJson: text('shipping_address_json').notNull(),
+    trackingCourier: text('tracking_courier'),
+    trackingNumber: text('tracking_number'),
+    trackingUrl: text('tracking_url'),
+    dispatchedAt: text('dispatched_at'),
     placedAt: text('placed_at').notNull(),
     completedAt: text('completed_at'),
     cancelledAt: text('cancelled_at'),
@@ -357,9 +368,44 @@ export const storeSettings = pgTable('store_settings', {
   closureNotice: text('closure_notice')
     .notNull()
     .default('We are temporarily paused for restocking. Fresh batches return shortly!'),
+  legalEntityName: text('legal_entity_name').notNull().default(''),
+  businessAddress: text('business_address').notNull().default(''),
+  gstin: text('gstin').notNull().default(''),
+  fssaiLicense: text('fssai_license').notNull().default(''),
+  grievanceOfficerName: text('grievance_officer_name').notNull().default(''),
+  grievanceOfficerEmail: text('grievance_officer_email').notNull().default(''),
+  gstEnabled: boolean('gst_enabled').notNull().default(false),
+  gstRateBps: integer('gst_rate_bps').notNull().default(0),
+  hsnCode: text('hsn_code').notNull().default(''),
+  pricesIncludeGst: boolean('prices_include_gst').notNull().default(true),
+  serviceabilityMode: text('serviceability_mode').notNull().default('all'),
+  serviceablePincodesText: text('serviceable_pincodes_text').notNull().default(''),
   updatedByEmail: text('updated_by_email'),
   updatedAt: text('updated_at').notNull(),
 });
+
+// 16. rate_limits (DB-backed multi-instance sliding window counters)
+export const rateLimits = pgTable(
+  'rate_limits',
+  {
+    key: text('key').primaryKey(),
+    count: integer('count').notNull(),
+    resetAtMs: bigint('reset_at_ms', { mode: 'number' }).notNull(),
+  },
+  (table) => [index('idx_rate_limits_reset_at').on(table.resetAtMs)]
+);
+
+// 17. operation_locks (DB-backed short-lived distributed mutex locks for refund/cancel safety)
+export const operationLocks = pgTable(
+  'operation_locks',
+  {
+    lockKey: text('lock_key').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    expiresAtMs: bigint('expires_at_ms', { mode: 'number' }).notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('idx_operation_locks_expires_at').on(table.expiresAtMs)]
+);
 
 // ---------------------------------------------------------------------------
 // Drizzle Relational Definitions (All 14 Tables)

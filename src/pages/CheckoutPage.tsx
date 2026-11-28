@@ -33,6 +33,7 @@ import {
 import { Address, PaymentMethod } from '../types';
 import { formatAddressStreet, formatFullAddress, isValidAddress } from '../utils/address';
 import { getPackPricing, resolveProductById } from '../utils/catalog';
+import { checkPincodeServiceability } from '../utils/commerceRules';
 import { detectBrowserLiveLocation } from '../utils/geolocation';
 
 type CheckoutStep = 'address' | 'summary' | 'payment';
@@ -72,6 +73,7 @@ export const CheckoutPage: React.FC = () => {
     cart,
     itemCount,
     subtotal,
+    tax,
     deliveryFee,
     handlingFee,
     total,
@@ -159,13 +161,31 @@ export const CheckoutPage: React.FC = () => {
     };
   }, []);
 
+  const pincodeStatus = useMemo(() => {
+    if (!selectedAddress || !hasValidSelectedAddress) {
+      return { serviceable: true as const };
+    }
+    return checkPincodeServiceability(selectedAddress.pincode, {
+      mode: storeSettings.serviceabilityMode,
+      pincodesText: storeSettings.serviceablePincodesText,
+    });
+  }, [
+    hasValidSelectedAddress,
+    selectedAddress,
+    storeSettings.serviceabilityMode,
+    storeSettings.serviceablePincodesText,
+  ]);
+
   const isBelowMinOrder =
     storeSettings.minOrderValueRupees > 0 &&
     subtotal < storeSettings.minOrderValueRupees;
   const onlineCheckoutReady =
     storeSettings.enableOnlinePayment && razorpayConfigured;
   const checkoutBlockedByStore =
-    !storeSettings.isStoreOpen || isBelowMinOrder || !onlineCheckoutReady;
+    !storeSettings.isStoreOpen ||
+    isBelowMinOrder ||
+    !onlineCheckoutReady ||
+    !pincodeStatus.serviceable;
 
   if (cart.length === 0) {
     return (
@@ -301,6 +321,10 @@ export const CheckoutPage: React.FC = () => {
       showToast('Please select or add a valid delivery address');
       return;
     }
+    if (!pincodeStatus.serviceable) {
+      showToast(pincodeStatus.reason || 'Selected pincode is not serviceable.');
+      return;
+    }
     setStep('summary');
   };
 
@@ -308,6 +332,11 @@ export const CheckoutPage: React.FC = () => {
     if (!hasValidSelectedAddress) {
       setStep('address');
       showToast('Please select a valid delivery address');
+      return;
+    }
+    if (!pincodeStatus.serviceable) {
+      setStep('address');
+      showToast(pincodeStatus.reason || 'Selected pincode is not serviceable.');
       return;
     }
     setStep('payment');
@@ -774,12 +803,26 @@ export const CheckoutPage: React.FC = () => {
               </div>
             )}
 
+            {/* Pincode Serviceability Warning for Selected Address */}
+            {!isNewCustomer && formMode === 'none' && hasValidSelectedAddress && !pincodeStatus.serviceable && (
+              <div
+                role="alert"
+                className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-800 flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Pincode Not Serviceable</p>
+                  <p className="mt-0.5">{pincodeStatus.reason}</p>
+                </div>
+              </div>
+            )}
+
             {/* Continue Button for Returning Customers */}
             {!isNewCustomer && formMode === 'none' && (
               <div className="pt-1 flex justify-end">
                 <button
                   type="button"
-                  disabled={!hasValidSelectedAddress}
+                  disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
                   onClick={handleContinueFromSavedList}
                   className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
@@ -824,6 +867,17 @@ export const CheckoutPage: React.FC = () => {
                   ₹{handlingFee}
                 </span>
               </div>
+              {storeSettings.gstEnabled && (storeSettings.gstRatePercent ?? 0) > 0 && (
+                <div className="flex items-center justify-between text-neutral-600">
+                  <span>
+                    GST ({storeSettings.gstRatePercent}%
+                    {storeSettings.pricesIncludeGst !== false ? ' incl.' : ''})
+                  </span>
+                  <span className="font-semibold text-neutral-950 tabular-nums">
+                    ₹{tax}
+                  </span>
+                </div>
+              )}
               <div className="pt-3 border-t border-[#EAE6DC] flex items-center justify-between">
                 <span className="font-display text-base font-bold text-[#1D3F1E]">
                   Grand Total
@@ -979,6 +1033,17 @@ export const CheckoutPage: React.FC = () => {
                   ₹{handlingFee}
                 </span>
               </div>
+              {storeSettings.gstEnabled && (storeSettings.gstRatePercent ?? 0) > 0 && (
+                <div className="flex items-center justify-between text-neutral-600">
+                  <span>
+                    GST ({storeSettings.gstRatePercent}%
+                    {storeSettings.pricesIncludeGst !== false ? ' incl.' : ''})
+                  </span>
+                  <span className="font-semibold text-neutral-950 tabular-nums">
+                    ₹{tax}
+                  </span>
+                </div>
+              )}
               <div className="pt-3 border-t border-[#EAE6DC] flex items-center justify-between">
                 <span className="font-display text-base font-bold text-[#1D3F1E]">
                   Total Payable
@@ -991,7 +1056,7 @@ export const CheckoutPage: React.FC = () => {
 
             <button
               type="button"
-              disabled={!hasValidSelectedAddress}
+              disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
               onClick={handleProceedToPayment}
               className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
@@ -1207,6 +1272,17 @@ export const CheckoutPage: React.FC = () => {
                   ₹{handlingFee}
                 </span>
               </div>
+              {storeSettings.gstEnabled && (storeSettings.gstRatePercent ?? 0) > 0 && (
+                <div className="flex items-center justify-between text-neutral-600">
+                  <span>
+                    GST ({storeSettings.gstRatePercent}%
+                    {storeSettings.pricesIncludeGst !== false ? ' incl.' : ''})
+                  </span>
+                  <span className="font-semibold text-neutral-950 tabular-nums">
+                    ₹{tax}
+                  </span>
+                </div>
+              )}
               <div className="pt-3 border-t border-[#EAE6DC] flex items-center justify-between">
                 <span className="font-display text-base font-bold text-[#1D3F1E]">
                   Total Payable

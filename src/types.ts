@@ -11,6 +11,10 @@ export type PageRoute =
   | 'addresses'
   | 'reviews'
   | 'support'
+  | 'privacy-policy'
+  | 'terms'
+  | 'refund-policy'
+  | 'shipping-policy'
   | 'account'
   | 'admin';
 
@@ -175,6 +179,10 @@ export interface Order {
   stockShortage?: OrderStockShortageItem[];
   items: OrderItemSnapshot[];
   subtotal: number;
+  tax?: number;
+  gstRatePercent?: number;
+  hsnCode?: string;
+  gstMode?: 'disabled' | 'inclusive' | 'exclusive';
   deliveryFee: number;
   handlingFee?: number;
   total: number;
@@ -183,6 +191,10 @@ export interface Order {
   paymentMethod: OrderPaymentMethod;
   paymentStatus?: PaymentStatus;
   payment?: PaymentInfo;
+  trackingCourier?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+  dispatchedAt?: string;
   isDemoOrder?: boolean;
 }
 
@@ -264,6 +276,18 @@ export interface StoreSettings {
   enableOnlinePayment: boolean;
   isStoreOpen: boolean;
   closureNotice: string;
+  legalEntityName?: string;
+  businessAddress?: string;
+  gstin?: string;
+  fssaiLicense?: string;
+  grievanceOfficerName?: string;
+  grievanceOfficerEmail?: string;
+  gstEnabled?: boolean;
+  gstRatePercent?: number;
+  hsnCode?: string;
+  pricesIncludeGst?: boolean;
+  serviceabilityMode?: 'all' | 'allowlist' | 'blocklist';
+  serviceablePincodesText?: string;
   updatedAt?: string;
 }
 
@@ -359,4 +383,11 @@ export interface AdminRefundLogEntry {
 export interface AdminRefundOrderSummary {
   order: Order;
   history: AdminRefundLogEntry[];
+}
+
+export interface AdminPaginationMeta {
+  page: number;
+  limit: number;
+  totalCount: number;
+  totalPages: number;
 }

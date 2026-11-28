@@ -25,6 +25,7 @@ export const CartContent: React.FC<CartContentProps> = ({ mode, onClose }) => {
     storeSettings,
     cart,
     subtotal,
+    tax,
     deliveryFee,
     handlingFee,
     total,
@@ -264,6 +265,18 @@ export const CartContent: React.FC<CartContentProps> = ({ mode, onClose }) => {
                   ₹{handlingFee}
                 </span>
               </div>
+
+              {storeSettings.gstEnabled && (storeSettings.gstRatePercent ?? 0) > 0 && (
+                <div className="flex items-center justify-between text-xs sm:text-sm text-neutral-700">
+                  <span>
+                    GST ({storeSettings.gstRatePercent}%
+                    {storeSettings.pricesIncludeGst !== false ? ' incl.' : ''})
+                  </span>
+                  <span className="font-semibold text-neutral-950 tabular-nums">
+                    ₹{tax}
+                  </span>
+                </div>
+              )}
 
               {deliveryFee > 0 && storeSettings.freeDeliveryThresholdRupees > subtotal && (
                 <p className="text-[11px] text-[#3a6b35] font-medium pt-0.5 tabular-nums">

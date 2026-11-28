@@ -21,6 +21,14 @@ import {
   isOriginAllowed,
   logStartupReadinessWarnings,
 } from './src/server/config.ts';
+import {
+  logError,
+  logInfo,
+  logWarn,
+  requestLoggingMiddleware,
+  type RequestWithId,
+} from './src/server/logger.ts';
+import { runSafeMaintenanceCleanup } from './src/server/maintenance.ts';
 import { injectSeoIntoHtml, resolveServerRouteSeo } from './src/server/seoHtml.ts';
 import adminRoutes from './src/server/routes/adminRoutes.ts';
 import authRoutes from './src/server/routes/authRoutes.ts';
@@ -50,7 +58,7 @@ function escapeXml(value: string): string {
 }
 
 const STATIC_ASSET_EXTENSION_RE =
-  /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|json|txt|xml|woff2?|ttf|eot)$/i;
+  /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|json|webmanifest|txt|xml|woff2?|ttf|eot)$/i;
 
 async function readHtmlTemplate(preferDist: boolean): Promise<string> {
   if (preferDist) {
@@ -80,11 +88,15 @@ async function sendSeoHtmlResponse(
 
 function globalErrorHandler(
   err: Error,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction
 ) {
-  console.error('Unhandled server error:', err);
+  logError('http.unhandled_error', err, {
+    requestId: (req as RequestWithId).requestId,
+    method: req.method,
+    path: req.path,
+  });
   if (res.headersSent) return;
   if (err instanceof DatabaseNotConfiguredError) {
     res.status(503).json({
@@ -106,15 +118,65 @@ export interface CreateAppOptions {
 
 export function createApp(options: CreateAppOptions = {}) {
   const secret = getSessionSecret();
+  const isProdRuntime = process.env.NODE_ENV === 'production';
   const app = express();
 
   app.set('trust proxy', 1);
 
-  // Security headers compatible with iframe embedding and Firebase Google Sign-In popup
+  app.use(requestLoggingMiddleware);
+
+  // Security headers with explicit CSP compatible with Razorpay checkout & Firebase Google popup auth
   app.use(
     helmet({
-      contentSecurityPolicy: false,
-      frameguard: false,
+      contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://checkout.razorpay.com',
+            'https://apis.google.com',
+            'https://www.gstatic.com',
+          ],
+          styleSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://fonts.googleapis.com',
+          ],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          connectSrc: [
+            "'self'",
+            'https://api.razorpay.com',
+            'https://checkout.razorpay.com',
+            'https://lumberjack.razorpay.com',
+            'https://*.googleapis.com',
+            'https://*.firebaseapp.com',
+            'https://identitytoolkit.googleapis.com',
+            'https://securetoken.googleapis.com',
+            'https://accounts.google.com',
+          ],
+          frameSrc: [
+            "'self'",
+            'https://api.razorpay.com',
+            'https://checkout.razorpay.com',
+            'https://*.firebaseapp.com',
+            'https://accounts.google.com',
+          ],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: [
+            "'self'",
+            'https://api.razorpay.com',
+            'https://checkout.razorpay.com',
+          ],
+          frameAncestors: isProdRuntime
+            ? ["'self'"]
+            : ["'self'", 'https://aistudio.google.com', 'https://*.googleusercontent.com'],
+        },
+      },
+      frameguard: isProdRuntime ? { action: 'sameorigin' } : false,
       crossOriginEmbedderPolicy: false,
       crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     })
@@ -126,6 +188,15 @@ export function createApp(options: CreateAppOptions = {}) {
     express.raw({ type: 'application/json', limit: '512kb' }),
     razorpayWebhookHandler
   );
+
+  // DB-independent liveness check for AWS ALB / target group health checks
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      service: 'barely-junk',
+      uptimeSeconds: Math.round(process.uptime()),
+    });
+  });
 
   // Dynamic Search Engine Crawling Endpoints (override static fallback with live domain & DB products)
   app.get('/robots.txt', (req, res) => {
@@ -166,6 +237,10 @@ export function createApp(options: CreateAppOptions = {}) {
     addEntry('/', 'weekly', '1.0');
     addEntry('/shop', 'daily', '0.9');
     addEntry('/support', 'monthly', '0.6');
+    addEntry('/privacy-policy', 'monthly', '0.5');
+    addEntry('/terms', 'monthly', '0.5');
+    addEntry('/refund-policy', 'monthly', '0.5');
+    addEntry('/shipping-policy', 'monthly', '0.5');
 
     let catalogItems: Array<{ slug: string; category: string; updatedAt?: string }> =
       SEO_STATIC_PRODUCTS.map((p) => ({ slug: p.slug, category: p.category }));
@@ -184,7 +259,9 @@ export function createApp(options: CreateAppOptions = {}) {
           catalogItems = dbProducts;
         }
       } catch (err) {
-        console.warn('[sitemap] Falling back to static catalog:', err);
+        logWarn('sitemap.catalog_fallback', {
+          message: err instanceof Error ? err.message : 'Unable to query catalog for sitemap',
+        });
       }
     }
 
@@ -284,7 +361,7 @@ export function createApp(options: CreateAppOptions = {}) {
 
   // Require DATABASE_URL for data-backed API endpoints
   app.use('/api', (req, res, next) => {
-    if (req.path === '/health') {
+    if (req.path === '/health' || req.path === '/geocode/reverse') {
       next();
       return;
     }
@@ -313,7 +390,16 @@ export function createApp(options: CreateAppOptions = {}) {
     const isProd = process.env.NODE_ENV === 'production';
     if (isProd) {
       const distDir = path.resolve(process.cwd(), 'dist');
-      app.use(express.static(distDir, { index: false }));
+      app.use(
+        express.static(distDir, {
+          index: false,
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith(`${path.sep}sw.js`)) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
     }
 
     app.get('*', async (req, res, next) => {
@@ -347,9 +433,10 @@ export async function startServer() {
   if (dbConfigured) {
     await seedDatabaseIfEmpty();
   } else {
-    console.warn(
-      '[db] DATABASE_URL is not configured yet. PostgreSQL migrations and API data routes await DATABASE_URL.'
-    );
+    logWarn('db.not_configured', {
+      message:
+        'DATABASE_URL is not configured yet. PostgreSQL migrations and API data routes await DATABASE_URL.',
+    });
   }
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -387,26 +474,53 @@ export async function startServer() {
   }
 
   let expiryTimer: ReturnType<typeof setInterval> | null = null;
+  let maintenanceTimer: ReturnType<typeof setInterval> | null = null;
   if (dbConfigured) {
     void runOnlineCheckoutExpirySweepNow().catch((err) => {
-      console.warn('[expiry-sweep] Initial startup sweep warning:', err);
+      logWarn('expiry_sweep.startup_failed', {
+        message: err instanceof Error ? err.message : 'Sweep warning',
+      });
     });
     expiryTimer = setInterval(() => {
       void runOnlineCheckoutExpirySweepNow().catch((err) => {
-        console.warn('[expiry-sweep] Scheduled sweep warning:', err);
+        logWarn('expiry_sweep.scheduled_failed', {
+          message: err instanceof Error ? err.message : 'Sweep warning',
+        });
       });
     }, 2 * 60 * 1000);
     expiryTimer.unref();
+
+    void runSafeMaintenanceCleanup().catch((err) => {
+      logWarn('maintenance.startup_failed', {
+        message: err instanceof Error ? err.message : 'Cleanup warning',
+      });
+    });
+    maintenanceTimer = setInterval(() => {
+      void runSafeMaintenanceCleanup().catch((err) => {
+        logWarn('maintenance.scheduled_failed', {
+          message: err instanceof Error ? err.message : 'Cleanup warning',
+        });
+      });
+    }, 30 * 60 * 1000);
+    maintenanceTimer.unref();
   }
 
   const server = app.listen(port, '0.0.0.0', () => {
-    console.log(`Barely Junk full-stack server running on http://0.0.0.0:${port}`);
+    logInfo('server.started', {
+      port,
+      nodeEnv: process.env.NODE_ENV || 'development',
+      dbConfigured,
+    });
   });
 
   const shutdown = () => {
     if (expiryTimer) {
       clearInterval(expiryTimer);
       expiryTimer = null;
+    }
+    if (maintenanceTimer) {
+      clearInterval(maintenanceTimer);
+      maintenanceTimer = null;
     }
     const forceTimer = setTimeout(() => {
       process.exit(0);
@@ -428,7 +542,7 @@ if (
   process.env.NODE_TEST_CONTEXT === undefined
 ) {
   startServer().catch((err) => {
-    console.error('Fatal server startup error:', err);
+    logError('server.fatal_startup_error', err);
     process.exit(1);
   });
 }

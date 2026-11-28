@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Barely Junk icon">
+  <rect width="512" height="512" rx="112" fill="#1D3F1E" />
+  <circle cx="256" cy="256" r="188" fill="#FBF9F4" />
+  <text
+    x="256"
+    y="295"
+    text-anchor="middle"
+    font-family="Plus Jakarta Sans, Inter, system-ui, sans-serif"
+    font-size="168"
+    font-weight="800"
+    letter-spacing="-6"
+    fill="#1D3F1E"
+  >
+    BJ
+  </text>
+  <path
+    d="M342 126c18-16 44-18 58-4-12 18-32 32-56 32-8-10-8-20-2-28z"
+    fill="#3A6B35"
+  />
+</svg>

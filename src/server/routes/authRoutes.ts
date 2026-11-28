@@ -1,19 +1,22 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import { getConfiguredAdminEmails } from '../../db/seed.ts';
 import { emailOtps, sessions, users } from '../../db/schema.ts';
-import { adminAuth } from '../../lib/firebase-admin.ts';
+import { verifyFirebaseIdToken } from '../../lib/firebase-admin.ts';
 import { getSessionSecret, sendOtpEmail } from '../config.ts';
+import { createDbRateLimitMiddleware } from '../dbRateLimitAndLocks.ts';
+import { logError } from '../logger.ts';
 import {
   type AuthRequest,
   clearSessionCookie,
+  hashSecretToken,
   issueUserSession,
   optionalAuth,
   requireAuth,
+  SESSION_COOKIE_NAME,
 } from '../middleware/auth.ts';
 import { serializeUser } from '../serializers.ts';
 
@@ -23,26 +26,25 @@ const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 
-const otpRequestLimiter = rateLimit({
+const otpRequestLimiter = createDbRateLimitMiddleware({
+  prefix: 'auth_otp_req',
   windowMs: 15 * 60 * 1000,
   max: 12,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    code: 'RATE_LIMITED',
-    message: 'Too many OTP requests. Please wait a few minutes before retrying.',
+  code: 'RATE_LIMITED',
+  message: 'Too many OTP requests. Please wait a few minutes before retrying.',
+  keyGenerator: (req) => {
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    return `${req.ip || 'unknown'}:${email}`;
   },
 });
 
-const otpVerifyLimiter = rateLimit({
+const otpVerifyLimiter = createDbRateLimitMiddleware({
+  prefix: 'auth_otp_verify',
   windowMs: 15 * 60 * 1000,
   max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    code: 'RATE_LIMITED',
-    message: 'Too many verification attempts. Please request a fresh code.',
-  },
+  code: 'RATE_LIMITED',
+  message: 'Too many verification attempts. Please request a fresh code.',
 });
 
 function hashOtpCode(email: string, code: string): string {
@@ -137,7 +139,7 @@ router.post('/otp/request', otpRequestLimiter, async (req, res, next) => {
         purpose,
       });
     } catch (error) {
-      console.error('OTP email delivery error:', error);
+      logError('auth.otp_email_delivery_failed', error);
       res.status(503).json({
         code: 'OTP_DELIVERY_FAILED',
         message:
@@ -395,7 +397,7 @@ router.post('/google', otpVerifyLimiter, async (req, res) => {
   }
 
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
+    const decoded = await verifyFirebaseIdToken(idToken);
     const normalizedEmail = decoded.email?.trim().toLowerCase();
 
     if (!normalizedEmail || decoded.email_verified !== true) {
@@ -496,7 +498,7 @@ router.post('/google', otpVerifyLimiter, async (req, res) => {
           : `Account created with Google (${outcome.user.email}).`,
     });
   } catch (error) {
-    console.error('Google token verification failed:', error);
+    logError('auth.google_token_verification_failed', error);
     res.status(401).json({
       code: 'INVALID_GOOGLE_TOKEN',
       message: 'Unable to verify Google Sign-In credentials. Please try again.',
@@ -517,11 +519,21 @@ router.get('/me', optionalAuth, (req: AuthRequest, res) => {
 
 router.post('/logout', optionalAuth, async (req: AuthRequest, res, next) => {
   try {
+    const nowMs = Date.now();
     if (req.auth?.sessionId) {
       await db
         .update(sessions)
-        .set({ revokedAt: Date.now() })
+        .set({ revokedAt: nowMs })
         .where(eq(sessions.id, req.auth.sessionId));
+    } else {
+      const rawCookie = (req.signedCookies?.[SESSION_COOKIE_NAME] as string | undefined)?.trim();
+      if (rawCookie) {
+        const tokenHash = hashSecretToken(rawCookie);
+        await db
+          .update(sessions)
+          .set({ revokedAt: nowMs })
+          .where(and(eq(sessions.tokenHash, tokenHash), isNull(sessions.revokedAt)));
+      }
     }
     clearSessionCookie(res);
     res.json({ ok: true });

@@ -129,9 +129,24 @@ export function isSmtpConfigured(): boolean {
 export function logStartupReadinessWarnings(): void {
   if (!isProductionEnv()) return;
 
+  if (!process.env.ADMIN_EMAILS?.trim()) {
+    console.warn(
+      '[startup] ADMIN_EMAILS is not configured in production; Admin Panel access will remain forbidden for all accounts.'
+    );
+  }
+  const hasFirebaseCreds = Boolean(
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() ||
+      (process.env.FIREBASE_CLIENT_EMAIL?.trim() && process.env.FIREBASE_PRIVATE_KEY?.trim()) ||
+      process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim()
+  );
+  if (!hasFirebaseCreds) {
+    console.warn(
+      '[startup] Firebase Admin service account credentials are not configured; ID token revocation checking is disabled.'
+    );
+  }
   if (!isSmtpConfigured()) {
     console.warn(
-      '[startup] SMTP credentials are not configured in production; Email OTP requests will return 503.'
+      '[startup] SMTP credentials are not configured in production; Email OTP and order emails will fail.'
     );
   }
   const rzp = getRazorpayServerConfig();
@@ -145,6 +160,52 @@ export function logStartupReadinessWarnings(): void {
       '[startup] RAZORPAY_WEBHOOK_SECRET is not configured in production; webhook endpoint will return 503.'
     );
   }
+}
+
+export function escapeEmailHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function sanitizeHeaderText(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
+export function buildOtpEmailContent(params: {
+  code: string;
+  username?: string;
+  purpose: 'signin' | 'signup';
+}): { subject: string; text: string; html: string } {
+  const cleanName = params.username ? sanitizeHeaderText(params.username) : '';
+  const greetingText = cleanName ? `Hi ${cleanName},` : 'Hello,';
+  const greetingHtml = cleanName ? `Hi ${escapeEmailHtml(cleanName)},` : 'Hello,';
+  const actionText =
+    params.purpose === 'signup'
+      ? 'completing your Barely Junk account registration'
+      : 'signing in to your Barely Junk account';
+  const safeCode = escapeEmailHtml(params.code);
+
+  return {
+    subject: `Your Barely Junk Verification Code: ${sanitizeHeaderText(params.code)}`,
+    text: `${greetingText}\n\nYour 6-digit verification code for ${actionText} is: ${params.code}\n\nThis code expires in 10 minutes. Never share this code with anyone.\n\n— Barely Junk`,
+    html: `
+      <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#FBF9F4; padding:24px; color:#1D3F1E;">
+        <div style="max-width:480px; margin:0 auto; background:#FFFFFF; border:1px solid #EAE5D9; border-radius:16px; padding:28px;">
+          <h2 style="margin:0 0 12px; color:#1D3F1E;">Barely Junk</h2>
+          <p style="margin:0 0 16px; color:#374151; font-size:14px;">${greetingHtml}</p>
+          <p style="margin:0 0 18px; color:#374151; font-size:14px;">Use this verification code for ${escapeEmailHtml(actionText)}:</p>
+          <div style="background:#F6F3EA; border:1px solid #EAE5D9; border-radius:12px; padding:16px; text-align:center; font-size:28px; font-weight:800; letter-spacing:8px; color:#1D3F1E;">
+            ${safeCode}
+          </div>
+          <p style="margin:18px 0 0; color:#6B7280; font-size:12px;">Valid for 10 minutes. If you did not request this code, you can ignore this email.</p>
+        </div>
+      </div>
+    `,
+  };
 }
 
 export async function sendOtpEmail(params: {
@@ -169,30 +230,14 @@ export async function sendOtpEmail(params: {
       },
     });
 
-    const greeting = username ? `Hi ${username},` : 'Hello,';
-    const actionText =
-      purpose === 'signup'
-        ? 'completing your Barely Junk account registration'
-        : 'signing in to your Barely Junk account';
+    const content = buildOtpEmailContent({ code, username, purpose });
 
     await transporter.sendMail({
       from: process.env.SMTP_FROM?.trim() || 'Barely Junk <no-reply@barelyjunk.in>',
       to,
-      subject: `Your Barely Junk Verification Code: ${code}`,
-      text: `${greeting}\n\nYour 6-digit verification code for ${actionText} is: ${code}\n\nThis code expires in 10 minutes. Never share this code with anyone.\n\n— Barely Junk`,
-      html: `
-        <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#FBF9F4; padding:24px; color:#1D3F1E;">
-          <div style="max-width:480px; margin:0 auto; background:#FFFFFF; border:1px solid #EAE5D9; border-radius:16px; padding:28px;">
-            <h2 style="margin:0 0 12px; color:#1D3F1E;">Barely Junk</h2>
-            <p style="margin:0 0 16px; color:#374151; font-size:14px;">${greeting}</p>
-            <p style="margin:0 0 18px; color:#374151; font-size:14px;">Use this verification code for ${actionText}:</p>
-            <div style="background:#F6F3EA; border:1px solid #EAE5D9; border-radius:12px; padding:16px; text-align:center; font-size:28px; font-weight:800; letter-spacing:8px; color:#1D3F1E;">
-              ${code}
-            </div>
-            <p style="margin:18px 0 0; color:#6B7280; font-size:12px;">Valid for 10 minutes. If you did not request this code, you can ignore this email.</p>
-          </div>
-        </div>
-      `,
+      subject: content.subject,
+      text: content.text,
+      html: content.html,
     });
 
     return { deliveredVia: 'smtp' };

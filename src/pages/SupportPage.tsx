@@ -117,6 +117,31 @@ export const SupportPage: React.FC = () => {
           })}
         </div>
       </section>
+
+      {/* Store Policies & Legal Disclosures */}
+      <section className="mt-6 bg-white rounded-2xl border border-[#EAE5D9] p-6">
+        <h2 className="font-display text-lg font-bold text-[#1D3F1E] mb-3">
+          Store Policies &amp; Legal Disclosures
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            { route: 'privacy-policy' as const, label: 'Privacy Policy', desc: 'Data collection & cookies' },
+            { route: 'terms' as const, label: 'Terms & Conditions', desc: 'Storefront usage & orders' },
+            { route: 'refund-policy' as const, label: 'Refund & Cancellation', desc: 'Pre-dispatch cancel & refunds' },
+            { route: 'shipping-policy' as const, label: 'Shipping & Delivery', desc: 'Dispatch SLA & tracking' },
+          ].map((item) => (
+            <button
+              key={item.route}
+              type="button"
+              onClick={() => navigate(item.route)}
+              className="rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] p-3.5 text-left transition-colors cursor-pointer"
+            >
+              <p className="font-display text-xs font-bold text-[#1D3F1E]">{item.label}</p>
+              <p className="text-[11px] text-neutral-600 mt-0.5">{item.desc}</p>
+            </button>
+          ))}
+        </div>
+      </section>
     </div>
   );
 };

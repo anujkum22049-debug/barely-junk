@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -58,6 +58,7 @@ import {
   AdminCustomerSummary,
   AdminInventoryVariantItem,
   AdminOverviewMetrics,
+  AdminPaginationMeta,
   AdminRefundOrderSummary,
   DietaryTag,
   NutritionRow,
@@ -269,15 +270,24 @@ export const AdminPage: React.FC = () => {
   const [storeSettingsDraft, setStoreSettingsDraft] = useState<StoreSettings | null>(null);
   const [razorpayConfigured, setRazorpayConfigured] = useState<boolean>(false);
 
-  // Orders filter, search & cancellation state
+  // Orders filter, search, pagination & cancellation state
   const [orderFilter, setOrderFilter] = useState<'All' | OrderStatus | 'Shortages'>('All');
   const [orderSearch, setOrderSearch] = useState('');
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [ordersPagination, setOrdersPagination] = useState<AdminPaginationMeta | null>(null);
+  const [ordersPageLoading, setOrdersPageLoading] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [cancelOrderId, setCancelOrderId] = useState<string | null>(null);
   const [cancelReasonInput, setCancelReasonInput] = useState('');
   const [cancelRefundRemaining, setCancelRefundRemaining] = useState(true);
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [trackingDrafts, setTrackingDrafts] = useState<
+    Record<
+      string,
+      { trackingCourier: string; trackingNumber: string; trackingUrl: string }
+    >
+  >({});
 
   // Inventory filter, search & per-variant draft state
   const [inventoryFilter, setInventoryFilter] = useState<
@@ -290,9 +300,12 @@ export const AdminPage: React.FC = () => {
   );
   const [busyVariantId, setBusyVariantId] = useState<string | null>(null);
 
-  // Refund filter & inline 2-step confirmation state
+  // Refund filter, pagination & inline 2-step confirmation state
   const [refundFilter, setRefundFilter] = useState<'All' | 'Refundable' | 'Refunded'>('All');
   const [refundSearch, setRefundSearch] = useState('');
+  const [refundsPage, setRefundsPage] = useState(1);
+  const [refundsPagination, setRefundsPagination] = useState<AdminPaginationMeta | null>(null);
+  const [refundsPageLoading, setRefundsPageLoading] = useState(false);
   const [refundOrderId, setRefundOrderId] = useState<string | null>(null);
   const [refundAmountInput, setRefundAmountInput] = useState('');
   const [refundReasonInput, setRefundReasonInput] = useState('');
@@ -336,11 +349,14 @@ export const AdminPage: React.FC = () => {
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [busyReviewId, setBusyReviewId] = useState<string | null>(null);
 
-  // Customer directory & order history drawer state
+  // Customer directory, pagination & order history drawer state
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerFilter, setCustomerFilter] = useState<
     'All' | 'PaidOrders' | 'NoOrders' | 'CustomersOnly' | 'Admins'
   >('All');
+  const [customersPage, setCustomersPage] = useState(1);
+  const [customersPagination, setCustomersPagination] = useState<AdminPaginationMeta | null>(null);
+  const [customersPageLoading, setCustomersPageLoading] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [customerDetail, setCustomerDetail] = useState<AdminCustomerDetail | null>(null);
   const [loadingCustomerDetail, setLoadingCustomerDetail] = useState(false);
@@ -422,6 +438,8 @@ export const AdminPage: React.FC = () => {
     []
   );
 
+  const initialLoadDoneRef = useRef(false);
+
   const loadAllAdminData = useCallback(async () => {
     if (!isAdmin) return;
     setLoading(true);
@@ -439,18 +457,20 @@ export const AdminPage: React.FC = () => {
         settingsRes,
       ] = await Promise.all([
         fetchAdminOverview(),
-        fetchAdminOrders(),
+        fetchAdminOrders({ page: 1, limit: 50 }),
         fetchAdminInventory(),
         fetchAdminProducts(),
-        fetchAdminRefunds(),
+        fetchAdminRefunds({ page: 1, limit: 50 }),
         fetchAdminReviews(),
-        fetchAdminCustomers(),
+        fetchAdminCustomers({ page: 1, limit: 50 }),
         fetchAdminAuditLogs(),
         fetchAdminStoreSettings(),
       ]);
 
       setMetrics(overviewRes.metrics);
       setOrders(ordersRes.orders.map(hydrateBackendOrderImages));
+      setOrdersPage(ordersRes.pagination?.page ?? 1);
+      setOrdersPagination(ordersRes.pagination ?? null);
       setInventoryVariants(inventoryRes.variants);
       setLowStockThreshold(inventoryRes.lowStockThreshold);
       syncInventoryDraftsFromList(inventoryRes.variants);
@@ -462,13 +482,18 @@ export const AdminPage: React.FC = () => {
           order: hydrateBackendOrderImages(entry.order),
         }))
       );
+      setRefundsPage(refundsRes.pagination?.page ?? 1);
+      setRefundsPagination(refundsRes.pagination ?? null);
       setReviews(reviewsRes.reviews);
       setCustomers(customersRes.customers);
+      setCustomersPage(customersRes.pagination?.page ?? 1);
+      setCustomersPagination(customersRes.pagination ?? null);
       setAuditLogs(auditRes.auditLogs);
       setStoreSettingsDraft(settingsRes.settings);
       setRazorpayConfigured(Boolean(settingsRes.razorpayConfigured));
       setSavedStoreOpenState(settingsRes.settings.isStoreOpen);
       setConfirmPauseStore(false);
+      initialLoadDoneRef.current = true;
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : 'Unable to load admin console data.'
@@ -481,6 +506,107 @@ export const AdminPage: React.FC = () => {
   useEffect(() => {
     void loadAllAdminData();
   }, [loadAllAdminData]);
+
+  useEffect(() => {
+    if (!isAdmin || !initialLoadDoneRef.current) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setOrdersPageLoading(true);
+      void fetchAdminOrders(
+        {
+          page: ordersPage,
+          limit: 50,
+          status: orderFilter,
+          search: orderSearch,
+        },
+        controller.signal
+      )
+        .then((res) => {
+          setOrders(res.orders.map(hydrateBackendOrderImages));
+          setOrdersPagination(res.pagination ?? null);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setOrdersPageLoading(false);
+          }
+        });
+    }, orderSearch.trim() ? 220 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isAdmin, ordersPage, orderFilter, orderSearch]);
+
+  useEffect(() => {
+    if (!isAdmin || !initialLoadDoneRef.current) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setRefundsPageLoading(true);
+      void fetchAdminRefunds(
+        {
+          page: refundsPage,
+          limit: 50,
+          filter: refundFilter,
+          search: refundSearch,
+        },
+        controller.signal
+      )
+        .then((res) => {
+          setRefundSummaries(
+            res.refunds.map((entry) => ({
+              ...entry,
+              order: hydrateBackendOrderImages(entry.order),
+            }))
+          );
+          setRefundsPagination(res.pagination ?? null);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setRefundsPageLoading(false);
+          }
+        });
+    }, refundSearch.trim() ? 220 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isAdmin, refundsPage, refundFilter, refundSearch]);
+
+  useEffect(() => {
+    if (!isAdmin || !initialLoadDoneRef.current) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setCustomersPageLoading(true);
+      void fetchAdminCustomers(
+        {
+          page: customersPage,
+          limit: 50,
+          filter: customerFilter,
+          search: customerSearch,
+        },
+        controller.signal
+      )
+        .then((res) => {
+          setCustomers(res.customers);
+          setCustomersPagination(res.pagination ?? null);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setCustomersPageLoading(false);
+          }
+        });
+    }, customerSearch.trim() ? 220 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isAdmin, customersPage, customerFilter, customerSearch]);
 
   const refreshAuditTrail = useCallback(() => {
     void fetchAdminAuditLogs()
@@ -502,7 +628,12 @@ export const AdminPage: React.FC = () => {
   }, [syncInventoryDraftsFromList, syncProductDraftsFromList]);
 
   const refreshRefundSummaries = useCallback(() => {
-    void fetchAdminRefunds()
+    void fetchAdminRefunds({
+      page: refundsPage,
+      limit: 50,
+      filter: refundFilter,
+      search: refundSearch,
+    })
       .then((res) => {
         setRefundSummaries(
           res.refunds.map((entry) => ({
@@ -510,11 +641,15 @@ export const AdminPage: React.FC = () => {
             order: hydrateBackendOrderImages(entry.order),
           }))
         );
+        setRefundsPagination(res.pagination ?? null);
       })
       .catch(() => {});
-  }, []);
+  }, [refundFilter, refundSearch, refundsPage]);
 
   const filteredOrders = useMemo(() => {
+    if (ordersPagination !== null) {
+      return orders;
+    }
     const query = orderSearch.trim().toLowerCase();
     return orders.filter((order) => {
       if (orderFilter === 'Shortages') {
@@ -534,7 +669,7 @@ export const AdminPage: React.FC = () => {
         (order.payment?.razorpayOrderId ?? '').toLowerCase().includes(query)
       );
     });
-  }, [orderFilter, orderSearch, orders]);
+  }, [orderFilter, orderSearch, orders, ordersPagination]);
 
   const inventoryCategories = useMemo(() => {
     return Array.from(new Set(inventoryVariants.map((v) => v.category))).sort();
@@ -594,6 +729,9 @@ export const AdminPage: React.FC = () => {
   }, [productActiveFilter, productCategoryFilter, productSearch, products]);
 
   const filteredRefundSummaries = useMemo(() => {
+    if (refundsPagination !== null) {
+      return refundSummaries;
+    }
     const query = refundSearch.trim().toLowerCase();
     const list =
       refundSummaries.length > 0
@@ -625,7 +763,7 @@ export const AdminPage: React.FC = () => {
         (order.payment?.lastRefundId ?? '').toLowerCase().includes(query)
       );
     });
-  }, [orders, refundFilter, refundSearch, refundSummaries]);
+  }, [orders, refundFilter, refundSearch, refundSummaries, refundsPagination]);
 
   const reviewCounts = useMemo(() => {
     const counts = { All: reviews.length, Pending: 0, Approved: 0, Rejected: 0 };
@@ -654,6 +792,9 @@ export const AdminPage: React.FC = () => {
   }, [reviewFilter, reviewSearch, reviews]);
 
   const filteredCustomers = useMemo(() => {
+    if (customersPagination !== null) {
+      return customers;
+    }
     const query = customerSearch.trim().toLowerCase();
     return customers.filter((c) => {
       if (customerFilter === 'PaidOrders' && c.paidOrderCount === 0) return false;
@@ -669,7 +810,7 @@ export const AdminPage: React.FC = () => {
         c.id.toLowerCase().includes(query)
       );
     });
-  }, [customerFilter, customerSearch, customers]);
+  }, [customerFilter, customerSearch, customers, customersPagination]);
 
   const availableAuditActions = useMemo(() => {
     return Array.from(new Set(auditLogs.map((log) => log.action))).sort();
@@ -756,12 +897,38 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  const handleOrderStatusChange = async (orderId: string, status: OrderStatus) => {
+  const handleOrderStatusChange = async (
+    orderId: string,
+    status: OrderStatus,
+    explicitTracking?: {
+      trackingCourier?: string;
+      trackingNumber?: string;
+      trackingUrl?: string;
+    }
+  ) => {
     setBusyOrderId(orderId);
     try {
-      const res = await updateAdminOrderStatus(orderId, status);
+      const draft = explicitTracking ?? trackingDrafts[orderId];
+      const hasTrackingDraft =
+        draft &&
+        (draft.trackingCourier !== undefined ||
+          draft.trackingNumber !== undefined ||
+          draft.trackingUrl !== undefined);
+      const res = await updateAdminOrderStatus(
+        orderId,
+        status,
+        hasTrackingDraft ? draft : undefined
+      );
       const updated = hydrateBackendOrderImages(res.order);
       setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+      setTrackingDrafts((prev) => ({
+        ...prev,
+        [orderId]: {
+          trackingCourier: updated.trackingCourier ?? '',
+          trackingNumber: updated.trackingNumber ?? '',
+          trackingUrl: updated.trackingUrl ?? '',
+        },
+      }));
       void refreshOrders();
       void refreshMyReviews();
       void fetchAdminOverview().then((r) => setMetrics(r.metrics));
@@ -1667,6 +1834,7 @@ export const AdminPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setOrderFilter('Order Placed');
+                        setOrdersPage(1);
                         setActiveTab('orders');
                       }}
                       className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
@@ -1677,6 +1845,7 @@ export const AdminPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setOrderFilter('Processing');
+                        setOrdersPage(1);
                         setActiveTab('orders');
                       }}
                       className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
@@ -1743,7 +1912,10 @@ export const AdminPage: React.FC = () => {
                         <button
                           key={statusTab}
                           type="button"
-                          onClick={() => setOrderFilter(statusTab)}
+                          onClick={() => {
+                            setOrderFilter(statusTab);
+                            setOrdersPage(1);
+                          }}
                           className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                             active
                               ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
@@ -1759,7 +1931,10 @@ export const AdminPage: React.FC = () => {
                   <input
                     type="search"
                     value={orderSearch}
-                    onChange={(e) => setOrderSearch(e.target.value)}
+                    onChange={(e) => {
+                      setOrderSearch(e.target.value);
+                      setOrdersPage(1);
+                    }}
                     placeholder="Search Order ID, email, or Razorpay ID..."
                     className="w-full sm:w-72 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                   />
@@ -1992,6 +2167,13 @@ export const AdminPage: React.FC = () => {
                               ))}
                               <div className="pt-1.5 border-t border-[#EAE6DC]/50 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-neutral-600 tabular-nums">
                                 <span>Subtotal: ₹{order.subtotal}</span>
+                                {(order.tax ?? 0) > 0 && (
+                                  <span>
+                                    GST ({order.gstRatePercent ?? 0}%{' '}
+                                    {order.gstMode === 'inclusive' ? 'incl.' : 'excl.'}): ₹
+                                    {order.tax}
+                                  </span>
+                                )}
                                 <span>Handling: ₹{order.handlingFee ?? 0}</span>
                                 <span>Delivery: ₹{order.deliveryFee}</span>
                                 <span className="font-bold text-[#1D3F1E]">Total: ₹{order.total}</span>
@@ -2007,11 +2189,179 @@ export const AdminPage: React.FC = () => {
                                 {order.address.city}, {order.address.state} - {order.address.pincode}{' '}
                                 ({order.address.phone})
                               </p>
+
+                              {!isCancelled && (
+                                <div className="mt-2 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-3 space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#1D3F1E]">
+                                      Shipment Tracking &amp; Dispatch Details
+                                    </span>
+                                    {order.dispatchedAt && (
+                                      <span className="text-[11px] text-neutral-500">
+                                        Dispatched: {formatDateTimeDisplay(order.dispatchedAt)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <input
+                                      type="text"
+                                      maxLength={80}
+                                      placeholder="Courier (e.g. Delhivery)"
+                                      value={
+                                        trackingDrafts[order.id]?.trackingCourier ??
+                                        order.trackingCourier ??
+                                        ''
+                                      }
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setTrackingDrafts((prev) => ({
+                                          ...prev,
+                                          [order.id]: {
+                                            trackingCourier: val,
+                                            trackingNumber:
+                                              prev[order.id]?.trackingNumber ??
+                                              order.trackingNumber ??
+                                              '',
+                                            trackingUrl:
+                                              prev[order.id]?.trackingUrl ??
+                                              order.trackingUrl ??
+                                              '',
+                                          },
+                                        }));
+                                      }}
+                                      className="px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                                    />
+                                    <input
+                                      type="text"
+                                      maxLength={80}
+                                      placeholder="Tracking / AWB Number"
+                                      value={
+                                        trackingDrafts[order.id]?.trackingNumber ??
+                                        order.trackingNumber ??
+                                        ''
+                                      }
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setTrackingDrafts((prev) => ({
+                                          ...prev,
+                                          [order.id]: {
+                                            trackingCourier:
+                                              prev[order.id]?.trackingCourier ??
+                                              order.trackingCourier ??
+                                              '',
+                                            trackingNumber: val,
+                                            trackingUrl:
+                                              prev[order.id]?.trackingUrl ??
+                                              order.trackingUrl ??
+                                              '',
+                                          },
+                                        }));
+                                      }}
+                                      className="px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                                    />
+                                    <input
+                                      type="url"
+                                      maxLength={300}
+                                      placeholder="Tracking URL (https://...)"
+                                      value={
+                                        trackingDrafts[order.id]?.trackingUrl ??
+                                        order.trackingUrl ??
+                                        ''
+                                      }
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setTrackingDrafts((prev) => ({
+                                          ...prev,
+                                          [order.id]: {
+                                            trackingCourier:
+                                              prev[order.id]?.trackingCourier ??
+                                              order.trackingCourier ??
+                                              '',
+                                            trackingNumber:
+                                              prev[order.id]?.trackingNumber ??
+                                              order.trackingNumber ??
+                                              '',
+                                            trackingUrl: val,
+                                          },
+                                        }));
+                                      }}
+                                      className="px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                                    />
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={isBusy || !canFulfill}
+                                      onClick={() => {
+                                        const draft = trackingDrafts[order.id] ?? {
+                                          trackingCourier: order.trackingCourier ?? '',
+                                          trackingNumber: order.trackingNumber ?? '',
+                                          trackingUrl: order.trackingUrl ?? '',
+                                        };
+                                        const targetStatus: OrderStatus =
+                                          order.status === 'Completed' ? 'Completed' : 'Dispatched';
+                                        void handleOrderStatusChange(
+                                          order.id,
+                                          targetStatus,
+                                          draft
+                                        );
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                    >
+                                      {order.status === 'Dispatched' || order.status === 'Completed'
+                                        ? 'Update Tracking Info'
+                                        : 'Save Tracking & Mark Dispatched'}
+                                    </button>
+                                    {!canFulfill && (
+                                      <span className="text-[11px] text-neutral-500">
+                                        Order must have verified payment &amp; reserved stock before dispatch.
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           )}
                         </article>
                       );
                     })}
+                  </div>
+                )}
+
+                {ordersPagination && (
+                  <div className="bg-white rounded-2xl border border-[#EAE5D9] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="text-neutral-600 tabular-nums">
+                      Page <strong>{ordersPagination.page}</strong> of{' '}
+                      <strong>{ordersPagination.totalPages}</strong> ·{' '}
+                      {ordersPagination.totalCount} total order
+                      {ordersPagination.totalCount === 1 ? '' : 's'}
+                      {ordersPageLoading ? ' · Loading...' : ''}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={ordersPageLoading || ordersPagination.page <= 1}
+                        onClick={() => setOrdersPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-50"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          ordersPageLoading ||
+                          ordersPagination.page >= ordersPagination.totalPages
+                        }
+                        onClick={() =>
+                          setOrdersPage((p) =>
+                            Math.min(ordersPagination.totalPages, p + 1)
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-50"
+                      >
+                        Next
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2297,7 +2647,10 @@ export const AdminPage: React.FC = () => {
                           <button
                             key={tab.id}
                             type="button"
-                            onClick={() => setRefundFilter(tab.id)}
+                            onClick={() => {
+                              setRefundFilter(tab.id);
+                              setRefundsPage(1);
+                            }}
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                               active
                                 ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
@@ -2313,7 +2666,10 @@ export const AdminPage: React.FC = () => {
                     <input
                       type="search"
                       value={refundSearch}
-                      onChange={(e) => setRefundSearch(e.target.value)}
+                      onChange={(e) => {
+                        setRefundSearch(e.target.value);
+                        setRefundsPage(1);
+                      }}
                       placeholder="Search order ID, email, refund/payment ID..."
                       className="w-full sm:w-64 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                     />
@@ -2493,6 +2849,43 @@ export const AdminPage: React.FC = () => {
                         </article>
                       );
                     })}
+                  </div>
+                )}
+
+                {refundsPagination && (
+                  <div className="bg-white rounded-2xl border border-[#EAE5D9] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="text-neutral-600 tabular-nums">
+                      Page <strong>{refundsPagination.page}</strong> of{' '}
+                      <strong>{refundsPagination.totalPages}</strong> ·{' '}
+                      {refundsPagination.totalCount} total paid order
+                      {refundsPagination.totalCount === 1 ? '' : 's'}
+                      {refundsPageLoading ? ' · Loading...' : ''}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={refundsPageLoading || refundsPagination.page <= 1}
+                        onClick={() => setRefundsPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-50"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          refundsPageLoading ||
+                          refundsPagination.page >= refundsPagination.totalPages
+                        }
+                        onClick={() =>
+                          setRefundsPage((p) =>
+                            Math.min(refundsPagination.totalPages, p + 1)
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-50"
+                      >
+                        Next
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -3676,7 +4069,10 @@ export const AdminPage: React.FC = () => {
                         <button
                           key={tab.id}
                           type="button"
-                          onClick={() => setCustomerFilter(tab.id)}
+                          onClick={() => {
+                            setCustomerFilter(tab.id);
+                            setCustomersPage(1);
+                          }}
                           className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                             active
                               ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
@@ -3692,7 +4088,10 @@ export const AdminPage: React.FC = () => {
                   <input
                     type="search"
                     value={customerSearch}
-                    onChange={(e) => setCustomerSearch(e.target.value)}
+                    onChange={(e) => {
+                      setCustomerSearch(e.target.value);
+                      setCustomersPage(1);
+                    }}
                     placeholder="Search name, email, or phone..."
                     className="w-full sm:w-64 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                   />
@@ -3835,6 +4234,43 @@ export const AdminPage: React.FC = () => {
                         </article>
                       );
                     })}
+                  </div>
+                )}
+
+                {customersPagination && (
+                  <div className="bg-white rounded-2xl border border-[#EAE5D9] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="text-neutral-600 tabular-nums">
+                      Page <strong>{customersPagination.page}</strong> of{' '}
+                      <strong>{customersPagination.totalPages}</strong> ·{' '}
+                      {customersPagination.totalCount} total user
+                      {customersPagination.totalCount === 1 ? '' : 's'}
+                      {customersPageLoading ? ' · Loading...' : ''}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={customersPageLoading || customersPagination.page <= 1}
+                        onClick={() => setCustomersPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-50"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          customersPageLoading ||
+                          customersPagination.page >= customersPagination.totalPages
+                        }
+                        onClick={() =>
+                          setCustomersPage((p) =>
+                            Math.min(customersPagination.totalPages, p + 1)
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-50"
+                      >
+                        Next
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -4412,6 +4848,263 @@ export const AdminPage: React.FC = () => {
                           Warning: Saving with &ldquo;Store Open&rdquo; unchecked will pause all new online checkouts across the storefront. Click &ldquo;Confirm Pause &amp; Save Settings&rdquo; to apply.
                         </div>
                       )}
+                    </div>
+
+                    {/* GST & Tax Invoice Settings */}
+                    <div className="space-y-3 pt-4 border-t border-[#EAE6DC]">
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-[#1D3F1E]">
+                          GST &amp; Tax Invoice Configuration
+                        </h3>
+                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                          Configure GST rate, HSN code, and inclusive/exclusive calculation shown on checkout and customer tax invoices.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-6 text-xs font-semibold text-neutral-700">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(storeSettingsDraft.gstEnabled)}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, gstEnabled: e.target.checked } : p
+                              )
+                            }
+                          />
+                          <span>Enable GST Calculation &amp; Breakdown</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            disabled={!storeSettingsDraft.gstEnabled}
+                            checked={Boolean(storeSettingsDraft.pricesIncludeGst)}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, pricesIncludeGst: e.target.checked } : p
+                              )
+                            }
+                          />
+                          <span>Catalog Prices Include GST (Tax-Inclusive)</span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            GST Rate (%)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="28"
+                            step="0.5"
+                            value={storeSettingsDraft.gstRatePercent ?? 0}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p
+                                  ? {
+                                      ...p,
+                                      gstRatePercent: Math.min(
+                                        28,
+                                        Math.max(0, Number(e.target.value) || 0)
+                                      ),
+                                    }
+                                  : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Default HSN Code
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={20}
+                            placeholder="e.g. 21069099"
+                            value={storeSettingsDraft.hsnCode ?? ''}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, hsnCode: e.target.value } : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Delivery Pincode Serviceability */}
+                    <div className="space-y-3 pt-4 border-t border-[#EAE6DC]">
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-[#1D3F1E]">
+                          Delivery Pincode Serviceability
+                        </h3>
+                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                          Control which delivery pincodes can check out. Supports 6-digit pincodes (e.g. 400001) or 3-digit prefixes (e.g. 380*).
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Serviceability Mode
+                          </label>
+                          <select
+                            value={storeSettingsDraft.serviceabilityMode ?? 'all'}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p
+                                  ? {
+                                      ...p,
+                                      serviceabilityMode: e.target.value as
+                                        | 'all'
+                                        | 'allowlist'
+                                        | 'blocklist',
+                                    }
+                                  : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          >
+                            <option value="all">All Pincodes (Pan-India)</option>
+                            <option value="allowlist">Only Listed Pincodes / Prefixes</option>
+                            <option value="blocklist">Exclude Listed Pincodes / Prefixes</option>
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Pincode Rules (comma or newline separated)
+                          </label>
+                          <textarea
+                            rows={2}
+                            maxLength={4000}
+                            placeholder="e.g. 400001, 400002, 560*, 110*"
+                            value={storeSettingsDraft.serviceablePincodesText ?? ''}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, serviceablePincodesText: e.target.value } : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Legal & Regulatory Disclosures */}
+                    <div className="space-y-3 pt-4 border-t border-[#EAE6DC]">
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-[#1D3F1E]">
+                          Legal Entity, Compliance &amp; Grievance Officer Disclosures
+                        </h3>
+                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                          Displayed on Legal Policy pages and printed GST invoices when configured by the store owner.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Registered Legal Entity Name
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={160}
+                            placeholder="Registered company / proprietor name"
+                            value={storeSettingsDraft.legalEntityName ?? ''}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, legalEntityName: e.target.value } : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            GSTIN (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={32}
+                            placeholder="15-character GSTIN"
+                            value={storeSettingsDraft.gstin ?? ''}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, gstin: e.target.value.toUpperCase() } : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            FSSAI License No. (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={32}
+                            placeholder="14-digit FSSAI license number"
+                            value={storeSettingsDraft.fssaiLicense ?? ''}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, fssaiLicense: e.target.value } : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Registered Business Address
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={400}
+                            placeholder="Registered office / dispatch address"
+                            value={storeSettingsDraft.businessAddress ?? ''}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, businessAddress: e.target.value } : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Grievance Officer Name
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={120}
+                            placeholder="Designated officer name"
+                            value={storeSettingsDraft.grievanceOfficerName ?? ''}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, grievanceOfficerName: e.target.value } : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Grievance Officer Email
+                          </label>
+                          <input
+                            type="email"
+                            maxLength={120}
+                            placeholder="grievance@domain.com"
+                            value={storeSettingsDraft.grievanceOfficerEmail ?? ''}
+                            onChange={(e) =>
+                              setStoreSettingsDraft((p) =>
+                                p ? { ...p, grievanceOfficerEmail: e.target.value } : p
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                          />
+                        </div>
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-2">

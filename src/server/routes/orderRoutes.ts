@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
-import rateLimit from 'express-rate-limit';
 import { and, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { type AppDatabase, db } from '../../db/index.ts';
@@ -17,7 +16,13 @@ import {
   canTransitionPaymentStatus,
   deriveRefundState,
   isVerifiedCapturedOnlinePayment,
+  paiseToRupees,
 } from '../../services/paymentService.ts';
+import {
+  calculateOrderGstBreakdown,
+  checkPincodeServiceability,
+  type GstMode,
+} from '../../utils/commerceRules.ts';
 import { formatOrderDate } from '../../utils/orderStatus.ts';
 import type {
   OrderStockShortageItem,
@@ -27,9 +32,22 @@ import type {
 } from '../../types.ts';
 import {
   getRazorpayServerConfig,
+  isProductionEnv,
   razorpayApiRequest,
   timingSafeHmacVerify,
 } from '../config.ts';
+import {
+  buildOrderCancelledEmail,
+  buildOrderConfirmedEmail,
+  buildRefundUpdateEmail,
+  dispatchIdempotentTransactionalEmail,
+} from '../emailService.ts';
+import {
+  acquireOrderOperationLock,
+  createDbRateLimitMiddleware,
+  releaseOrderOperationLock,
+} from '../dbRateLimitAndLocks.ts';
+import { logError, logWarn } from '../logger.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
 import { serializeOrder } from '../serializers.ts';
 import {
@@ -37,21 +55,24 @@ import {
   serializeStoreSettingsRow,
   type StoreSettingsRecord,
 } from '../storeSettings.ts';
+import {
+  cancelAdminOrderWithGuard,
+  InvalidOrderCancelError,
+  OrderNotFoundError,
+} from './adminRoutes.ts';
 
 const router = Router();
 
 export const ONLINE_CHECKOUT_RESERVATION_TTL_MS = 15 * 60 * 1000;
 export const EXPIRY_SWEEP_COOLDOWN_MS = 30 * 1000;
 
-const checkoutLimiter = rateLimit({
+const checkoutLimiter = createDbRateLimitMiddleware({
+  prefix: 'checkout_create_order',
   windowMs: 15 * 60 * 1000,
   max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    code: 'RATE_LIMITED',
-    message: 'Too many checkout requests. Please wait a moment before retrying.',
-  },
+  code: 'RATE_LIMITED',
+  message: 'Too many checkout requests. Please wait a moment before retrying.',
+  keyGenerator: (req) => (req as AuthRequest).auth?.user.id || req.ip || 'unknown',
 });
 
 const addressSnapshotSchema = z.object({
@@ -122,6 +143,10 @@ export function computeOrderPricingBreakdown(
   settingsRecord: StoreSettingsRecord = serializeStoreSettingsRow(null)
 ): {
   subtotalPaise: number;
+  taxPaise: number;
+  gstRateBps: number;
+  hsnCode: string;
+  gstMode: GstMode;
   deliveryFeePaise: number;
   handlingFeePaise: number;
   totalPaise: number;
@@ -140,10 +165,24 @@ export function computeOrderPricingBreakdown(
       ? 0
       : settingsRecord.deliveryFeePaise;
   const handlingFeePaise = settingsRecord.handlingFeePaise;
-  const totalPaise = subtotalPaise + deliveryFeePaise + handlingFeePaise;
+  const gst = calculateOrderGstBreakdown({
+    subtotalPaise,
+    gstEnabled: settingsRecord.gstEnabled,
+    gstRateBps: settingsRecord.gstRateBps,
+    pricesIncludeGst: settingsRecord.pricesIncludeGst,
+  });
+  const totalPaise =
+    subtotalPaise +
+    (gst.gstMode === 'exclusive' ? gst.taxPaise : 0) +
+    deliveryFeePaise +
+    handlingFeePaise;
 
   return {
     subtotalPaise,
+    taxPaise: gst.taxPaise,
+    gstRateBps: gst.gstRateBps,
+    hsnCode: gst.gstMode === 'disabled' ? '' : settingsRecord.hsnCode,
+    gstMode: gst.gstMode,
     deliveryFeePaise,
     handlingFeePaise,
     totalPaise,
@@ -157,6 +196,10 @@ async function priceAndReserveCartItems(
 ): Promise<{
   lines: PricedCartLine[];
   subtotalPaise: number;
+  taxPaise: number;
+  gstRateBps: number;
+  hsnCode: string;
+  gstMode: GstMode;
   deliveryFeePaise: number;
   handlingFeePaise: number;
   totalPaise: number;
@@ -516,10 +559,9 @@ export async function releaseExpiredOnlineCheckouts(
       }
     } catch (err) {
       errors += 1;
-      console.error(
-        `[expiry-sweep] Failed releasing expired checkout reservation for order ${candidate.orderId}:`,
-        err
-      );
+      logError('expiry_sweep.release_failed', err, {
+        orderId: candidate.orderId,
+      });
     }
   }
 
@@ -570,7 +612,9 @@ export async function runThrottledOnlineCheckoutExpirySweep(): Promise<void> {
   try {
     await runOnlineCheckoutExpirySweepNow();
   } catch (err) {
-    console.warn('[expiry-sweep] Pre-checkout sweep failed:', err);
+    logWarn('expiry_sweep.pre_checkout_failed', {
+      message: err instanceof Error ? err.message : 'Sweep failed',
+    });
   }
 }
 
@@ -704,6 +748,296 @@ router.get('/orders/:id', requireAuth, async (req: AuthRequest, res, next) => {
     res.json({ order: await hydrateSerializedOrder(orderRow.id) });
   } catch (err) {
     next(err);
+  }
+});
+
+const customerCancelOrderSchema = z.object({
+  reason: z.string().trim().min(3).max(300).optional(),
+});
+
+router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, next) => {
+  const orderId = (req.params.id ?? '').trim();
+  const lock = await acquireOrderOperationLock(orderId, 60_000);
+  if (!lock.acquired) {
+    res.status(409).json({
+      code: 'ORDER_OPERATION_IN_PROGRESS',
+      message: 'Another operation is currently in progress for this order. Please retry shortly.',
+    });
+    return;
+  }
+
+  try {
+    const parsed = customerCancelOrderSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message:
+          parsed.error.issues[0]?.message || 'Cancellation reason must be 3–300 characters.',
+      });
+      return;
+    }
+
+    const userId = req.auth!.user.id;
+    const [existingOrder] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (
+      !existingOrder ||
+      existingOrder.userId !== userId ||
+      (existingOrder.paymentMethod === 'Online Payment' &&
+        (existingOrder.paymentStatus === 'Pending' ||
+          existingOrder.paymentStatus === 'Failed'))
+    ) {
+      res.status(404).json({ code: 'ORDER_NOT_FOUND', message: 'Order not found.' });
+      return;
+    }
+
+    const reason =
+      parsed.data.reason?.trim() || 'Cancelled by customer before dispatch';
+    const rzpConfig = getRazorpayServerConfig();
+
+    const outcome = await cancelAdminOrderWithGuard(
+      {
+        async getOrder(id) {
+          const [row] = await db
+            .select({
+              id: orders.id,
+              status: orders.status,
+              inventoryStatus: orders.inventoryStatus,
+              stockShortageJson: orders.stockShortageJson,
+              paymentMethod: orders.paymentMethod,
+              paymentStatus: orders.paymentStatus,
+            })
+            .from(orders)
+            .where(and(eq(orders.id, id), eq(orders.userId, userId)))
+            .limit(1);
+          return row ?? null;
+        },
+        async getPayment(id) {
+          const [row] = await db
+            .select({
+              id: payments.id,
+              orderId: payments.orderId,
+              razorpayOrderId: payments.razorpayOrderId,
+              razorpayPaymentId: payments.razorpayPaymentId,
+              gatewayStatus: payments.gatewayStatus,
+              paymentStatus: payments.paymentStatus,
+              amountPaise: payments.amountPaise,
+              refundedAmountPaise: payments.refundedAmountPaise,
+            })
+            .from(payments)
+            .where(eq(payments.orderId, id))
+            .limit(1);
+          return row ?? null;
+        },
+        async issueGatewayRefund({ razorpayPaymentId, amountPaise, reason: refundReason }) {
+          const rzpRefund = await razorpayApiRequest<{ id: string }>(
+            `/payments/${encodeURIComponent(razorpayPaymentId)}/refund`,
+            {
+              method: 'POST',
+              body: {
+                amount: amountPaise,
+                notes: { reason: refundReason, source: 'customer_self_cancel' },
+              },
+            }
+          );
+          return { refundId: rzpRefund.id };
+        },
+        async applyCancellationTx({ orderId: targetOrderId, reason: cancelReason, nowIso, refund }) {
+          return db.transaction(async (tx) => {
+            const [claimedOrder] = await tx
+              .update(orders)
+              .set({
+                status: 'Cancelled',
+                cancelledAt: nowIso,
+                cancellationReason: cancelReason,
+                reservationExpiresAt: null,
+                updatedAt: nowIso,
+                ...(refund ? { paymentStatus: refund.paymentStatus } : {}),
+              })
+              .where(
+                and(
+                  eq(orders.id, targetOrderId),
+                  eq(orders.userId, userId),
+                  inArray(orders.status, ['Order Placed', 'Processing'])
+                )
+              )
+              .returning();
+
+            if (!claimedOrder) {
+              throw new InvalidOrderCancelError(
+                'CANCELLATION_NOT_ALLOWED',
+                'Order can no longer be cancelled online.'
+              );
+            }
+
+            if (refund) {
+              const [updatedPay] = await tx
+                .update(payments)
+                .set({
+                  gatewayStatus:
+                    refund.paymentStatus === 'Refunded' ? 'refunded' : undefined,
+                  paymentStatus: refund.paymentStatus,
+                  refundStatus: refund.refundStatus,
+                  refundType: refund.refundType,
+                  refundedAmountPaise: refund.nextRefundedAmountPaise,
+                  lastRefundId: refund.refundId,
+                  updatedAt: nowIso,
+                })
+                .where(
+                  and(
+                    eq(payments.id, refund.paymentId),
+                    eq(payments.refundedAmountPaise, refund.expectedPriorRefundedPaise)
+                  )
+                )
+                .returning({ id: payments.id });
+
+              if (!updatedPay) {
+                throw new InvalidOrderCancelError(
+                  'CONCURRENT_REFUND_CONFLICT',
+                  'Payment state changed concurrently. Please refresh and try again.'
+                );
+              }
+
+              await tx
+                .insert(webhookEvents)
+                .values({
+                  eventId: `refund_applied:${refund.refundId}`,
+                  eventName: 'refund.customer_cancel_initiated',
+                  razorpayOrderId: refund.razorpayOrderId,
+                  razorpayPaymentId: refund.razorpayPaymentId,
+                  eventCreatedAt: Math.floor(Date.now() / 1000),
+                  processedAt: nowIso,
+                })
+                .onConflictDoNothing();
+            }
+
+            let restoredUnits = 0;
+            let inventoryTransition = 'unchanged';
+
+            if (
+              claimedOrder.inventoryStatus === 'reserved' ||
+              claimedOrder.inventoryStatus === 'shortage'
+            ) {
+              const [releasedClaim] = await tx
+                .update(orders)
+                .set({
+                  inventoryStatus: 'released',
+                  stockShortageJson: null,
+                  updatedAt: nowIso,
+                })
+                .where(
+                  and(
+                    eq(orders.id, targetOrderId),
+                    inArray(orders.inventoryStatus, ['reserved', 'shortage'])
+                  )
+                )
+                .returning({ id: orders.id });
+
+              if (releasedClaim) {
+                const items = await tx
+                  .select()
+                  .from(orderItems)
+                  .where(eq(orderItems.orderId, targetOrderId));
+
+                let shortageByKey = new Map<string, OrderStockShortageItem>();
+                if (
+                  claimedOrder.inventoryStatus === 'shortage' &&
+                  claimedOrder.stockShortageJson
+                ) {
+                  try {
+                    const parsedShortages = JSON.parse(
+                      claimedOrder.stockShortageJson
+                    ) as OrderStockShortageItem[];
+                    shortageByKey = new Map(
+                      parsedShortages.map((s) => [`${s.productId}::${s.packSize}`, s])
+                    );
+                  } catch {
+                    shortageByKey = new Map();
+                  }
+                }
+
+                for (const item of items) {
+                  if (!item.variantId) continue;
+                  const entry = shortageByKey.get(`${item.productId}::${item.packSize}`);
+                  const qtyToRestore =
+                    claimedOrder.inventoryStatus === 'shortage' && entry
+                      ? Math.max(0, entry.reservedQty)
+                      : item.quantity;
+
+                  if (qtyToRestore > 0) {
+                    await tx
+                      .update(productVariants)
+                      .set({
+                        stockCount: sql`${productVariants.stockCount} + ${qtyToRestore}`,
+                      })
+                      .where(eq(productVariants.id, item.variantId));
+                    restoredUnits += qtyToRestore;
+                  }
+                }
+                inventoryTransition = 'released';
+              }
+            }
+
+            return { restoredUnits, inventoryTransition };
+          });
+        },
+      },
+      {
+        orderId,
+        reason,
+        refundRemaining: true,
+        liveGatewayConfigured: rzpConfig.liveConfigured,
+        isProduction: isProductionEnv(),
+        allowedStatuses: ['Order Placed', 'Processing'],
+      }
+    );
+
+    const hydrated = (await hydrateSerializedOrder(orderId))!;
+
+    if (hydrated.customerEmail) {
+      void getActiveStoreSettings()
+        .then((active) =>
+          dispatchIdempotentTransactionalEmail({
+            dedupKey: `email:order_cancelled:${hydrated.id}`,
+            eventName: 'email.order_cancelled',
+            to: hydrated.customerEmail,
+            content: buildOrderCancelledEmail({
+              order: hydrated,
+              reason,
+              refundId: outcome.refundId,
+              refundAmountRupees:
+                outcome.refundId && hydrated.payment?.refundedAmount
+                  ? paiseToRupees(hydrated.payment.refundedAmount)
+                  : undefined,
+              storeName: active.settings.storeName,
+              supportEmail: active.settings.supportEmail,
+            }),
+          })
+        )
+        .catch(() => {});
+    }
+
+    res.json({
+      order: hydrated,
+      restoredUnits: outcome.restoredUnits,
+      refundId: outcome.refundId,
+    });
+  } catch (err) {
+    if (err instanceof OrderNotFoundError) {
+      res.status(404).json({ code: 'ORDER_NOT_FOUND', message: err.message });
+      return;
+    }
+    if (err instanceof InvalidOrderCancelError) {
+      res.status(409).json({ code: err.code, message: err.message });
+      return;
+    }
+    next(err);
+  } finally {
+    await releaseOrderOperationLock(orderId, lock.ownerId);
   }
 });
 
@@ -862,6 +1196,20 @@ router.post(
         return;
       }
 
+      const pincodeCheck = checkPincodeServiceability(address.pincode, {
+        mode: activeSettings.serviceabilityMode,
+        pincodesText: activeSettings.serviceablePincodesText,
+      });
+      if (!pincodeCheck.serviceable) {
+        res.status(400).json({
+          code: 'PINCODE_NOT_SERVICEABLE',
+          message:
+            pincodeCheck.reason ||
+            `Delivery is currently unavailable for pincode ${address.pincode}.`,
+        });
+        return;
+      }
+
       const reservationTtlMs =
         Math.max(5, activeSettings.settings.onlineReservationTtlMinutes) * 60 * 1000;
       const reservationExpiresAt = new Date(
@@ -909,6 +1257,10 @@ router.post(
           paymentMethod: 'Online Payment',
           paymentStatus: 'Pending',
           subtotalPaise: pricing.subtotalPaise,
+          taxPaise: pricing.taxPaise,
+          gstRateBps: pricing.gstRateBps,
+          hsnCode: pricing.hsnCode,
+          gstMode: pricing.gstMode,
           deliveryFeePaise: pricing.deliveryFeePaise,
           handlingFeePaise: pricing.handlingFeePaise,
           totalPaise: pricing.totalPaise,
@@ -1313,6 +1665,23 @@ router.post('/payments/verify', requireAuth, async (req: AuthRequest, res, next)
     }
 
     const captured = gatewayStatus === 'captured' && nextPaymentStatus === 'Paid';
+
+    if (captured && updatedOrder.customerEmail) {
+      void getActiveStoreSettings()
+        .then((active) =>
+          dispatchIdempotentTransactionalEmail({
+            dedupKey: `email:order_confirmed:${updatedOrder.id}`,
+            eventName: 'email.order_confirmed',
+            to: updatedOrder.customerEmail,
+            content: buildOrderConfirmedEmail({
+              order: updatedOrder,
+              storeName: active.settings.storeName,
+              supportEmail: active.settings.supportEmail,
+            }),
+          })
+        )
+        .catch(() => {});
+    }
 
     res.json({
       verified: true,
@@ -1805,9 +2174,77 @@ export async function razorpayWebhookHandler(req: Request, res: Response): Promi
       })
     );
 
+    if (!outcome.duplicate && !outcome.ignored) {
+      const rzpOrderId = paymentEntity?.order_id || orderEntity?.id || null;
+      const rzpPaymentId = paymentEntity?.id || refundEntity?.payment_id || null;
+
+      if (
+        eventName === 'payment.captured' ||
+        eventName === 'order.paid' ||
+        eventName === 'refund.created' ||
+        eventName === 'refund.processed'
+      ) {
+        void (async () => {
+          const [payRow] = rzpPaymentId
+            ? await db
+                .select({ orderId: payments.orderId })
+                .from(payments)
+                .where(eq(payments.razorpayPaymentId, rzpPaymentId))
+                .limit(1)
+            : rzpOrderId
+              ? await db
+                  .select({ orderId: payments.orderId })
+                  .from(payments)
+                  .where(eq(payments.razorpayOrderId, rzpOrderId))
+                  .limit(1)
+              : [];
+
+          if (!payRow) return;
+          const [hydrated, active] = await Promise.all([
+            hydrateSerializedOrder(payRow.orderId),
+            getActiveStoreSettings(),
+          ]);
+          if (!hydrated || !hydrated.customerEmail) return;
+
+          if (eventName === 'payment.captured' || eventName === 'order.paid') {
+            await dispatchIdempotentTransactionalEmail({
+              dedupKey: `email:order_confirmed:${hydrated.id}`,
+              eventName: 'email.order_confirmed',
+              to: hydrated.customerEmail,
+              content: buildOrderConfirmedEmail({
+                order: hydrated,
+                storeName: active.settings.storeName,
+                supportEmail: active.settings.supportEmail,
+              }),
+            });
+          } else if (refundEntity?.id && (refundEntity.amount ?? 0) > 0) {
+            const refundId = refundEntity.id.trim();
+            const amountRupees = Math.round((refundEntity.amount ?? 0)) / 100;
+            const statusText = eventName === 'refund.processed' ? 'Processed' : 'Initiated';
+            await dispatchIdempotentTransactionalEmail({
+              dedupKey: `email:refund:${hydrated.id}:${refundId}:${statusText.toLowerCase()}`,
+              eventName: `email.refund_${statusText.toLowerCase()}`,
+              to: hydrated.customerEmail,
+              content: buildRefundUpdateEmail({
+                order: hydrated,
+                refundId,
+                amountRupees,
+                refundStatus: statusText,
+                storeName: active.settings.storeName,
+                supportEmail: active.settings.supportEmail,
+              }),
+            });
+          }
+        })().catch(() => {});
+      }
+    }
+
     res.status(200).json({ ok: true, ...outcome });
   } catch (err) {
-    console.error('Webhook processing error:', err);
+    logError('razorpay.webhook_processing_error', err, {
+      eventName,
+      eventId: eventIdHeader,
+    });
     res
       .status(500)
       .json({ code: 'WEBHOOK_ERROR', message: 'Internal error processing webhook.' });

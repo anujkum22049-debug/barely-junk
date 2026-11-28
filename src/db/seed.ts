@@ -285,7 +285,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
   if (!isDatabaseConfigured()) return;
   if (seededOnce) return;
 
-  await runDatabaseMigrations();
+  if (process.env.RUN_DB_MIGRATIONS_ON_BOOT === 'true') {
+    await runDatabaseMigrations();
+  }
   const nowIso = new Date().toISOString();
 
   // 1. Ensure catalog products & pack variants exist idempotently (no demo/admin accounts seeded)

@@ -5,8 +5,11 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  ExternalLink,
+  FileText,
   MapPin,
   Package,
+  Printer,
   ShoppingBag,
   Truck,
   X,
@@ -136,20 +139,45 @@ const OrderProgressBar: React.FC<OrderProgressBarProps> = ({
 };
 
 export const OrdersPage: React.FC = () => {
-  const { orders, navigate } = useStore();
+  const { orders, storeSettings, navigate, cancelCustomerOrder } = useStore();
   const [activeTab, setActiveTab] = useState<OrderTab>('All Orders');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [showCancelForm, setShowCancelForm] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
 
   useEffect(() => {
-    if (!selectedOrder) return;
+    setShowCancelForm(false);
+    setCancelReason('');
+    setCancelError('');
+  }, [selectedOrder?.id]);
+
+  useEffect(() => {
+    if (!invoiceOrder && !selectedOrder) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setSelectedOrder(null);
+        if (invoiceOrder) {
+          setInvoiceOrder(null);
+        } else {
+          setSelectedOrder(null);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedOrder]);
+  }, [invoiceOrder, selectedOrder]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (invoiceOrder) {
+      document.body.classList.add('printing-invoice');
+    } else {
+      document.body.classList.remove('printing-invoice');
+    }
+    return () => document.body.classList.remove('printing-invoice');
+  }, [invoiceOrder]);
 
   const completedCount = useMemo(
     () => orders.filter((order) => order.status === 'Completed').length,
@@ -441,6 +469,65 @@ export const OrdersPage: React.FC = () => {
                 />
               </section>
 
+              {/* Shipment Tracking Card */}
+              {(selectedOrder.trackingCourier ||
+                selectedOrder.trackingNumber ||
+                selectedOrder.trackingUrl ||
+                selectedOrder.dispatchedAt) && (
+                <section className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <Truck className="w-4 h-4 text-[#3a6b35]" />
+                    <h3 className="font-display text-sm font-bold text-[#1D3F1E]">
+                      Shipment Tracking
+                    </h3>
+                  </div>
+                  <div className="space-y-1.5 text-xs sm:text-sm text-neutral-700">
+                    {selectedOrder.trackingCourier && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span>Courier Partner</span>
+                        <span className="font-semibold text-[#1D3F1E]">
+                          {selectedOrder.trackingCourier}
+                        </span>
+                      </div>
+                    )}
+                    {selectedOrder.trackingNumber && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span>Tracking / AWB Number</span>
+                        <span className="font-mono text-xs font-semibold text-neutral-950">
+                          {selectedOrder.trackingNumber}
+                        </span>
+                      </div>
+                    )}
+                    {selectedOrder.dispatchedAt && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span>Dispatched On</span>
+                        <span className="text-xs font-medium text-neutral-800 tabular-nums">
+                          {new Date(selectedOrder.dispatchedAt).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </span>
+                      </div>
+                    )}
+                    {selectedOrder.trackingUrl &&
+                      /^https?:\/\//i.test(selectedOrder.trackingUrl) && (
+                        <div className="pt-1.5">
+                          <a
+                            href={selectedOrder.trackingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#eef4eb] hover:bg-[#dfeadd] text-[#1D3F1E] text-xs font-semibold transition-colors"
+                          >
+                            <span>Track Shipment</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      )}
+                  </div>
+                </section>
+              )}
+
               {/* Complete Product Details */}
               <section className="bg-white rounded-2xl border border-[#EAE5D9] overflow-hidden">
                 <div className="px-4 sm:px-5 py-3.5 bg-[#F6F3EA]/60 border-b border-[#EAE6DC]">
@@ -567,6 +654,20 @@ export const OrdersPage: React.FC = () => {
                           </span>
                         </div>
                       )}
+                      {selectedOrder.gstMode &&
+                        selectedOrder.gstMode !== 'disabled' &&
+                        (selectedOrder.tax ?? 0) > 0 && (
+                          <div className="flex items-center justify-between text-neutral-700">
+                            <span>
+                              GST ({selectedOrder.gstRatePercent ?? 0}%
+                              {selectedOrder.gstMode === 'inclusive' ? ' incl.' : ''})
+                              {selectedOrder.hsnCode ? ` · HSN ${selectedOrder.hsnCode}` : ''}
+                            </span>
+                            <span className="font-semibold text-neutral-950 tabular-nums">
+                              ₹{selectedOrder.tax}
+                            </span>
+                          </div>
+                        )}
                       <div className="flex items-center justify-between text-neutral-700">
                         <span>Delivery Charge</span>
                         {selectedOrder.deliveryFee === 0 ? (
@@ -613,14 +714,272 @@ export const OrdersPage: React.FC = () => {
                   </p>
                 </div>
               </section>
+
+              {/* Customer Self-Service Pre-Dispatch Cancellation */}
+              {(selectedOrder.status === 'Order Placed' ||
+                selectedOrder.status === 'Processing') && (
+                <section className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-3">
+                  {!showCancelForm ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-[#1D3F1E]">
+                          Need to cancel this order?
+                        </h3>
+                        <p className="text-xs text-neutral-600 mt-0.5">
+                          Eligible before dispatch. Full refund is initiated back to your payment source.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowCancelForm(true)}
+                        className="px-3.5 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Cancel Order
+                      </button>
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setCancelError('');
+                        if (cancellingOrder) return;
+                        setCancellingOrder(true);
+                        const result = await cancelCustomerOrder(
+                          selectedOrder.id,
+                          cancelReason.trim() || undefined
+                        );
+                        setCancellingOrder(false);
+                        if (result.ok && result.order) {
+                          setSelectedOrder(result.order);
+                          setShowCancelForm(false);
+                        } else if (!result.ok) {
+                          setCancelError(result.message);
+                        }
+                      }}
+                      className="space-y-2.5"
+                    >
+                      <p className="text-xs font-bold text-red-800">
+                        Confirm Order Cancellation (#{selectedOrder.id})
+                      </p>
+                      <input
+                        type="text"
+                        maxLength={300}
+                        value={cancelReason}
+                        onChange={(e) => setCancelReason(e.target.value)}
+                        placeholder="Optional reason (e.g. Ordered wrong pack size)..."
+                        className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-red-400"
+                      />
+                      {cancelError && (
+                        <p className="text-xs font-medium text-red-600">{cancelError}</p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={cancellingOrder}
+                          className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {cancellingOrder ? 'Cancelling...' : 'Confirm Cancel & Refund'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cancellingOrder}
+                          onClick={() => {
+                            setShowCancelForm(false);
+                            setCancelError('');
+                          }}
+                          className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:bg-[#F6F3EA] text-xs font-semibold text-neutral-700 cursor-pointer"
+                        >
+                          Keep Order
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </section>
+              )}
             </div>
 
             {/* Drawer Footer */}
-            <div className="bg-white border-t border-[#EAE5D9] px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shrink-0 flex justify-end">
+            <div className="bg-white border-t border-[#EAE5D9] px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shrink-0 flex flex-wrap items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => setInvoiceOrder(selectedOrder)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] text-[#1D3F1E] text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+              >
+                <FileText className="w-4 h-4 text-[#3a6b35]" />
+                <span>Tax Invoice</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setSelectedOrder(null)}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Tax Invoice Modal */}
+      {invoiceOrder && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-3 sm:p-6 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Tax Invoice for Order ${invoiceOrder.id}`}
+          onClick={() => setInvoiceOrder(null)}
+        >
+          <div
+            id="bj-printable-invoice"
+            className="w-full max-w-2xl bg-white rounded-2xl border border-[#EAE5D9] shadow-2xl p-5 sm:p-8 space-y-5 my-auto text-neutral-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#EAE5D9] pb-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#3a6b35]">
+                  {invoiceOrder.gstMode && invoiceOrder.gstMode !== 'disabled'
+                    ? 'Tax Invoice / Order Receipt'
+                    : 'Order Receipt'}
+                </p>
+                <h2 className="font-display text-xl font-extrabold text-[#1D3F1E] mt-0.5">
+                  {storeSettings.legalEntityName?.trim() || storeSettings.storeName || 'Barely Junk'}
+                </h2>
+                {storeSettings.businessAddress?.trim() && (
+                  <p className="text-xs text-neutral-600 mt-1 max-w-md">
+                    {storeSettings.businessAddress.trim()}
+                  </p>
+                )}
+                <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-neutral-600">
+                  {storeSettings.gstin?.trim() && (
+                    <span>GSTIN: {storeSettings.gstin.trim()}</span>
+                  )}
+                  {storeSettings.fssaiLicense?.trim() && (
+                    <span>FSSAI: {storeSettings.fssaiLicense.trim()}</span>
+                  )}
+                  {invoiceOrder.hsnCode && <span>HSN: {invoiceOrder.hsnCode}</span>}
+                </div>
+              </div>
+
+              <div className="text-right text-xs space-y-0.5 shrink-0">
+                <p className="font-bold text-[#1D3F1E] tabular-nums">
+                  Invoice #{invoiceOrder.id}
+                </p>
+                <p className="text-neutral-600 tabular-nums">Date: {invoiceOrder.placedAt}</p>
+                <p className="text-neutral-600">
+                  Payment: {invoiceOrder.payment?.paymentStatus ?? invoiceOrder.paymentStatus ?? 'Paid'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-[#FBF9F4] rounded-xl border border-[#EAE5D9] p-4">
+              <div>
+                <p className="font-bold text-[#1D3F1E] uppercase tracking-wider text-[10px]">
+                  Billed &amp; Shipped To
+                </p>
+                <p className="font-semibold text-neutral-900 mt-1">
+                  {invoiceOrder.address.fullName}
+                </p>
+                <p className="text-neutral-600 mt-0.5 leading-relaxed">
+                  {formatFullAddress(invoiceOrder.address)}
+                </p>
+                <p className="text-neutral-600 mt-0.5 tabular-nums">
+                  Phone: {invoiceOrder.address.phone}
+                </p>
+              </div>
+              <div className="sm:text-right">
+                <p className="font-bold text-[#1D3F1E] uppercase tracking-wider text-[10px]">
+                  Payment Reference
+                </p>
+                <p className="font-semibold text-neutral-900 mt-1">
+                  {invoiceOrder.paymentMethod}
+                </p>
+                {invoiceOrder.payment?.razorpayPaymentId && (
+                  <p className="font-mono text-[11px] text-neutral-600 mt-0.5 break-all">
+                    {invoiceOrder.payment.razorpayPaymentId}
+                  </p>
+                )}
+                {storeSettings.supportEmail && (
+                  <p className="text-neutral-600 mt-1">{storeSettings.supportEmail}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-[#EAE5D9] text-neutral-600">
+                    <th className="py-2 text-left font-semibold">Item</th>
+                    <th className="py-2 text-center font-semibold">Pack</th>
+                    <th className="py-2 text-center font-semibold">Qty</th>
+                    <th className="py-2 text-right font-semibold">Rate</th>
+                    <th className="py-2 text-right font-semibold">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAE6DC]/70">
+                  {invoiceOrder.items.map((item, idx) => (
+                    <tr key={`inv-${idx}`}>
+                      <td className="py-2.5 pr-2 font-medium text-neutral-900">
+                        {item.name}
+                      </td>
+                      <td className="py-2.5 text-center text-neutral-600">{item.packSize}</td>
+                      <td className="py-2.5 text-center tabular-nums">{item.quantity}</td>
+                      <td className="py-2.5 text-right tabular-nums">₹{item.unitPrice}</td>
+                      <td className="py-2.5 text-right font-semibold tabular-nums">
+                        ₹{item.unitPrice * item.quantity}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="border-t border-[#EAE5D9] pt-3 space-y-1.5 text-xs max-w-xs ml-auto">
+              <div className="flex justify-between text-neutral-600">
+                <span>Items Subtotal</span>
+                <span className="tabular-nums font-medium">₹{invoiceOrder.subtotal}</span>
+              </div>
+              {invoiceOrder.gstMode &&
+                invoiceOrder.gstMode !== 'disabled' &&
+                (invoiceOrder.tax ?? 0) > 0 && (
+                  <div className="flex justify-between text-neutral-600">
+                    <span>
+                      GST ({invoiceOrder.gstRatePercent ?? 0}%
+                      {invoiceOrder.gstMode === 'inclusive' ? ' included' : ''})
+                    </span>
+                    <span className="tabular-nums font-medium">₹{invoiceOrder.tax}</span>
+                  </div>
+                )}
+              <div className="flex justify-between text-neutral-600">
+                <span>Delivery Fee</span>
+                <span className="tabular-nums font-medium">
+                  {invoiceOrder.deliveryFee === 0 ? 'FREE' : `₹${invoiceOrder.deliveryFee}`}
+                </span>
+              </div>
+              {(invoiceOrder.handlingFee ?? 0) > 0 && (
+                <div className="flex justify-between text-neutral-600">
+                  <span>Handling Charge</span>
+                  <span className="tabular-nums font-medium">₹{invoiceOrder.handlingFee}</span>
+                </div>
+              )}
+              <div className="flex justify-between pt-2 border-t border-[#EAE5D9] text-sm font-extrabold text-[#1D3F1E]">
+                <span>Grand Total ({invoiceOrder.currency ?? 'INR'})</span>
+                <span className="tabular-nums">₹{invoiceOrder.total}</span>
+              </div>
+            </div>
+
+            <div className="no-print flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#EAE5D9]">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print / Save PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInvoiceOrder(null)}
+                className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:bg-[#F6F3EA] text-xs font-semibold text-neutral-700 cursor-pointer"
               >
                 Close
               </button>

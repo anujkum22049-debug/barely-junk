@@ -15,10 +15,204 @@ import { calculateProductReviewSummary } from '../../services/reviewService.ts';
 import type { CartItem, PackSize } from '../../types.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
 import { getRazorpayServerConfig } from '../config.ts';
+import { createDbRateLimitMiddleware } from '../dbRateLimitAndLocks.ts';
+import { logError, logWarn } from '../logger.ts';
 import { serializeAddress, serializeProduct, serializeReview } from '../serializers.ts';
 import { getActiveStoreSettings } from '../storeSettings.ts';
 
 const router = Router();
+
+export interface ReverseGeocodeLocation {
+  houseBuilding: string;
+  streetArea: string;
+  city: string;
+  state: string;
+  pincode: string;
+  fullAddress: string;
+  lat: number;
+  lng: number;
+}
+
+const GEOCODE_CACHE_TTL_MS = 15 * 60 * 1000;
+const GEOCODE_CACHE_MAX_ENTRIES = 500;
+const geocodeMemoryCache = new Map<
+  string,
+  { expiresAt: number; location: ReverseGeocodeLocation }
+>();
+
+const geocodeLimiter = createDbRateLimitMiddleware({
+  prefix: 'geocode_reverse',
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  code: 'RATE_LIMITED',
+  message: 'Too many location detection requests. Please enter your address manually or retry shortly.',
+  keyGenerator: (req) => (req as AuthRequest).auth?.user?.id || req.ip || 'unknown',
+});
+
+function cleanIndianPincode(raw?: string): string {
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  return digits.length >= 6 ? digits.slice(0, 6) : '';
+}
+
+export function clearGeocodeCacheForTests(): void {
+  geocodeMemoryCache.clear();
+}
+
+export async function reverseGeocodeCoordinates(
+  lat: number,
+  lng: number,
+  fetchImpl: typeof fetch = fetch
+): Promise<ReverseGeocodeLocation | null> {
+  const roundedKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const now = Date.now();
+  const cached = geocodeMemoryCache.get(roundedKey);
+  if (cached && cached.expiresAt > now) {
+    return { ...cached.location, lat, lng };
+  }
+  if (cached) {
+    geocodeMemoryCache.delete(roundedKey);
+  }
+
+  let resolved: ReverseGeocodeLocation | null = null;
+
+  try {
+    const nominatimRes = await fetchImpl(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        String(lat)
+      )}&lon=${encodeURIComponent(String(lng))}&addressdetails=1`,
+      {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'BarelyJunkStorefront/1.0 (+https://barelyjunk.in)',
+        },
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+
+    if (nominatimRes.ok) {
+      const data = (await nominatimRes.json()) as {
+        display_name?: string;
+        address?: {
+          house_number?: string;
+          building?: string;
+          road?: string;
+          neighbourhood?: string;
+          suburb?: string;
+          residential?: string;
+          quarter?: string;
+          city_district?: string;
+          city?: string;
+          town?: string;
+          village?: string;
+          county?: string;
+          state_district?: string;
+          state?: string;
+          postcode?: string;
+        };
+      };
+      const addr = data.address;
+      if (addr) {
+        const houseBuilding = [addr.house_number, addr.building]
+          .filter(Boolean)
+          .join(', ');
+        const streetParts = [
+          addr.road,
+          addr.neighbourhood || addr.residential || addr.quarter,
+          addr.suburb,
+        ].filter(Boolean);
+        const streetArea = streetParts.join(', ') || addr.city_district || '';
+        const city =
+          addr.city ||
+          addr.town ||
+          addr.village ||
+          addr.state_district ||
+          addr.county ||
+          '';
+        const state = addr.state || '';
+        const pincode = cleanIndianPincode(addr.postcode);
+        const fullAddress =
+          [houseBuilding, streetArea, city, state, pincode]
+            .filter(Boolean)
+            .join(', ') ||
+          data.display_name ||
+          `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+
+        resolved = {
+          houseBuilding,
+          streetArea,
+          city,
+          state,
+          pincode,
+          fullAddress,
+          lat,
+          lng,
+        };
+      }
+    }
+  } catch (err) {
+    logWarn('geocode.nominatim_failed', {
+      message: err instanceof Error ? err.message : 'Upstream error',
+    });
+  }
+
+  if (!resolved) {
+    try {
+      const bdcRes = await fetchImpl(
+        `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+          String(lat)
+        )}&longitude=${encodeURIComponent(String(lng))}&localityLanguage=en`,
+        {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (bdcRes.ok) {
+        const data = (await bdcRes.json()) as {
+          locality?: string;
+          city?: string;
+          principalSubdivision?: string;
+          postcode?: string;
+        };
+        const city = data.city || data.locality || '';
+        const streetArea =
+          data.locality && data.locality !== city ? data.locality : '';
+        const state = data.principalSubdivision || '';
+        const pincode = cleanIndianPincode(data.postcode);
+        const fullAddress = [streetArea, city, state, pincode]
+          .filter(Boolean)
+          .join(', ');
+        resolved = {
+          houseBuilding: '',
+          streetArea,
+          city,
+          state,
+          pincode,
+          fullAddress: fullAddress || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+          lat,
+          lng,
+        };
+      }
+    } catch (err) {
+      logWarn('geocode.bigdatacloud_failed', {
+        message: err instanceof Error ? err.message : 'Upstream error',
+      });
+    }
+  }
+
+  if (resolved) {
+    if (geocodeMemoryCache.size >= GEOCODE_CACHE_MAX_ENTRIES) {
+      const oldestKey = geocodeMemoryCache.keys().next().value;
+      if (oldestKey) geocodeMemoryCache.delete(oldestKey);
+    }
+    geocodeMemoryCache.set(roundedKey, {
+      expiresAt: now + GEOCODE_CACHE_TTL_MS,
+      location: resolved,
+    });
+  }
+
+  return resolved;
+}
 
 // ---------------------------------------------------------------------------
 // Public Store Settings, Catalog & Approved Reviews
@@ -32,7 +226,7 @@ router.get('/store/settings', async (_req, res) => {
       razorpayConfigured: getRazorpayServerConfig().liveConfigured,
     });
   } catch (error) {
-    console.error('Failed to load store settings:', error);
+    logError('store.settings_fetch_failed', error);
     res.status(500).json({
       code: 'STORE_SETTINGS_FETCH_ERROR',
       message: 'Unable to load store configuration.',
@@ -62,7 +256,7 @@ router.get('/products', async (_req, res) => {
 
     res.json({ products: serialized });
   } catch (error) {
-    console.error('Failed to list products:', error);
+    logError('store.products_fetch_failed', error);
     res.status(500).json({
       code: 'PRODUCTS_FETCH_ERROR',
       message: 'Unable to load product catalog.',
@@ -103,12 +297,43 @@ router.get('/products/:productId/reviews', async (req, res) => {
     const summary = calculateProductReviewSummary(productId, publicReviews);
     res.json({ summary });
   } catch (error) {
-    console.error('Failed to load product reviews:', error);
+    logError('store.reviews_fetch_failed', error);
     res.status(500).json({
       code: 'REVIEWS_FETCH_ERROR',
       message: 'Unable to load product reviews.',
     });
   }
+});
+
+router.get('/geocode/reverse', geocodeLimiter, async (req, res) => {
+  const latRaw = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
+  const lonRaw = typeof req.query.lon === 'string' ? Number(req.query.lon) : NaN;
+
+  if (
+    !Number.isFinite(latRaw) ||
+    !Number.isFinite(lonRaw) ||
+    latRaw < -90 ||
+    latRaw > 90 ||
+    lonRaw < -180 ||
+    lonRaw > 180
+  ) {
+    res.status(400).json({
+      code: 'INVALID_COORDINATES',
+      message: 'Valid latitude (-90..90) and longitude (-180..180) are required.',
+    });
+    return;
+  }
+
+  const location = await reverseGeocodeCoordinates(latRaw, lonRaw);
+  if (!location) {
+    res.status(502).json({
+      code: 'GEOCODE_UNAVAILABLE',
+      message: 'Address lookup is temporarily unavailable. Please enter your address manually.',
+    });
+    return;
+  }
+
+  res.json({ location });
 });
 
 // ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { and, eq, gt, isNull } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { getConfiguredAdminEmails } from '../../db/seed.ts';
 import { sessions, users } from '../../db/schema.ts';
-import { adminAuth } from '../../lib/firebase-admin.ts';
+import { verifyFirebaseIdToken } from '../../lib/firebase-admin.ts';
 import { getSessionCookieOptions, getSessionSecret } from '../config.ts';
 import type { DbUserRow } from '../serializers.ts';
 
@@ -17,6 +17,28 @@ export interface AuthRequest extends Request {
     sessionId?: string;
     via: 'cookie' | 'firebase-bearer';
   };
+}
+
+export function hasSessionCookieAttempt(req: Pick<Request, 'signedCookies' | 'cookies' | 'headers'>): boolean {
+  if (typeof req.signedCookies?.[SESSION_COOKIE_NAME] === 'string' && req.signedCookies[SESSION_COOKIE_NAME].trim().length > 0) {
+    return true;
+  }
+  if (typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string' && req.cookies[SESSION_COOKIE_NAME].trim().length > 0) {
+    return true;
+  }
+  const rawCookieHeader = req.headers?.cookie;
+  if (typeof rawCookieHeader === 'string' && /(?:^|;\s*)bj_session=/.test(rawCookieHeader)) {
+    return true;
+  }
+  return false;
+}
+
+export function shouldAllowFirebaseBearerFallback(
+  req: Pick<Request, 'signedCookies' | 'cookies' | 'headers'>,
+  hasAuthenticatedSession: boolean
+): boolean {
+  if (hasAuthenticatedSession) return false;
+  return !hasSessionCookieAttempt(req);
 }
 
 export function hashSecretToken(rawToken: string): string {
@@ -102,16 +124,24 @@ async function resolveAuthFromRequest(
         return { user: userRow, sessionId: sessionRow.id, via: 'cookie' };
       }
     }
+
+    // Session cookie was presented but missing, expired, or revoked: do not silently fall back to Bearer.
+    return undefined;
   }
 
-  // 2. Fallback: Authorization: Bearer <Firebase ID Token>
+  // If a malformed/unsigned bj_session cookie header was sent, refuse silent Bearer bypass.
+  if (!shouldAllowFirebaseBearerFallback(req, false)) {
+    return undefined;
+  }
+
+  // 2. Fallback: Authorization: Bearer <Firebase ID Token> (only when no session cookie exists)
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const idToken = authHeader.slice('Bearer '.length).trim();
     if (!idToken) return undefined;
 
     try {
-      const decoded = await adminAuth.verifyIdToken(idToken);
+      const decoded = await verifyFirebaseIdToken(idToken);
       const email = decoded.email?.trim().toLowerCase();
       if (!email || decoded.email_verified !== true) {
         return undefined;

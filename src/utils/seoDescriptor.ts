@@ -27,6 +27,10 @@ const STATIC_ROUTE_TO_PATH: Record<Exclude<PageRoute, 'product'>, string> = {
   addresses: '/addresses',
   reviews: '/reviews',
   support: '/support',
+  'privacy-policy': '/privacy-policy',
+  terms: '/terms',
+  'refund-policy': '/refund-policy',
+  'shipping-policy': '/shipping-policy',
   account: '/account',
   admin: '/admin',
 };
@@ -457,6 +461,56 @@ export function buildCorePageSeoDescriptor(params: {
       ogType: 'website',
       ogImageUrl: defaultOgImage,
       jsonLd: [organizationLd, faqLd],
+    };
+  }
+
+  if (
+    page === 'privacy-policy' ||
+    page === 'terms' ||
+    page === 'refund-policy' ||
+    page === 'shipping-policy'
+  ) {
+    const policyMeta: Record<
+      'privacy-policy' | 'terms' | 'refund-policy' | 'shipping-policy',
+      { name: string; desc: string }
+    > = {
+      'privacy-policy': {
+        name: 'Privacy Policy',
+        desc: `Read the ${storeName} Privacy Policy covering account, order, Razorpay payment security, and cookie practices.`,
+      },
+      terms: {
+        name: 'Terms & Conditions',
+        desc: `Review ${storeName} Terms & Conditions for online prepaid snack orders, product details, and storefront use.`,
+      },
+      'refund-policy': {
+        name: 'Refund & Cancellation Policy',
+        desc: `Learn how ${storeName} handles order cancellations prior to dispatch and Razorpay refund timelines.`,
+      },
+      'shipping-policy': {
+        name: 'Shipping & Delivery Policy',
+        desc: `View ${storeName} dispatch timelines, delivery charges, free shipping threshold, and tracking policies.`,
+      },
+    };
+    const meta = policyMeta[page];
+    const path = STATIC_ROUTE_TO_PATH[page];
+    const canonicalUrl = `${origin}${path}`;
+    const breadcrumbLd: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+        { '@type': 'ListItem', position: 2, name: meta.name, item: canonicalUrl },
+      ],
+    };
+
+    return {
+      title: `${meta.name} | ${storeName}`,
+      description: truncateDescription(meta.desc),
+      robots: 'index, follow',
+      canonicalUrl,
+      ogType: 'website',
+      ogImageUrl: defaultOgImage,
+      jsonLd: [organizationLd, breadcrumbLd],
     };
   }
 

@@ -662,12 +662,20 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
       paymentMethod: 'Online Payment',
       paymentStatus: 'Refunded',
       subtotalPaise: 30000,
+      taxPaise: 0,
+      gstRateBps: 0,
+      hsnCode: '',
+      gstMode: 'disabled',
       deliveryFeePaise: 0,
       handlingFeePaise: 200,
       totalPaise: 30200,
       currency: 'INR',
       shippingAddressJson:
         '{"id":"addr_1","fullName":"Aarav","phone":"9876543210","pincode":"380015","houseBuilding":"12","streetArea":"SG Highway","city":"Ahmedabad","state":"Gujarat","label":"Home"}',
+      trackingCourier: null,
+      trackingNumber: null,
+      trackingUrl: null,
+      dispatchedAt: null,
       placedAt: '19 Nov 2026',
       completedAt: null,
       cancelledAt: '2026-11-19T10:30:00.000Z',
@@ -795,6 +803,10 @@ describe('Final Admin Panel — Store Settings & Pricing Enforcement', () => {
     const paidShipping = computeOrderPricingBreakdown(20000, settingsRecord);
     assert.deepEqual(paidShipping, {
       subtotalPaise: 20000,
+      taxPaise: 0,
+      gstRateBps: 0,
+      hsnCode: '',
+      gstMode: 'disabled',
       deliveryFeePaise: 5000,
       handlingFeePaise: 500,
       totalPaise: 25500,
@@ -803,6 +815,10 @@ describe('Final Admin Panel — Store Settings & Pricing Enforcement', () => {
     const freeShipping = computeOrderPricingBreakdown(35000, settingsRecord);
     assert.deepEqual(freeShipping, {
       subtotalPaise: 35000,
+      taxPaise: 0,
+      gstRateBps: 0,
+      hsnCode: '',
+      gstMode: 'disabled',
       deliveryFeePaise: 0,
       handlingFeePaise: 500,
       totalPaise: 35500,

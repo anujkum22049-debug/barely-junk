@@ -5,6 +5,7 @@ import {
   AdminCustomerSummary,
   AdminInventoryVariantItem,
   AdminOverviewMetrics,
+  AdminPaginationMeta,
   AdminRefundOrderSummary,
   DietaryTag,
   NutritionRow,
@@ -59,23 +60,58 @@ export function fetchAdminOverview(
 }
 
 export function fetchAdminOrders(
-  signal?: AbortSignal
-): Promise<{ orders: Order[] }> {
-  return apiRequest<{ orders: Order[] }>('/api/admin/orders', {
-    method: 'GET',
-    signal,
-  });
+  optionsOrSignal?:
+    | AbortSignal
+    | { page?: number; limit?: number; status?: string; search?: string },
+  maybeSignal?: AbortSignal
+): Promise<{ orders: Order[]; pagination?: AdminPaginationMeta }> {
+  const isSignal =
+    optionsOrSignal &&
+    typeof optionsOrSignal === 'object' &&
+    'aborted' in optionsOrSignal;
+  const opts = isSignal ? undefined : optionsOrSignal;
+  const signal = isSignal ? (optionsOrSignal as AbortSignal) : maybeSignal;
+  const params = new URLSearchParams();
+  if (opts?.page) params.set('page', String(opts.page));
+  if (opts?.limit) params.set('limit', String(opts.limit));
+  if (opts?.status && opts.status !== 'All') params.set('status', opts.status);
+  if (opts?.search?.trim()) params.set('search', opts.search.trim());
+  const qs = params.toString();
+
+  return apiRequest<{ orders: Order[]; pagination?: AdminPaginationMeta }>(
+    `/api/admin/orders${qs ? `?${qs}` : ''}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
 }
 
 export function updateAdminOrderStatus(
   orderId: string,
-  status: OrderStatus
+  status: OrderStatus,
+  tracking?: {
+    trackingCourier?: string;
+    trackingNumber?: string;
+    trackingUrl?: string;
+  }
 ): Promise<{ order: Order }> {
   return apiRequest<{ order: Order }>(
     `/api/admin/orders/${encodeURIComponent(orderId)}/status`,
     {
       method: 'PATCH',
-      body: { status },
+      body: {
+        status,
+        ...(tracking?.trackingCourier !== undefined
+          ? { trackingCourier: tracking.trackingCourier }
+          : {}),
+        ...(tracking?.trackingNumber !== undefined
+          ? { trackingNumber: tracking.trackingNumber }
+          : {}),
+        ...(tracking?.trackingUrl !== undefined
+          ? { trackingUrl: tracking.trackingUrl }
+          : {}),
+      },
     }
   );
 }
@@ -120,12 +156,31 @@ export function issueAdminOrderRefund(
 }
 
 export function fetchAdminRefunds(
-  signal?: AbortSignal
-): Promise<{ refunds: AdminRefundOrderSummary[] }> {
-  return apiRequest<{ refunds: AdminRefundOrderSummary[] }>('/api/admin/refunds', {
-    method: 'GET',
-    signal,
-  });
+  optionsOrSignal?:
+    | AbortSignal
+    | { page?: number; limit?: number; filter?: string; search?: string },
+  maybeSignal?: AbortSignal
+): Promise<{ refunds: AdminRefundOrderSummary[]; pagination?: AdminPaginationMeta }> {
+  const isSignal =
+    optionsOrSignal &&
+    typeof optionsOrSignal === 'object' &&
+    'aborted' in optionsOrSignal;
+  const opts = isSignal ? undefined : optionsOrSignal;
+  const signal = isSignal ? (optionsOrSignal as AbortSignal) : maybeSignal;
+  const params = new URLSearchParams();
+  if (opts?.page) params.set('page', String(opts.page));
+  if (opts?.limit) params.set('limit', String(opts.limit));
+  if (opts?.filter && opts.filter !== 'All') params.set('filter', opts.filter);
+  if (opts?.search?.trim()) params.set('search', opts.search.trim());
+  const qs = params.toString();
+
+  return apiRequest<{ refunds: AdminRefundOrderSummary[]; pagination?: AdminPaginationMeta }>(
+    `/api/admin/refunds${qs ? `?${qs}` : ''}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
 }
 
 export function fetchAdminProducts(
@@ -248,12 +303,31 @@ export function adjustAdminInventoryVariant(
 }
 
 export function fetchAdminCustomers(
-  signal?: AbortSignal
-): Promise<{ customers: AdminCustomerSummary[] }> {
-  return apiRequest<{ customers: AdminCustomerSummary[] }>('/api/admin/customers', {
-    method: 'GET',
-    signal,
-  });
+  optionsOrSignal?:
+    | AbortSignal
+    | { page?: number; limit?: number; filter?: string; search?: string },
+  maybeSignal?: AbortSignal
+): Promise<{ customers: AdminCustomerSummary[]; pagination?: AdminPaginationMeta }> {
+  const isSignal =
+    optionsOrSignal &&
+    typeof optionsOrSignal === 'object' &&
+    'aborted' in optionsOrSignal;
+  const opts = isSignal ? undefined : optionsOrSignal;
+  const signal = isSignal ? (optionsOrSignal as AbortSignal) : maybeSignal;
+  const params = new URLSearchParams();
+  if (opts?.page) params.set('page', String(opts.page));
+  if (opts?.limit) params.set('limit', String(opts.limit));
+  if (opts?.filter && opts.filter !== 'All') params.set('filter', opts.filter);
+  if (opts?.search?.trim()) params.set('search', opts.search.trim());
+  const qs = params.toString();
+
+  return apiRequest<{ customers: AdminCustomerSummary[]; pagination?: AdminPaginationMeta }>(
+    `/api/admin/customers${qs ? `?${qs}` : ''}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
 }
 
 export function fetchAdminCustomerDetail(

@@ -52,6 +52,8 @@ import {
   hydrateBackendProduct,
   isProductInStock,
 } from '../utils/catalog';
+import { sanitizeStoredCartItems } from '../utils/cartStorage';
+import { computeClientCartPricing } from '../utils/commerceRules';
 import { normalizeStoredOrder } from '../utils/orderStatus';
 import { buildRoutePath, parseLocationToRouteState } from '../utils/seo';
 
@@ -75,6 +77,18 @@ const DEFAULT_CLIENT_STORE_SETTINGS: StoreSettings = {
   isStoreOpen: true,
   closureNotice:
     'We are temporarily paused for restocking. Fresh batches return shortly!',
+  legalEntityName: '',
+  businessAddress: '',
+  gstin: '',
+  fssaiLicense: '',
+  grievanceOfficerName: '',
+  grievanceOfficerEmail: '',
+  gstEnabled: false,
+  gstRatePercent: 0,
+  hsnCode: '',
+  pricesIncludeGst: true,
+  serviceabilityMode: 'all',
+  serviceablePincodesText: '',
 };
 
 const EMPTY_USER: UserProfile = {
@@ -123,6 +137,7 @@ interface StoreContextValue {
   cart: CartItem[];
   itemCount: number;
   subtotal: number;
+  tax: number;
   deliveryFee: number;
   handlingFee: number;
   total: number;
@@ -166,6 +181,10 @@ interface StoreContextValue {
   lastPlacedOrder: Order | null;
   refreshOrders: () => Promise<void>;
   recordOrderSuccess: (order: Order) => void;
+  cancelCustomerOrder: (
+    orderId: string,
+    reason?: string
+  ) => Promise<{ ok: boolean; message: string; order?: Order }>;
 
   reviews: ProductReview[];
   userReviews: ProductReview[];
@@ -191,20 +210,15 @@ interface StoreContextValue {
 
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
 
-function readStorage<T>(key: string, fallback: T): T {
+function readCartStorage(): CartItem[] {
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const raw = localStorage.getItem(STORAGE_KEYS.cart);
+    if (!raw) return [];
+    return sanitizeStoredCartItems(JSON.parse(raw));
   } catch {
-    return fallback;
+    return [];
   }
 }
-
-const DEFAULT_CART: CartItem[] = [
-  { productId: 'makhana-sour-cream-onion', packSize: '100g', quantity: 1 },
-  { productId: 'makhana-tangy-masala', packSize: '100g', quantity: 1 },
-];
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialRoute = useMemo(() => {
@@ -236,7 +250,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [postAuthRedirect, setPostAuthRedirect] = useState<PageRoute | null>(null);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
 
-  const [cart, setCart] = useState<CartItem[]>(() => readStorage(STORAGE_KEYS.cart, DEFAULT_CART));
+  const [cart, setCart] = useState<CartItem[]>(() => readCartStorage());
 
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -370,12 +384,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
-  const hydrateServerCart = useCallback(async (mergeGuestIfTouched: boolean) => {
+  const hydrateServerCart = useCallback(async (mergeGuestCart: boolean) => {
     try {
-      if (mergeGuestIfTouched && guestTouchedCartRef.current && cartRef.current.length > 0) {
+      const localItems = sanitizeStoredCartItems(cartRef.current);
+      if (mergeGuestCart && (guestTouchedCartRef.current || localItems.length > 0)) {
         const merged = await apiRequest<{ items: CartItem[] }>('/api/cart/merge', {
           method: 'POST',
-          body: { items: cartRef.current },
+          body: { items: localItems },
         });
         if (Array.isArray(merged.items)) {
           setCart(merged.items);
@@ -384,16 +399,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const remote = await apiRequest<{ items: CartItem[] }>('/api/cart', {
           method: 'GET',
         });
-        if (Array.isArray(remote.items) && remote.items.length > 0) {
+        if (Array.isArray(remote.items)) {
           setCart(remote.items);
-        } else if (cartRef.current.length > 0) {
-          const seeded = await apiRequest<{ items: CartItem[] }>('/api/cart/merge', {
-            method: 'POST',
-            body: { items: cartRef.current },
-          });
-          if (Array.isArray(seeded.items)) {
-            setCart(seeded.items);
-          }
         }
       }
       guestTouchedCartRef.current = false;
@@ -705,23 +712,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [cart]
   );
 
-  const deliveryFee = useMemo(() => {
-    if (cart.length === 0) return 0;
-    return subtotal >= storeSettings.freeDeliveryThresholdRupees
-      ? 0
-      : storeSettings.deliveryFeeRupees;
-  }, [
-    cart.length,
-    storeSettings.deliveryFeeRupees,
-    storeSettings.freeDeliveryThresholdRupees,
-    subtotal,
-  ]);
+  const pricingSummary = useMemo(
+    () => computeClientCartPricing(subtotal, cart.length > 0, storeSettings),
+    [cart.length, storeSettings, subtotal]
+  );
 
-  const handlingFee = useMemo(() => {
-    return cart.length > 0 ? storeSettings.handlingFeeRupees : 0;
-  }, [cart.length, storeSettings.handlingFeeRupees]);
-
-  const total = Math.max(0, subtotal + deliveryFee + handlingFee);
+  const tax = pricingSummary.tax;
+  const deliveryFee = pricingSummary.deliveryFee;
+  const handlingFee = pricingSummary.handlingFee;
+  const total = pricingSummary.total;
 
   const applyAuthenticatedSession = useCallback(
     async (nextUser: UserProfile, toastText: string) => {
@@ -813,6 +812,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     activeSessionUserIdRef.current = '';
     serverCartReadyRef.current = false;
     guestTouchedCartRef.current = false;
+    setCart([]);
+    try {
+      localStorage.removeItem(STORAGE_KEYS.cart);
+    } catch {
+      // Ignore storage access errors
+    }
     setIsAuthenticated(false);
     setUser(EMPTY_USER);
     setAddresses([]);
@@ -954,6 +959,47 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clearCart();
     },
     [clearCart]
+  );
+
+  const cancelCustomerOrder = useCallback(
+    async (
+      orderId: string,
+      reason?: string
+    ): Promise<{ ok: boolean; message: string; order?: Order }> => {
+      try {
+        const res = await apiRequest<{
+          order: Order;
+          restoredUnits: number;
+          refundId?: string;
+        }>(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
+          method: 'POST',
+          body: reason?.trim() ? { reason: reason.trim() } : {},
+        });
+        const normalized = hydrateBackendOrderImages(normalizeStoredOrder(res.order));
+        setOrders((prev) =>
+          prev.map((item) => (item.id === normalized.id ? normalized : item))
+        );
+        void refreshCatalog();
+        showToast(
+          res.refundId
+            ? `Order #${orderId} cancelled & refund initiated`
+            : `Order #${orderId} cancelled`
+        );
+        return {
+          ok: true,
+          message: res.refundId
+            ? `Order cancelled and refund (${res.refundId}) initiated.`
+            : 'Order cancelled.',
+          order: normalized,
+        };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to cancel this order.';
+        showToast(msg);
+        return { ok: false, message: msg };
+      }
+    },
+    [refreshCatalog, showToast]
   );
 
   const eligibleReviewItems = useMemo(() => {
@@ -1136,6 +1182,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cart,
       itemCount,
       subtotal,
+      tax,
       deliveryFee,
       handlingFee,
       total,
@@ -1165,6 +1212,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       lastPlacedOrder,
       refreshOrders,
       recordOrderSuccess,
+      cancelCustomerOrder,
       reviews: userReviews,
       userReviews,
       eligibleReviewItems,
@@ -1197,6 +1245,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cart,
       itemCount,
       subtotal,
+      tax,
       deliveryFee,
       handlingFee,
       total,
@@ -1224,6 +1273,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       lastPlacedOrder,
       refreshOrders,
       recordOrderSuccess,
+      cancelCustomerOrder,
       userReviews,
       eligibleReviewItems,
       activeReviewReminder,

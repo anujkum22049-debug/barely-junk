@@ -2,6 +2,7 @@ import { and, eq, or } from 'drizzle-orm';
 import {
   DEFAULT_PUBLIC_LOGO_PATH,
   DEFAULT_PUBLIC_OG_IMAGE_PATH,
+  resolvePublicProductOgImage,
   toStaticSeoProducts,
 } from '../data/seoCatalog.ts';
 import { db, isDatabaseConfigured } from '../db/index.ts';
@@ -121,7 +122,14 @@ async function fetchActiveProductFromDb(
       .from(productVariants)
       .where(eq(productVariants.productId, row.id));
 
-    const serialized = serializeProduct(row, variantRows);
+    const rawSerialized = serializeProduct(row, variantRows);
+    const serialized: Product = {
+      ...rawSerialized,
+      image: resolvePublicProductOgImage(rawSerialized.image, rawSerialized.id),
+      gallery: rawSerialized.gallery.map((g) =>
+        resolvePublicProductOgImage(g, rawSerialized.id)
+      ),
+    };
 
     const approvedRatings = await db
       .select({ rating: reviews.rating })

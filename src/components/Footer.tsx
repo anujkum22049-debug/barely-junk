@@ -112,6 +112,40 @@ export const Footer: React.FC<FooterProps> = memo(({ tone = 'default' }) => {
                   LinkedIn
                 </a>
               </div>
+
+              <div className="flex flex-col gap-2.5 items-start">
+                <button
+                  type="button"
+                  onClick={() => navigate('privacy-policy')}
+                  className={linkClass}
+                >
+                  Privacy Policy
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('terms')}
+                  className={linkClass}
+                >
+                  Terms &amp; Conditions
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('refund-policy')}
+                  className={linkClass}
+                >
+                  Refund &amp; Cancellation
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('shipping-policy')}
+                  className={linkClass}
+                >
+                  Shipping &amp; Delivery
+                </button>
+              </div>
             </div>
           </div>
 

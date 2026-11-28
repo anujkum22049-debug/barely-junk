@@ -1,3 +1,5 @@
+import { apiRequest } from '../services/apiClient';
+
 export interface DetectedLocation {
   houseBuilding: string;
   streetArea: string;
@@ -9,128 +11,23 @@ export interface DetectedLocation {
   lng: number;
 }
 
-interface NominatimAddress {
-  house_number?: string;
-  building?: string;
-  road?: string;
-  neighbourhood?: string;
-  suburb?: string;
-  residential?: string;
-  quarter?: string;
-  city_district?: string;
-  city?: string;
-  town?: string;
-  village?: string;
-  county?: string;
-  state_district?: string;
-  state?: string;
-  postcode?: string;
-}
-
-function cleanPincode(raw?: string): string {
-  if (!raw) return '';
-  const digits = raw.replace(/\D/g, '');
-  if (digits.length >= 6) {
-    return digits.slice(0, 6);
-  }
-  return '';
-}
-
-async function reverseGeocodeNominatim(
+async function reverseGeocodeViaBackend(
   lat: number,
   lng: number
 ): Promise<DetectedLocation | null> {
   try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1`,
-      { headers: { Accept: 'application/json' } }
+    const params = new URLSearchParams({
+      lat: String(lat),
+      lon: String(lng),
+    });
+    const res = await apiRequest<{ location?: DetectedLocation }>(
+      `/api/geocode/reverse?${params.toString()}`,
+      {
+        method: 'GET',
+        skipAuthHeader: true,
+      }
     );
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      display_name?: string;
-      address?: NominatimAddress;
-    };
-    const addr = data.address;
-    if (!addr) return null;
-
-    const houseBuilding = [addr.house_number, addr.building]
-      .filter(Boolean)
-      .join(', ');
-
-    const streetParts = [
-      addr.road,
-      addr.neighbourhood || addr.residential || addr.quarter,
-      addr.suburb,
-    ].filter(Boolean);
-    const streetArea =
-      streetParts.join(', ') || addr.city_district || '';
-
-    const city =
-      addr.city ||
-      addr.town ||
-      addr.village ||
-      addr.state_district ||
-      addr.county ||
-      '';
-    const state = addr.state || '';
-    const pincode = cleanPincode(addr.postcode);
-    const fullAddress =
-      [houseBuilding, streetArea, city, state, pincode]
-        .filter(Boolean)
-        .join(', ') ||
-      data.display_name ||
-      `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-
-    return {
-      houseBuilding,
-      streetArea,
-      city,
-      state,
-      pincode,
-      fullAddress,
-      lat,
-      lng,
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function reverseGeocodeBigDataCloud(
-  lat: number,
-  lng: number
-): Promise<DetectedLocation | null> {
-  try {
-    const res = await fetch(
-      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`
-    );
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      locality?: string;
-      city?: string;
-      principalSubdivision?: string;
-      postcode?: string;
-    };
-
-    const city = data.city || data.locality || '';
-    const streetArea =
-      data.locality && data.locality !== city ? data.locality : '';
-    const state = data.principalSubdivision || '';
-    const pincode = cleanPincode(data.postcode);
-    const fullAddress = [streetArea, city, state, pincode]
-      .filter(Boolean)
-      .join(', ');
-
-    return {
-      houseBuilding: '',
-      streetArea,
-      city,
-      state,
-      pincode,
-      fullAddress: fullAddress || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
-      lat,
-      lng,
-    };
+    return res.location ?? null;
   } catch {
     return null;
   }
@@ -147,15 +44,9 @@ export function detectBrowserLiveLocation(): Promise<DetectedLocation> {
       async (position) => {
         const { latitude: lat, longitude: lng } = position.coords;
 
-        const fromNominatim = await reverseGeocodeNominatim(lat, lng);
-        if (fromNominatim) {
-          resolve(fromNominatim);
-          return;
-        }
-
-        const fromBigData = await reverseGeocodeBigDataCloud(lat, lng);
-        if (fromBigData) {
-          resolve(fromBigData);
+        const location = await reverseGeocodeViaBackend(lat, lng);
+        if (location) {
+          resolve(location);
           return;
         }
 

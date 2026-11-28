@@ -206,11 +206,19 @@ export function serializeOrder(
     paymentMethod: string;
     paymentStatus: string;
     subtotalPaise: number;
+    taxPaise?: number | null;
+    gstRateBps?: number | null;
+    hsnCode?: string | null;
+    gstMode?: string | null;
     deliveryFeePaise: number;
     handlingFeePaise: number;
     totalPaise: number;
     currency: string;
     shippingAddressJson: string;
+    trackingCourier?: string | null;
+    trackingNumber?: string | null;
+    trackingUrl?: string | null;
+    dispatchedAt?: string | null;
     placedAt: string;
     completedAt: string | null;
     cancelledAt?: string | null;
@@ -324,6 +332,13 @@ export function serializeOrder(
       parsedShortage && parsedShortage.length > 0 ? parsedShortage : undefined,
     items,
     subtotal: paiseToRupees(orderRow.subtotalPaise),
+    tax: paiseToRupees(orderRow.taxPaise ?? 0),
+    gstRatePercent: (orderRow.gstRateBps ?? 0) / 100,
+    hsnCode: orderRow.hsnCode || undefined,
+    gstMode:
+      orderRow.gstMode === 'inclusive' || orderRow.gstMode === 'exclusive'
+        ? orderRow.gstMode
+        : 'disabled',
     deliveryFee: paiseToRupees(orderRow.deliveryFeePaise),
     handlingFee: paiseToRupees(orderRow.handlingFeePaise),
     total: paiseToRupees(orderRow.totalPaise),
@@ -332,6 +347,10 @@ export function serializeOrder(
     paymentMethod: orderRow.paymentMethod as PaymentMethod,
     paymentStatus: orderRow.paymentStatus as PaymentStatus,
     payment,
+    trackingCourier: orderRow.trackingCourier ?? undefined,
+    trackingNumber: orderRow.trackingNumber ?? undefined,
+    trackingUrl: orderRow.trackingUrl ?? undefined,
+    dispatchedAt: orderRow.dispatchedAt ?? undefined,
     isDemoOrder: false,
   };
 }

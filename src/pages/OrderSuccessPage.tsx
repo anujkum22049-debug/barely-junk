@@ -138,6 +138,13 @@ export const OrderSuccessPage: React.FC = () => {
                   {paymentMeta.label}
                 </span>
               </div>
+              {(order.tax ?? 0) > 0 && (
+                <p className="text-[11px] text-neutral-600 tabular-nums">
+                  {order.gstMode === 'inclusive'
+                    ? `Includes GST (${order.gstRatePercent ?? 0}%): ₹${order.tax}`
+                    : `GST (${order.gstRatePercent ?? 0}%): ₹${order.tax}`}
+                </p>
+              )}
               <p className="font-display text-lg font-extrabold text-[#1D3F1E] tabular-nums">
                 {totalLabel}: ₹{order.total}
               </p>

@@ -36,3 +36,32 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@media print {
+  body.printing-invoice * {
+    visibility: hidden !important;
+  }
+
+  body.printing-invoice #bj-printable-invoice,
+  body.printing-invoice #bj-printable-invoice * {
+    visibility: visible !important;
+  }
+
+  body.printing-invoice #bj-printable-invoice {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: 100%;
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 16px !important;
+  }
+
+  body.printing-invoice .no-print {
+    display: none !important;
+  }
+}
+

@@ -3,6 +3,7 @@ import { CheckCircle2 } from 'lucide-react';
 import { CartDrawer } from './components/CartDrawer';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Navbar } from './components/Navbar';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ReviewReminderBanner } from './components/ReviewReminderBanner';
 import { SeoHead } from './components/SeoHead';
 import { StoreProvider, useStore } from './context/StoreContext';
@@ -40,6 +41,9 @@ const MyReviewsPage = lazy(() =>
 );
 const SupportPage = lazy(() =>
   import('./pages/SupportPage').then((m) => ({ default: m.SupportPage }))
+);
+const LegalPolicyPage = lazy(() =>
+  import('./pages/LegalPolicyPage').then((m) => ({ default: m.LegalPolicyPage }))
 );
 const AccountPage = lazy(() =>
   import('./pages/AccountPage').then((m) => ({ default: m.AccountPage }))
@@ -129,6 +133,11 @@ const AppShell: React.FC = () => {
         return <MyReviewsPage />;
       case 'support':
         return <SupportPage />;
+      case 'privacy-policy':
+      case 'terms':
+      case 'refund-policy':
+      case 'shipping-policy':
+        return <LegalPolicyPage policyRoute={currentPage} />;
       case 'account':
         return <AccountPage />;
       case 'admin':
@@ -148,6 +157,7 @@ const AppShell: React.FC = () => {
       <MobileBottomNav />
       <CartDrawer />
       <ReviewReminderBanner />
+      <OfflineIndicator />
 
       {toastMessage && (
         <div

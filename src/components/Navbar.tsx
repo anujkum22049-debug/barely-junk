@@ -15,6 +15,7 @@ import {
 import { useStore } from '../context/StoreContext';
 import { BRAND_IMAGES } from '../data/products';
 import { PageRoute } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const ACCOUNT_ROUTES: PageRoute[] = [
   'orders',
@@ -212,8 +213,9 @@ export const Navbar: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Sign In / Account Dropdown & Cart */}
+          {/* Right: PWA Install, Sign In / Account Dropdown & Cart */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton />
             {isAuthenticated ? (
               <div className="relative" ref={accountDropdownRef}>
                 <button

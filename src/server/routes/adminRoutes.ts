@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { type AppDatabase, db } from '../../db/index.ts';
 import {
@@ -27,6 +27,7 @@ import type {
   AdminInventoryVariantItem,
   AdminLowStockAlert,
   AdminOverviewMetrics,
+  AdminPaginationMeta,
   AdminRefundLogEntry,
   AdminRefundOrderSummary,
   AuthProviderType,
@@ -40,6 +41,16 @@ import {
   isProductionEnv,
   razorpayApiRequest,
 } from '../config.ts';
+import {
+  buildOrderCancelledEmail,
+  buildOrderDispatchedEmail,
+  buildRefundUpdateEmail,
+  dispatchIdempotentTransactionalEmail,
+} from '../emailService.ts';
+import {
+  acquireOrderOperationLock,
+  releaseOrderOperationLock,
+} from '../dbRateLimitAndLocks.ts';
 import { type AuthRequest, requireAdmin, requireAuth } from '../middleware/auth.ts';
 import { serializeOrder, serializeProduct, serializeReview } from '../serializers.ts';
 import {
@@ -50,7 +61,6 @@ import {
 } from '../storeSettings.ts';
 
 const router = Router();
-const activeOrderRefundLocks = new Set<string>();
 
 type DbOrTx = Pick<AppDatabase, 'select' | 'insert' | 'update' | 'delete'>;
 
@@ -331,6 +341,198 @@ export function computeAdminOverviewMetrics(input: {
   };
 }
 
+export function parsePaginationQuery(
+  query: Record<string, unknown>,
+  defaultLimit = 50,
+  maxLimit = 100
+): { page: number; limit: number; offset: number } {
+  const rawPage = Number(query.page);
+  const rawLimit = Number(query.limit);
+  const page =
+    Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit >= 1
+      ? Math.min(maxLimit, Math.floor(rawLimit))
+      : defaultLimit;
+  return {
+    page,
+    limit,
+    offset: (page - 1) * limit,
+  };
+}
+
+export function buildPaginationMeta(
+  page: number,
+  limit: number,
+  totalCount: number
+): AdminPaginationMeta {
+  const safeTotal = Math.max(0, Math.floor(totalCount));
+  const totalPages = Math.max(1, Math.ceil(safeTotal / Math.max(1, limit)));
+  return {
+    page: Math.min(page, totalPages),
+    limit,
+    totalCount: safeTotal,
+    totalPages,
+  };
+}
+
+export function computeAdminOverviewFromAggregates(input: {
+  orderAggregates: Array<{
+    status: string;
+    inventoryStatus: string | null;
+    paymentStatus: string;
+    count: number;
+    totalPaise: number | string;
+    refundedPaise: number | string;
+  }>;
+  reviewCounts: Array<{ status: string; count: number }>;
+  userCounts: Array<{ role: string; count: number }>;
+  products: Array<{
+    id: string;
+    name: string;
+    shortName: string;
+    inStock: boolean;
+    isActive: boolean;
+  }>;
+  variants: Array<{
+    id: string;
+    productId: string;
+    packSize: string;
+    pricePaise: number;
+    stockCount: number;
+    isAvailable: boolean;
+  }>;
+  lowStockThreshold: number;
+}): AdminOverviewMetrics {
+  const ordersByStatus: Record<OrderStatus, number> = {
+    'Order Placed': 0,
+    Processing: 0,
+    Dispatched: 0,
+    Completed: 0,
+    Cancelled: 0,
+  };
+
+  let totalOrdersCount = 0;
+  let grossRevenuePaise = 0;
+  let netRevenuePaise = 0;
+  let totalRefundedPaise = 0;
+  let paidOrdersCount = 0;
+  let shortageOrdersCount = 0;
+
+  for (const row of input.orderAggregates) {
+    const cnt = Math.max(0, Number(row.count || 0));
+    const sumTotal = Math.max(0, Number(row.totalPaise || 0));
+    const sumRefunded = Math.min(sumTotal, Math.max(0, Number(row.refundedPaise || 0)));
+
+    totalOrdersCount += cnt;
+    if (
+      row.status === 'Order Placed' ||
+      row.status === 'Processing' ||
+      row.status === 'Dispatched' ||
+      row.status === 'Completed' ||
+      row.status === 'Cancelled'
+    ) {
+      ordersByStatus[row.status] += cnt;
+    }
+
+    if (row.inventoryStatus === 'shortage' && row.status !== 'Cancelled') {
+      shortageOrdersCount += cnt;
+    }
+
+    if (
+      row.paymentStatus === 'Paid' ||
+      row.paymentStatus === 'Partially Refunded' ||
+      row.paymentStatus === 'Refunded'
+    ) {
+      grossRevenuePaise += sumTotal;
+      totalRefundedPaise += sumRefunded;
+    }
+    if (row.paymentStatus === 'Paid' || row.paymentStatus === 'Partially Refunded') {
+      netRevenuePaise += Math.max(0, sumTotal - sumRefunded);
+      paidOrdersCount += cnt;
+    }
+  }
+
+  let pendingReviewsCount = 0;
+  let approvedReviewsCount = 0;
+  for (const row of input.reviewCounts) {
+    const cnt = Math.max(0, Number(row.count || 0));
+    if (row.status === 'Pending') pendingReviewsCount += cnt;
+    if (row.status === 'Approved') approvedReviewsCount += cnt;
+  }
+
+  let totalCustomersCount = 0;
+  for (const row of input.userCounts) {
+    if (row.role === 'customer') {
+      totalCustomersCount += Math.max(0, Number(row.count || 0));
+    }
+  }
+
+  const productById = new Map(input.products.map((p) => [p.id, p]));
+  const variantsByProduct = new Map<string, typeof input.variants>();
+  const lowStockAlerts: AdminLowStockAlert[] = [];
+  let lowStockVariantsCount = 0;
+  let outOfStockVariantsCount = 0;
+
+  for (const v of input.variants) {
+    const list = variantsByProduct.get(v.productId) ?? [];
+    list.push(v);
+    variantsByProduct.set(v.productId, list);
+
+    const parent = productById.get(v.productId);
+    if (!parent || !v.isAvailable || v.pricePaise <= 0) continue;
+
+    if (v.stockCount <= 0) {
+      outOfStockVariantsCount += 1;
+    } else if (v.stockCount <= input.lowStockThreshold) {
+      lowStockVariantsCount += 1;
+    }
+
+    if (v.stockCount <= input.lowStockThreshold) {
+      lowStockAlerts.push({
+        variantId: v.id,
+        productId: parent.id,
+        productName: parent.name,
+        shortName: parent.shortName,
+        packSize: (v.packSize === '50g' || v.packSize === '200g' ? v.packSize : '100g') as PackSize,
+        stockCount: Math.max(0, v.stockCount),
+        isAvailable: Boolean(v.isAvailable),
+        isActive: Boolean(parent.isActive),
+      });
+    }
+  }
+
+  lowStockAlerts.sort((a, b) => a.stockCount - b.stockCount);
+
+  const outOfStockProductsCount = input.products.filter((p) => {
+    if (!p.inStock) return true;
+    const variants = variantsByProduct.get(p.id) ?? [];
+    if (variants.length === 0) return false;
+    return !variants.some((v) => v.isAvailable && v.pricePaise > 0 && v.stockCount > 0);
+  }).length;
+
+  const netRupees = paiseToRupees(netRevenuePaise);
+
+  return {
+    totalRevenueRupees: netRupees,
+    netRevenueRupees: netRupees,
+    grossRevenueRupees: paiseToRupees(grossRevenuePaise),
+    totalRefundedRupees: paiseToRupees(totalRefundedPaise),
+    paidOrdersCount,
+    totalOrdersCount,
+    ordersByStatus,
+    pendingReviewsCount,
+    approvedReviewsCount,
+    lowStockVariantsCount,
+    outOfStockVariantsCount,
+    outOfStockProductsCount,
+    shortageOrdersCount,
+    totalCustomersCount,
+    lowStockThreshold: input.lowStockThreshold,
+    lowStockAlerts,
+  };
+}
+
 export function parseAuditLogRow(row: {
   id: string;
   adminUserId: string;
@@ -442,6 +644,7 @@ export async function cancelAdminOrderWithGuard(
     refundRemaining: boolean;
     liveGatewayConfigured: boolean;
     isProduction: boolean;
+    allowedStatuses?: OrderStatus[];
     nowIso?: string;
   }
 ): Promise<{
@@ -464,6 +667,15 @@ export async function cancelAdminOrderWithGuard(
     throw new InvalidOrderCancelError(
       'ORDER_ALREADY_COMPLETED',
       'Delivered (Completed) orders cannot be cancelled. Use Refunds if a post-delivery refund is needed.'
+    );
+  }
+  if (
+    input.allowedStatuses &&
+    !input.allowedStatuses.includes(order.status as OrderStatus)
+  ) {
+    throw new InvalidOrderCancelError(
+      'CANCELLATION_NOT_ALLOWED',
+      `Orders in ${order.status} status can no longer be cancelled online. Please contact support.`
     );
   }
 
@@ -500,7 +712,7 @@ export async function cancelAdminOrderWithGuard(
   ) {
     const remainingPaise = Math.max(0, payment.amountPaise - payment.refundedAmountPaise);
     if (remainingPaise > 0) {
-      let refundId = `rfnd_local_${crypto.randomBytes(6).toString('hex')}`;
+      let refundId: string;
       if (input.liveGatewayConfigured && payment.razorpayPaymentId) {
         const res = await store.issueGatewayRefund({
           razorpayPaymentId: payment.razorpayPaymentId,
@@ -508,11 +720,19 @@ export async function cancelAdminOrderWithGuard(
           reason: input.reason,
         });
         refundId = res.refundId;
-      } else if (input.isProduction && payment.razorpayPaymentId) {
+      } else if (input.isProduction) {
+        if (!input.liveGatewayConfigured) {
+          throw new InvalidOrderCancelError(
+            'RAZORPAY_NOT_CONFIGURED',
+            'Razorpay credentials are required in production to refund captured online payments on cancellation.'
+          );
+        }
         throw new InvalidOrderCancelError(
-          'RAZORPAY_NOT_CONFIGURED',
-          'Razorpay credentials are required in production to refund captured online payments on cancellation.'
+          'MISSING_RAZORPAY_PAYMENT_ID',
+          'Cannot issue production refund because Razorpay payment ID is missing on this payment record.'
         );
+      } else {
+        refundId = `rfnd_local_${crypto.randomBytes(6).toString('hex')}`;
       }
 
       const nextTotal = payment.refundedAmountPaise + remainingPaise;
@@ -542,6 +762,64 @@ export async function cancelAdminOrderWithGuard(
     cancelled: true,
     restoredUnits: outcome.restoredUnits,
     refundId: refundPayload?.refundId,
+  };
+}
+
+export async function resolveRefundGatewayExecution(input: {
+  liveGatewayConfigured: boolean;
+  isProduction: boolean;
+  razorpayPaymentId: string | null | undefined;
+  amountPaise: number;
+  reason?: string;
+  issueGatewayRefund: (params: {
+    razorpayPaymentId: string;
+    amountPaise: number;
+    reason?: string;
+  }) => Promise<{ refundId: string }>;
+}): Promise<
+  | { ok: true; refundId: string }
+  | { ok: false; status: number; code: string; message: string }
+> {
+  if (input.liveGatewayConfigured && input.razorpayPaymentId) {
+    try {
+      const rzpRefund = await input.issueGatewayRefund({
+        razorpayPaymentId: input.razorpayPaymentId,
+        amountPaise: input.amountPaise,
+        reason: input.reason,
+      });
+      return { ok: true, refundId: rzpRefund.refundId };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        code: 'RAZORPAY_REFUND_FAILED',
+        message:
+          err instanceof Error ? err.message : 'Unable to process Razorpay refund.',
+      };
+    }
+  }
+
+  if (input.isProduction) {
+    if (!input.liveGatewayConfigured) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'RAZORPAY_NOT_CONFIGURED',
+        message: 'Razorpay credentials required to process live refunds.',
+      };
+    }
+    return {
+      ok: false,
+      status: 409,
+      code: 'MISSING_RAZORPAY_PAYMENT_ID',
+      message:
+        'Cannot issue production refund because Razorpay payment ID is missing on this payment record.',
+    };
+  }
+
+  return {
+    ok: true,
+    refundId: `rfnd_local_${crypto.randomBytes(6).toString('hex')}`,
   };
 }
 
@@ -719,22 +997,39 @@ router.use(requireAuth, requireAdmin);
 router.get('/overview', async (_req, res, next) => {
   try {
     const [
-      allOrders,
-      allPayments,
-      allReviews,
+      orderAggregates,
+      reviewCounts,
+      userCounts,
       allProducts,
       allVariants,
-      allUsers,
       activeSettings,
     ] = await Promise.all([
-      db.select().from(orders),
       db
         .select({
-          orderId: payments.orderId,
-          refundedAmountPaise: payments.refundedAmountPaise,
+          status: orders.status,
+          inventoryStatus: orders.inventoryStatus,
+          paymentStatus: orders.paymentStatus,
+          count: sql<number>`count(*)::int`,
+          totalPaise: sql<number>`coalesce(sum(${orders.totalPaise}), 0)::bigint`,
+          refundedPaise: sql<number>`coalesce(sum(least(${orders.totalPaise}, coalesce(${payments.refundedAmountPaise}, 0))), 0)::bigint`,
         })
-        .from(payments),
-      db.select({ status: reviews.status }).from(reviews),
+        .from(orders)
+        .leftJoin(payments, eq(orders.id, payments.orderId))
+        .groupBy(orders.status, orders.inventoryStatus, orders.paymentStatus),
+      db
+        .select({
+          status: reviews.status,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(reviews)
+        .groupBy(reviews.status),
+      db
+        .select({
+          role: users.role,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(users)
+        .groupBy(users.role),
       db
         .select({
           id: products.id,
@@ -754,17 +1049,15 @@ router.get('/overview', async (_req, res, next) => {
           isAvailable: productVariants.isAvailable,
         })
         .from(productVariants),
-      db.select({ role: users.role }).from(users),
       getActiveStoreSettings(),
     ]);
 
-    const metrics = computeAdminOverviewMetrics({
-      orders: allOrders,
-      payments: allPayments,
-      reviews: allReviews,
+    const metrics = computeAdminOverviewFromAggregates({
+      orderAggregates,
+      reviewCounts,
+      userCounts,
       products: allProducts,
       variants: allVariants,
-      users: allUsers,
       lowStockThreshold: activeSettings.settings.lowStockThreshold,
     });
 
@@ -774,52 +1067,124 @@ router.get('/overview', async (_req, res, next) => {
   }
 });
 
-router.get('/orders', async (_req, res, next) => {
+router.get('/orders', async (req, res, next) => {
   try {
-    const allOrders = await db.select().from(orders).orderBy(desc(orders.createdAt));
-    if (allOrders.length === 0) {
-      res.json({ orders: [] });
+    const { page, limit, offset } = parsePaginationQuery(req.query as Record<string, unknown>, 50, 100);
+    const statusParam = typeof req.query.status === 'string' ? req.query.status.trim() : 'All';
+    const searchParam = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    const conditions: SQL[] = [];
+    if (statusParam === 'Shortages') {
+      conditions.push(and(eq(orders.inventoryStatus, 'shortage'), ne(orders.status, 'Cancelled'))!);
+    } else if (
+      statusParam === 'Order Placed' ||
+      statusParam === 'Processing' ||
+      statusParam === 'Dispatched' ||
+      statusParam === 'Completed' ||
+      statusParam === 'Cancelled'
+    ) {
+      conditions.push(eq(orders.status, statusParam));
+    }
+
+    if (searchParam) {
+      const pattern = `%${searchParam}%`;
+      conditions.push(
+        or(
+          ilike(orders.id, pattern),
+          ilike(users.name, pattern),
+          ilike(users.email, pattern),
+          ilike(payments.razorpayOrderId, pattern),
+          ilike(payments.razorpayPaymentId, pattern)
+        )!
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [{ count: totalCountRaw }] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(orders)
+      .leftJoin(users, eq(orders.userId, users.id))
+      .leftJoin(payments, eq(orders.id, payments.orderId))
+      .where(whereClause);
+
+    const totalCount = Math.max(0, Number(totalCountRaw || 0));
+    const pagination = buildPaginationMeta(page, limit, totalCount);
+    const effectiveOffset = (pagination.page - 1) * pagination.limit;
+
+    if (totalCount === 0) {
+      res.json({ orders: [], pagination });
       return;
     }
 
-    const orderIds = allOrders.map((o) => o.id);
-    const [allItems, allPayments, allUsers] = await Promise.all([
-      db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds)),
-      db.select().from(payments).where(inArray(payments.orderId, orderIds)),
-      db
-        .select({ id: users.id, name: users.name, email: users.email, phone: users.phone })
-        .from(users),
-    ]);
+    const pageRows = await db
+      .select({
+        order: orders,
+        payment: payments,
+        userName: users.name,
+        userEmail: users.email,
+        userPhone: users.phone,
+      })
+      .from(orders)
+      .leftJoin(users, eq(orders.userId, users.id))
+      .leftJoin(payments, eq(orders.id, payments.orderId))
+      .where(whereClause)
+      .orderBy(desc(orders.createdAt))
+      .limit(pagination.limit)
+      .offset(effectiveOffset);
 
-    const itemsByOrder = new Map<string, typeof allItems>();
-    for (const item of allItems) {
+    const orderIds = pageRows.map((row) => row.order.id);
+    const pageItems =
+      orderIds.length > 0
+        ? await db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds))
+        : [];
+
+    const itemsByOrder = new Map<string, typeof pageItems>();
+    for (const item of pageItems) {
       const list = itemsByOrder.get(item.orderId) ?? [];
       list.push(item);
       itemsByOrder.set(item.orderId, list);
     }
-    const paymentByOrder = new Map<string, (typeof allPayments)[number]>();
-    for (const p of allPayments) {
-      paymentByOrder.set(p.orderId, p);
-    }
-    const userById = new Map(allUsers.map((u) => [u.id, u]));
 
     res.json({
-      orders: allOrders.map((o) =>
+      orders: pageRows.map((row) =>
         serializeOrder(
-          o,
-          itemsByOrder.get(o.id) ?? [],
-          paymentByOrder.get(o.id) ?? null,
-          userById.get(o.userId) ?? null
+          row.order,
+          itemsByOrder.get(row.order.id) ?? [],
+          row.payment ?? null,
+          row.userEmail
+            ? { name: row.userName ?? '', email: row.userEmail, phone: row.userPhone ?? '' }
+            : null
         )
       ),
+      pagination,
     });
   } catch (err) {
     next(err);
   }
 });
 
-const updateOrderStatusSchema = z.object({
+export const updateOrderStatusSchema = z.object({
   status: z.enum(['Order Placed', 'Processing', 'Dispatched', 'Completed']),
+  trackingCourier: z.string().trim().max(80).optional(),
+  trackingNumber: z.string().trim().max(80).optional(),
+  trackingUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .refine(
+      (val) => {
+        if (!val) return true;
+        try {
+          const parsed = new URL(val);
+          return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+        } catch {
+          return false;
+        }
+      },
+      { message: 'Tracking URL must be a valid http(s) link.' }
+    )
+    .optional(),
 });
 
 router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
@@ -829,7 +1194,9 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
     if (!parsed.success) {
       res.status(400).json({
         code: 'VALIDATION_ERROR',
-        message: 'Status must be Order Placed, Processing, Dispatched, or Completed.',
+        message:
+          parsed.error.issues[0]?.message ||
+          'Status must be Order Placed, Processing, Dispatched, or Completed.',
       });
       return;
     }
@@ -907,12 +1274,34 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
         : nextStatus === 'Order Placed'
           ? null
           : existing.completedAt;
+    const dispatchedAt =
+      nextStatus === 'Dispatched'
+        ? existing.dispatchedAt ?? nowIso
+        : nextStatus === 'Order Placed'
+          ? null
+          : existing.dispatchedAt;
+    const trackingCourier =
+      parsed.data.trackingCourier !== undefined
+        ? parsed.data.trackingCourier || null
+        : existing.trackingCourier;
+    const trackingNumber =
+      parsed.data.trackingNumber !== undefined
+        ? parsed.data.trackingNumber || null
+        : existing.trackingNumber;
+    const trackingUrl =
+      parsed.data.trackingUrl !== undefined
+        ? parsed.data.trackingUrl || null
+        : existing.trackingUrl;
 
     const updatedRow = await db.transaction(async (tx) => {
       const [ord] = await tx
         .update(orders)
         .set({
           status: nextStatus,
+          trackingCourier,
+          trackingNumber,
+          trackingUrl,
+          dispatchedAt,
           completedAt,
           updatedAt: nowIso,
         })
@@ -925,7 +1314,13 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
         'order.status_updated',
         'order',
         orderId,
-        { previousStatus: existing.status, nextStatus },
+        {
+          previousStatus: existing.status,
+          nextStatus,
+          ...(trackingCourier ? { trackingCourier } : {}),
+          ...(trackingNumber ? { trackingNumber } : {}),
+          ...(trackingUrl ? { trackingUrl } : {}),
+        },
         nowIso
       );
 
@@ -942,13 +1337,36 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
         .limit(1),
     ]);
 
+    const serializedOrder = serializeOrder(
+      updatedRow,
+      items,
+      paymentRows[0] ?? null,
+      ownerRows[0] ?? null
+    );
+
+    if (
+      nextStatus === 'Dispatched' &&
+      existing.status !== 'Dispatched' &&
+      serializedOrder.customerEmail
+    ) {
+      void getActiveStoreSettings()
+        .then((active) =>
+          dispatchIdempotentTransactionalEmail({
+            dedupKey: `email:order_dispatched:${serializedOrder.id}`,
+            eventName: 'email.order_dispatched',
+            to: serializedOrder.customerEmail,
+            content: buildOrderDispatchedEmail({
+              order: serializedOrder,
+              storeName: active.settings.storeName,
+              supportEmail: active.settings.supportEmail,
+            }),
+          })
+        )
+        .catch(() => {});
+    }
+
     res.json({
-      order: serializeOrder(
-        updatedRow,
-        items,
-        paymentRows[0] ?? null,
-        ownerRows[0] ?? null
-      ),
+      order: serializedOrder,
     });
   } catch (err) {
     next(err);
@@ -962,7 +1380,8 @@ const cancelOrderSchema = z.object({
 
 router.post('/orders/:id/cancel', async (req: AuthRequest, res, next) => {
   const orderId = (req.params.id ?? '').trim();
-  if (activeOrderRefundLocks.has(orderId)) {
+  const lock = await acquireOrderOperationLock(orderId, 60_000);
+  if (!lock.acquired) {
     res.status(409).json({
       code: 'ORDER_OPERATION_IN_PROGRESS',
       message: 'Another refund or cancellation is currently in progress for this order.',
@@ -970,7 +1389,6 @@ router.post('/orders/:id/cancel', async (req: AuthRequest, res, next) => {
     return;
   }
 
-  activeOrderRefundLocks.add(orderId);
   try {
     const parsed = cancelOrderSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1203,13 +1621,38 @@ router.post('/orders/:id/cancel', async (req: AuthRequest, res, next) => {
       .where(eq(users.id, freshOrder[0].userId))
       .limit(1);
 
+    const serializedCancelled = serializeOrder(
+      freshOrder[0],
+      items,
+      paymentRows[0] ?? null,
+      ownerRow ?? null
+    );
+
+    if (serializedCancelled.customerEmail) {
+      void getActiveStoreSettings()
+        .then((active) =>
+          dispatchIdempotentTransactionalEmail({
+            dedupKey: `email:order_cancelled:${serializedCancelled.id}`,
+            eventName: 'email.order_cancelled',
+            to: serializedCancelled.customerEmail,
+            content: buildOrderCancelledEmail({
+              order: serializedCancelled,
+              reason: parsed.data.reason,
+              refundId: outcome.refundId,
+              refundAmountRupees:
+                outcome.refundId && paymentRows[0]
+                  ? paiseToRupees(paymentRows[0].refundedAmountPaise)
+                  : undefined,
+              storeName: active.settings.storeName,
+              supportEmail: active.settings.supportEmail,
+            }),
+          })
+        )
+        .catch(() => {});
+    }
+
     res.json({
-      order: serializeOrder(
-        freshOrder[0],
-        items,
-        paymentRows[0] ?? null,
-        ownerRow ?? null
-      ),
+      order: serializedCancelled,
       restoredUnits: outcome.restoredUnits,
       refundId: outcome.refundId,
     });
@@ -1228,7 +1671,7 @@ router.post('/orders/:id/cancel', async (req: AuthRequest, res, next) => {
     }
     next(err);
   } finally {
-    activeOrderRefundLocks.delete(orderId);
+    await releaseOrderOperationLock(orderId, lock.ownerId);
   }
 });
 
@@ -1397,7 +1840,8 @@ const refundOrderSchema = z.object({
 
 router.post('/orders/:id/refund', async (req: AuthRequest, res, next) => {
   const orderId = (req.params.id ?? '').trim();
-  if (activeOrderRefundLocks.has(orderId)) {
+  const lock = await acquireOrderOperationLock(orderId, 60_000);
+  if (!lock.acquired) {
     res.status(409).json({
       code: 'REFUND_IN_PROGRESS',
       message: 'Another refund operation is currently in progress for this order.',
@@ -1405,7 +1849,6 @@ router.post('/orders/:id/refund', async (req: AuthRequest, res, next) => {
     return;
   }
 
-  activeOrderRefundLocks.add(orderId);
   try {
     const parsed = refundOrderSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1456,36 +1899,36 @@ router.post('/orders/:id/refund', async (req: AuthRequest, res, next) => {
     }
 
     const rzpConfig = getRazorpayServerConfig();
-    let refundId = `rfnd_local_${crypto.randomBytes(6).toString('hex')}`;
-
-    if (rzpConfig.liveConfigured && paymentRow.razorpayPaymentId) {
-      try {
+    const resolvedRefund = await resolveRefundGatewayExecution({
+      liveGatewayConfigured: rzpConfig.liveConfigured,
+      isProduction: isProductionEnv(),
+      razorpayPaymentId: paymentRow.razorpayPaymentId,
+      amountPaise: requestedPaise,
+      reason: parsed.data.reason,
+      issueGatewayRefund: async ({ razorpayPaymentId, amountPaise, reason }) => {
         const rzpRefund = await razorpayApiRequest<{ id: string }>(
-          `/payments/${encodeURIComponent(paymentRow.razorpayPaymentId)}/refund`,
+          `/payments/${encodeURIComponent(razorpayPaymentId)}/refund`,
           {
             method: 'POST',
             body: {
-              amount: requestedPaise,
-              notes: parsed.data.reason ? { reason: parsed.data.reason } : undefined,
+              amount: amountPaise,
+              notes: reason ? { reason } : undefined,
             },
           }
         );
-        refundId = rzpRefund.id;
-      } catch (err) {
-        res.status(502).json({
-          code: 'RAZORPAY_REFUND_FAILED',
-          message:
-            err instanceof Error ? err.message : 'Unable to process Razorpay refund.',
-        });
-        return;
-      }
-    } else if (isProductionEnv() && paymentRow.razorpayPaymentId) {
-      res.status(503).json({
-        code: 'RAZORPAY_NOT_CONFIGURED',
-        message: 'Razorpay credentials required to process live refunds.',
+        return { refundId: rzpRefund.id };
+      },
+    });
+
+    if (!resolvedRefund.ok) {
+      res.status(resolvedRefund.status).json({
+        code: resolvedRefund.code,
+        message: resolvedRefund.message,
       });
       return;
     }
+
+    const refundId = resolvedRefund.refundId;
 
     const nextRefundedTotal = paymentRow.refundedAmountPaise + requestedPaise;
     const refundState = deriveRefundState(paymentRow.amountPaise, nextRefundedTotal);
@@ -1617,8 +2060,36 @@ router.post('/orders/:id/refund', async (req: AuthRequest, res, next) => {
         .limit(1),
     ]);
 
+    const serializedRefunded = serializeOrder(
+      updatedOrder,
+      items,
+      updatedPay,
+      ownerRows[0] ?? null
+    );
+
+    if (serializedRefunded.customerEmail) {
+      void getActiveStoreSettings()
+        .then((active) =>
+          dispatchIdempotentTransactionalEmail({
+            dedupKey: `email:refund:${serializedRefunded.id}:${refundId}:initiated`,
+            eventName: 'email.refund_initiated',
+            to: serializedRefunded.customerEmail,
+            content: buildRefundUpdateEmail({
+              order: serializedRefunded,
+              refundId,
+              amountRupees: parsed.data.amountRupees,
+              refundStatus: refundState.refundStatus,
+              reason: parsed.data.reason,
+              storeName: active.settings.storeName,
+              supportEmail: active.settings.supportEmail,
+            }),
+          })
+        )
+        .catch(() => {});
+    }
+
     res.json({
-      order: serializeOrder(updatedOrder, items, updatedPay, ownerRows[0] ?? null),
+      order: serializedRefunded,
       refundState,
     });
   } catch (err) {
@@ -1631,7 +2102,7 @@ router.post('/orders/:id/refund', async (req: AuthRequest, res, next) => {
     }
     next(err);
   } finally {
-    activeOrderRefundLocks.delete(orderId);
+    await releaseOrderOperationLock(orderId, lock.ownerId);
   }
 });
 
@@ -2344,35 +2815,118 @@ router.patch('/inventory/:variantId', async (req: AuthRequest, res, next) => {
 // Admin Refund Eligibility & History
 // ---------------------------------------------------------------------------
 
-router.get('/refunds', async (_req, res, next) => {
+router.get('/refunds', async (req, res, next) => {
   try {
-    const [allOrders, allItems, allPayments, allUsers, allAudit] = await Promise.all([
-      db.select().from(orders).orderBy(desc(orders.createdAt)),
-      db.select().from(orderItems),
-      db.select().from(payments),
+    const { page, limit } = parsePaginationQuery(req.query as Record<string, unknown>, 50, 100);
+    const filterParam = typeof req.query.filter === 'string' ? req.query.filter.trim() : 'All';
+    const searchParam = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    const conditions: SQL[] = [
+      eq(orders.paymentMethod, 'Online Payment'),
+      inArray(orders.paymentStatus, ['Paid', 'Partially Refunded', 'Refunded']),
+    ];
+
+    if (filterParam === 'Refundable') {
+      conditions.push(
+        gt(
+          sql<number>`coalesce(${payments.amountPaise}, ${orders.totalPaise}) - coalesce(${payments.refundedAmountPaise}, 0)`,
+          0
+        )
+      );
+    } else if (filterParam === 'Refunded') {
+      conditions.push(gt(payments.refundedAmountPaise, 0));
+    }
+
+    if (searchParam) {
+      const pattern = `%${searchParam}%`;
+      conditions.push(
+        or(
+          ilike(orders.id, pattern),
+          ilike(users.name, pattern),
+          ilike(users.email, pattern),
+          ilike(payments.razorpayPaymentId, pattern),
+          ilike(payments.lastRefundId, pattern)
+        )!
+      );
+    }
+
+    const whereClause = and(...conditions);
+
+    const [{ count: totalCountRaw }] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(orders)
+      .leftJoin(payments, eq(orders.id, payments.orderId))
+      .leftJoin(users, eq(orders.userId, users.id))
+      .where(whereClause);
+
+    const totalCount = Math.max(0, Number(totalCountRaw || 0));
+    const pagination = buildPaginationMeta(page, limit, totalCount);
+    const effectiveOffset = (pagination.page - 1) * pagination.limit;
+
+    if (totalCount === 0) {
+      res.json({ refunds: [], pagination });
+      return;
+    }
+
+    const pageRows = await db
+      .select({
+        order: orders,
+        payment: payments,
+        userName: users.name,
+        userEmail: users.email,
+        userPhone: users.phone,
+      })
+      .from(orders)
+      .leftJoin(payments, eq(orders.id, payments.orderId))
+      .leftJoin(users, eq(orders.userId, users.id))
+      .where(whereClause)
+      .orderBy(desc(orders.createdAt))
+      .limit(pagination.limit)
+      .offset(effectiveOffset);
+
+    const pageOrderIds = pageRows.map((row) => row.order.id);
+    const [pageItems, pageAuditRows] = await Promise.all([
+      db.select().from(orderItems).where(inArray(orderItems.orderId, pageOrderIds)),
       db
-        .select({ id: users.id, name: users.name, email: users.email, phone: users.phone })
-        .from(users),
-      db.select().from(adminAuditLogs).orderBy(desc(adminAuditLogs.createdAt)).limit(300),
+        .select()
+        .from(adminAuditLogs)
+        .where(
+          and(
+            eq(adminAuditLogs.targetType, 'order'),
+            inArray(adminAuditLogs.targetId, pageOrderIds)
+          )
+        )
+        .orderBy(desc(adminAuditLogs.createdAt)),
     ]);
 
-    const itemsByOrder = new Map<string, typeof allItems>();
-    for (const item of allItems) {
+    const itemsByOrder = new Map<string, typeof pageItems>();
+    for (const item of pageItems) {
       const list = itemsByOrder.get(item.orderId) ?? [];
       list.push(item);
       itemsByOrder.set(item.orderId, list);
     }
-    const paymentByOrder = new Map(allPayments.map((p) => [p.orderId, p]));
-    const userById = new Map(allUsers.map((u) => [u.id, u]));
+    const paymentByOrder = new Map<string, typeof payments.$inferSelect>();
+    const userById = new Map<string, { name: string; email: string; phone: string }>();
+    for (const row of pageRows) {
+      if (row.payment) paymentByOrder.set(row.order.id, row.payment);
+      if (row.userEmail) {
+        userById.set(row.order.userId, {
+          name: row.userName ?? '',
+          email: row.userEmail,
+          phone: row.userPhone ?? '',
+        });
+      }
+    }
 
     res.json({
       refunds: buildRefundOrderSummaries({
-        orders: allOrders,
+        orders: pageRows.map((row) => row.order),
         itemsByOrder,
         paymentByOrder,
         userById,
-        auditRows: allAudit,
+        auditRows: pageAuditRows,
       }),
+      pagination,
     });
   } catch (err) {
     next(err);
@@ -2383,39 +2937,112 @@ router.get('/refunds', async (_req, res, next) => {
 // Admin Customer Directory & Order History
 // ---------------------------------------------------------------------------
 
-router.get('/customers', async (_req, res, next) => {
+router.get('/customers', async (req, res, next) => {
   try {
-    const [allUsers, allOrders, allPayments] = await Promise.all([
-      db
-        .select({
-          id: users.id,
-          name: users.name,
-          email: users.email,
-          phone: users.phone,
-          role: users.role,
-          providersJson: users.providersJson,
-          createdAt: users.createdAt,
-        })
-        .from(users),
-      db
-        .select({
-          id: orders.id,
-          userId: orders.userId,
-          paymentStatus: orders.paymentStatus,
-          totalPaise: orders.totalPaise,
-          createdAt: orders.createdAt,
-        })
-        .from(orders),
-      db
-        .select({
-          orderId: payments.orderId,
-          refundedAmountPaise: payments.refundedAmountPaise,
-        })
-        .from(payments),
-    ]);
+    const { page, limit } = parsePaginationQuery(req.query as Record<string, unknown>, 50, 100);
+    const filterParam = typeof req.query.filter === 'string' ? req.query.filter.trim() : 'All';
+    const searchParam = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    const whereConditions: SQL[] = [];
+    if (filterParam === 'CustomersOnly') {
+      whereConditions.push(eq(users.role, 'customer'));
+    } else if (filterParam === 'Admins') {
+      whereConditions.push(eq(users.role, 'admin'));
+    }
+    if (searchParam) {
+      const pattern = `%${searchParam}%`;
+      whereConditions.push(
+        or(
+          ilike(users.name, pattern),
+          ilike(users.email, pattern),
+          ilike(users.phone, pattern),
+          ilike(users.id, pattern)
+        )!
+      );
+    }
+
+    const whereClause = whereConditions.length > 0 ? and(...whereConditions) : undefined;
+    const paidOrderCond = sql`${orders.paymentStatus} in ('Paid', 'Partially Refunded')`;
+    const refundedAnyCond = sql`${orders.paymentStatus} in ('Paid', 'Partially Refunded', 'Refunded')`;
+
+    const havingClause =
+      filterParam === 'PaidOrders'
+        ? sql`count(*) filter (where ${paidOrderCond}) > 0`
+        : filterParam === 'NoOrders'
+          ? sql`count(${orders.id}) = 0`
+          : undefined;
+
+    const aggregatedSubquery = db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        phone: users.phone,
+        role: users.role,
+        providersJson: users.providersJson,
+        createdAt: users.createdAt,
+        orderCount: sql<number>`count(${orders.id})::int`.as('order_count'),
+        paidOrderCount: sql<number>`count(*) filter (where ${paidOrderCond})::int`.as(
+          'paid_order_count'
+        ),
+        totalPaidSpendPaise: sql<number>`coalesce(sum(case when ${paidOrderCond} then greatest(0, ${orders.totalPaise} - least(${orders.totalPaise}, coalesce(${payments.refundedAmountPaise}, 0))) else 0 end), 0)::bigint`.as(
+          'total_paid_spend_paise'
+        ),
+        totalRefundedPaise: sql<number>`coalesce(sum(case when ${refundedAnyCond} then least(${orders.totalPaise}, coalesce(${payments.refundedAmountPaise}, 0)) else 0 end), 0)::bigint`.as(
+          'total_refunded_paise'
+        ),
+        lastOrderAt: sql<string | null>`max(${orders.createdAt})`.as('last_order_at'),
+      })
+      .from(users)
+      .leftJoin(orders, eq(orders.userId, users.id))
+      .leftJoin(payments, eq(payments.orderId, orders.id))
+      .where(whereClause)
+      .groupBy(users.id)
+      .having(havingClause)
+      .as('customer_stats');
+
+    const [{ count: totalCountRaw }] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(aggregatedSubquery);
+
+    const totalCount = Math.max(0, Number(totalCountRaw || 0));
+    const pagination = buildPaginationMeta(page, limit, totalCount);
+    const effectiveOffset = (pagination.page - 1) * pagination.limit;
+
+    if (totalCount === 0) {
+      res.json({ customers: [], pagination });
+      return;
+    }
+
+    const rows = await db
+      .select()
+      .from(aggregatedSubquery)
+      .orderBy(desc(aggregatedSubquery.createdAt))
+      .limit(pagination.limit)
+      .offset(effectiveOffset);
+
+    const customersList: AdminCustomerSummary[] = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      phone: row.phone,
+      role: (row.role === 'admin' ? 'admin' : 'customer') as UserRole,
+      providers: safeParseProviders(row.providersJson),
+      createdAt: row.createdAt,
+      orderCount: Math.max(0, Number(row.orderCount || 0)),
+      paidOrderCount: Math.max(0, Number(row.paidOrderCount || 0)),
+      totalPaidSpendRupees: paiseToRupees(
+        Math.max(0, Number(row.totalPaidSpendPaise || 0))
+      ),
+      totalRefundedRupees: paiseToRupees(
+        Math.max(0, Number(row.totalRefundedPaise || 0))
+      ),
+      lastOrderAt: row.lastOrderAt ?? undefined,
+    }));
 
     res.json({
-      customers: buildCustomerDirectory(allUsers, allOrders, allPayments),
+      customers: customersList,
+      pagination,
     });
   } catch (err) {
     next(err);
@@ -2542,6 +3169,7 @@ router.patch('/settings', async (req: AuthRequest, res, next) => {
 
     const d = parsed.data;
     const nowIso = new Date().toISOString();
+    const gstRateBps = Math.round((d.gstRatePercent ?? 0) * 100);
 
     const updatedRow = await db.transaction(async (tx) => {
       const [row] = await tx
@@ -2563,6 +3191,18 @@ router.patch('/settings', async (req: AuthRequest, res, next) => {
           enableCod: false,
           isStoreOpen: d.isStoreOpen,
           closureNotice: d.closureNotice,
+          legalEntityName: d.legalEntityName ?? '',
+          businessAddress: d.businessAddress ?? '',
+          gstin: d.gstin ?? '',
+          fssaiLicense: d.fssaiLicense ?? '',
+          grievanceOfficerName: d.grievanceOfficerName ?? '',
+          grievanceOfficerEmail: d.grievanceOfficerEmail ?? '',
+          gstEnabled: Boolean(d.gstEnabled),
+          gstRateBps,
+          hsnCode: d.hsnCode ?? '',
+          pricesIncludeGst: d.pricesIncludeGst ?? true,
+          serviceabilityMode: d.serviceabilityMode ?? 'all',
+          serviceablePincodesText: d.serviceablePincodesText ?? '',
           updatedByEmail: req.auth!.user.email,
           updatedAt: nowIso,
         })
@@ -2584,6 +3224,18 @@ router.patch('/settings', async (req: AuthRequest, res, next) => {
             enableCod: false,
             isStoreOpen: d.isStoreOpen,
             closureNotice: d.closureNotice,
+            legalEntityName: d.legalEntityName ?? '',
+            businessAddress: d.businessAddress ?? '',
+            gstin: d.gstin ?? '',
+            fssaiLicense: d.fssaiLicense ?? '',
+            grievanceOfficerName: d.grievanceOfficerName ?? '',
+            grievanceOfficerEmail: d.grievanceOfficerEmail ?? '',
+            gstEnabled: Boolean(d.gstEnabled),
+            gstRateBps,
+            hsnCode: d.hsnCode ?? '',
+            pricesIncludeGst: d.pricesIncludeGst ?? true,
+            serviceabilityMode: d.serviceabilityMode ?? 'all',
+            serviceablePincodesText: d.serviceablePincodesText ?? '',
             updatedByEmail: req.auth!.user.email,
             updatedAt: nowIso,
           },
