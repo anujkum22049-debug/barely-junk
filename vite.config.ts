@@ -71,6 +71,10 @@ export default defineConfig(() => {
           ],
           runtimeCaching: [
             {
+              urlPattern: /^https?:\/\/[^/]+\/api\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {

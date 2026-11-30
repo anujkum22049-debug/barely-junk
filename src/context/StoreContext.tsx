@@ -753,6 +753,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }): Promise<AuthActionResult> => {
       try {
         const res = await verifyEmailOtp(payload);
+        if (!res || !res.ok || !res.user || !res.user.id) {
+          return {
+            ok: false,
+            message:
+              res?.message || 'Unable to verify OTP code. Please try again.',
+          };
+        }
         await applyAuthenticatedSession(
           res.user,
           res.message || `Signed in as ${res.user.name}`
@@ -778,6 +785,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const credential = await signInWithPopup(auth, googleAuthProvider);
       const idToken = await credential.user.getIdToken(true);
       const res = await authenticateGoogleToken(idToken);
+      if (!res || !res.ok || !res.user || !res.user.id) {
+        return {
+          ok: false,
+          message:
+            res?.message || 'Google Sign-In returned an invalid session.',
+        };
+      }
       await applyAuthenticatedSession(
         res.user,
         res.message || `Signed in with Google as ${res.user.name}`
@@ -837,6 +851,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     async (profile: { name: string; phone: string }): Promise<AuthActionResult> => {
       try {
         const res = await updateProfileRequest(profile);
+        if (!res || !res.ok || !res.user || !res.user.id) {
+          return {
+            ok: false,
+            message: 'Unable to verify updated profile response.',
+          };
+        }
         setUser(res.user);
         showToast('Profile updated');
         return { ok: true, message: 'Profile updated.' };

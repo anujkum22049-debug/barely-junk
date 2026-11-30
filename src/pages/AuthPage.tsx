@@ -44,9 +44,17 @@ export const AuthPage: React.FC = () => {
     setGoogleLoading(true);
     try {
       const res = await signInWithGoogle();
-      if (!res.ok) {
-        setError(res.message);
+      if (!res || !res.ok) {
+        setError(
+          res?.message || 'Google Sign-In could not be completed. Please try again.'
+        );
       }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Google Sign-In could not be completed. Please try again.'
+      );
     } finally {
       setGoogleLoading(false);
     }
@@ -59,7 +67,8 @@ export const AuthPage: React.FC = () => {
       return;
     }
 
-    if (authMode === 'signup' && username.trim().length > 0 && username.trim().length < 2) {
+    const trimmedUsername = username.trim();
+    if (authMode === 'signup' && trimmedUsername.length < 2) {
       setError('Please enter a username / full name (at least 2 characters).');
       return;
     }
@@ -70,15 +79,30 @@ export const AuthPage: React.FC = () => {
     try {
       const res = await requestEmailOtpLogin({
         email: normalizedEmail,
-        username: username.trim().length >= 2 ? username.trim() : undefined,
+        username: trimmedUsername.length >= 2 ? trimmedUsername : undefined,
         mode: authMode,
       });
 
-      if (res.needsRegistration) {
+      if (!res || typeof res !== 'object') {
+        setError('Unable to reach the authentication service. Please try again.');
+        return;
+      }
+
+      if (res.needsRegistration === true) {
         setAuthMode('signup');
+        setOtpStep('email');
+        setOtp('');
+        setDevOtpPreview(null);
         setInfoBanner(
           res.message ||
             'New email detected. Please enter your username to complete signup with Email OTP.'
+        );
+        return;
+      }
+
+      if (res.ok !== true) {
+        setError(
+          res.message || 'Unable to send verification code. Please try again.'
         );
         return;
       }
@@ -131,9 +155,17 @@ export const AuthPage: React.FC = () => {
         otp: sanitizedOtp,
         username: authMode === 'signup' && username.trim().length >= 2 ? username.trim() : undefined,
       });
-      if (!res.ok) {
-        setError(res.message);
+      if (!res || !res.ok) {
+        setError(
+          res?.message || 'Unable to verify OTP code. Please check and try again.'
+        );
       }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to verify OTP code. Please try again.'
+      );
     } finally {
       setVerifyingOtp(false);
     }

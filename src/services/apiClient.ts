@@ -82,33 +82,64 @@ export async function apiRequest<T>(
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  const contentType = response.headers.get('content-type') ?? '';
-  const isJson = contentType.includes('application/json');
-  const parsed = isJson ? await response.json().catch(() => null) : null;
+  const rawText = await response.text().catch(() => '');
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  const isJson =
+    contentType.includes('application/json') || contentType.includes('+json');
+
+  let parsed: unknown = null;
+  let jsonParseFailed = false;
+  if (isJson && rawText.trim().length > 0) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      jsonParseFailed = true;
+      parsed = null;
+    }
+  }
 
   if (!response.ok) {
+    const record =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+
     const message =
-      (parsed &&
-        typeof parsed === 'object' &&
-        'message' in parsed &&
-        typeof parsed.message === 'string' &&
-        parsed.message) ||
-      (parsed &&
-        typeof parsed === 'object' &&
-        'error' in parsed &&
-        typeof parsed.error === 'string' &&
-        parsed.error) ||
+      (record && typeof record.message === 'string' && record.message) ||
+      (record && typeof record.error === 'string' && record.error) ||
       `Request failed with status ${response.status}`;
 
     const code =
-      parsed &&
-      typeof parsed === 'object' &&
-      'code' in parsed &&
-      typeof parsed.code === 'string'
-        ? parsed.code
-        : undefined;
+      record && typeof record.code === 'string' ? record.code : undefined;
 
     throw new ApiError(message, response.status, code, parsed);
+  }
+
+  if (response.status === 204 || response.status === 205) {
+    return undefined as T;
+  }
+
+  if (!isJson) {
+    throw new ApiError(
+      'Authentication or API service returned an unexpected response instead of JSON. Please ensure the backend server is running and try again.',
+      response.status || 502,
+      'INVALID_API_RESPONSE',
+      { contentType }
+    );
+  }
+
+  if (
+    jsonParseFailed ||
+    parsed === null ||
+    parsed === undefined ||
+    typeof parsed !== 'object'
+  ) {
+    throw new ApiError(
+      'Server returned an empty or invalid JSON response. Please try again.',
+      response.status || 502,
+      'INVALID_API_RESPONSE',
+      { rawLength: rawText.length }
+    );
   }
 
   return parsed as T;
