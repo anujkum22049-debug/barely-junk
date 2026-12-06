@@ -16,7 +16,7 @@ const RAW_API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL ?? '')
   .trim()
   .replace(/\/+$/, '');
 
-const DB_STATUS_TIMEOUT_MS = 3500;
+const DB_STATUS_TIMEOUT_MS = 8000;
 const DB_READY_TRUE_TTL_MS = 120_000;
 const DB_READY_FALSE_TTL_MS = 15_000;
 const DEFAULT_API_TIMEOUT_MS = 10_000;
