@@ -4,7 +4,6 @@ import {
   HelpCircle,
   LayoutDashboard,
   LogOut,
-  MapPin,
   Package,
   RotateCcw,
   Search,
@@ -123,7 +122,6 @@ export const Navbar: React.FC = () => {
       : []),
     { label: 'My Orders', route: 'orders', icon: <Package className="w-4 h-4" /> },
     { label: 'Reorder', route: 'reorder', icon: <RotateCcw className="w-4 h-4" /> },
-    { label: 'My Addresses', route: 'addresses', icon: <MapPin className="w-4 h-4" /> },
     { label: 'My Reviews', route: 'reviews', icon: <Star className="w-4 h-4" /> },
     {
       label: 'Help & Support',

@@ -35,10 +35,6 @@ const ReorderPage = lazyWithRetry(
   () => import('./pages/ReorderPage').then((m) => ({ default: m.ReorderPage })),
   'Reorder'
 );
-const AddressesPage = lazyWithRetry(
-  () => import('./pages/AddressesPage').then((m) => ({ default: m.AddressesPage })),
-  'My Addresses'
-);
 const MyReviewsPage = lazyWithRetry(
   () => import('./pages/MyReviewsPage').then((m) => ({ default: m.MyReviewsPage })),
   'My Reviews'
@@ -181,7 +177,7 @@ const AppShell: React.FC = () => {
       case 'reorder':
         return <ReorderPage />;
       case 'addresses':
-        return <AddressesPage />;
+        return <AccountPage />;
       case 'reviews':
         return <MyReviewsPage />;
       case 'privacy-policy':

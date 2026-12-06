@@ -883,8 +883,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setUser(nextUser);
       await hydrateAuthenticatedUserData({ mergeGuestCart: true });
       showToast(toastText);
-      const target =
-        postAuthRedirect ?? (nextUser.role === 'admin' ? 'admin' : 'account');
+      const target = postAuthRedirect ?? 'home';
       setPostAuthRedirect(null);
       navigate(target);
     },
