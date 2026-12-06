@@ -1,0 +1,788 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { calculateProductReviewSummary } from '../../../shared/reviewLogic.ts';
+import type { CartItem, PackSize } from '../../../shared/types.ts';
+import { getCols, runMongoTransaction } from '../db/mongodb.ts';
+import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
+import { getRazorpayServerConfig } from '../services/config.ts';
+import { createDbRateLimitMiddleware } from '../services/dbRateLimitAndLocks.ts';
+import { logError, logWarn } from '../services/logger.ts';
+import { serializeAddress, serializeProduct, serializeReview } from '../services/serializers.ts';
+import { getActiveStoreSettings } from '../services/storeSettings.ts';
+
+const router = Router();
+
+export interface ReverseGeocodeLocation {
+  houseBuilding: string;
+  streetArea: string;
+  city: string;
+  state: string;
+  pincode: string;
+  fullAddress: string;
+  lat: number;
+  lng: number;
+}
+
+const GEOCODE_CACHE_TTL_MS = 15 * 60 * 1000;
+const GEOCODE_CACHE_MAX_ENTRIES = 500;
+const geocodeMemoryCache = new Map<
+  string,
+  { expiresAt: number; location: ReverseGeocodeLocation }
+>();
+
+const geocodeLimiter = createDbRateLimitMiddleware({
+  prefix: 'geocode_reverse',
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  code: 'RATE_LIMITED',
+  message:
+    'Too many location detection requests. Please enter your address manually or retry shortly.',
+  keyGenerator: (req) => (req as AuthRequest).auth?.user?.id || req.ip || 'unknown',
+});
+
+function cleanIndianPincode(raw?: string): string {
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  return digits.length >= 6 ? digits.slice(0, 6) : '';
+}
+
+export function clearGeocodeCacheForTests(): void {
+  geocodeMemoryCache.clear();
+}
+
+export async function reverseGeocodeCoordinates(
+  lat: number,
+  lng: number,
+  fetchImpl: typeof fetch = fetch
+): Promise<ReverseGeocodeLocation | null> {
+  const roundedKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const now = Date.now();
+  const cached = geocodeMemoryCache.get(roundedKey);
+  if (cached && cached.expiresAt > now) {
+    return { ...cached.location, lat, lng };
+  }
+  if (cached) {
+    geocodeMemoryCache.delete(roundedKey);
+  }
+
+  let resolved: ReverseGeocodeLocation | null = null;
+
+  try {
+    const nominatimRes = await fetchImpl(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        String(lat)
+      )}&lon=${encodeURIComponent(String(lng))}&addressdetails=1`,
+      {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'BarelyJunkStorefront/1.0 (+https://barelyjunk.in)',
+        },
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+
+    if (nominatimRes.ok) {
+      const data = (await nominatimRes.json()) as {
+        display_name?: string;
+        address?: {
+          house_number?: string;
+          building?: string;
+          road?: string;
+          neighbourhood?: string;
+          suburb?: string;
+          residential?: string;
+          quarter?: string;
+          city_district?: string;
+          city?: string;
+          town?: string;
+          village?: string;
+          county?: string;
+          state_district?: string;
+          state?: string;
+          postcode?: string;
+        };
+      };
+      const addr = data.address;
+      if (addr) {
+        const houseBuilding = [addr.house_number, addr.building]
+          .filter(Boolean)
+          .join(', ');
+        const streetParts = [
+          addr.road,
+          addr.neighbourhood || addr.residential || addr.quarter,
+          addr.suburb,
+        ].filter(Boolean);
+        const streetArea = streetParts.join(', ') || addr.city_district || '';
+        const city =
+          addr.city ||
+          addr.town ||
+          addr.village ||
+          addr.state_district ||
+          addr.county ||
+          '';
+        const state = addr.state || '';
+        const pincode = cleanIndianPincode(addr.postcode);
+        const fullAddress =
+          [houseBuilding, streetArea, city, state, pincode]
+            .filter(Boolean)
+            .join(', ') ||
+          data.display_name ||
+          `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+
+        resolved = {
+          houseBuilding,
+          streetArea,
+          city,
+          state,
+          pincode,
+          fullAddress,
+          lat,
+          lng,
+        };
+      }
+    }
+  } catch (err) {
+    logWarn('geocode.nominatim_failed', {
+      message: err instanceof Error ? err.message : 'Upstream error',
+    });
+  }
+
+  if (!resolved) {
+    try {
+      const bdcRes = await fetchImpl(
+        `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+          String(lat)
+        )}&longitude=${encodeURIComponent(String(lng))}&localityLanguage=en`,
+        {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (bdcRes.ok) {
+        const data = (await bdcRes.json()) as {
+          locality?: string;
+          city?: string;
+          principalSubdivision?: string;
+          postcode?: string;
+        };
+        const city = data.city || data.locality || '';
+        const streetArea =
+          data.locality && data.locality !== city ? data.locality : '';
+        const state = data.principalSubdivision || '';
+        const pincode = cleanIndianPincode(data.postcode);
+        const fullAddress = [streetArea, city, state, pincode]
+          .filter(Boolean)
+          .join(', ');
+        resolved = {
+          houseBuilding: '',
+          streetArea,
+          city,
+          state,
+          pincode,
+          fullAddress: fullAddress || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+          lat,
+          lng,
+        };
+      }
+    } catch (err) {
+      logWarn('geocode.bigdatacloud_failed', {
+        message: err instanceof Error ? err.message : 'Upstream error',
+      });
+    }
+  }
+
+  if (resolved) {
+    if (geocodeMemoryCache.size >= GEOCODE_CACHE_MAX_ENTRIES) {
+      const oldestKey = geocodeMemoryCache.keys().next().value;
+      if (oldestKey) geocodeMemoryCache.delete(oldestKey);
+    }
+    geocodeMemoryCache.set(roundedKey, {
+      expiresAt: now + GEOCODE_CACHE_TTL_MS,
+      location: resolved,
+    });
+  }
+
+  return resolved;
+}
+
+// ---------------------------------------------------------------------------
+// Public Store Settings, Catalog & Approved Reviews
+// ---------------------------------------------------------------------------
+
+router.get('/store/settings', async (_req, res) => {
+  try {
+    const active = await getActiveStoreSettings();
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
+    res.json({
+      settings: active.settings,
+      razorpayConfigured: getRazorpayServerConfig().liveConfigured,
+    });
+  } catch (error) {
+    logError('store.settings_fetch_failed', error);
+    res.status(500).json({
+      code: 'STORE_SETTINGS_FETCH_ERROR',
+      message: 'Unable to load store configuration.',
+    });
+  }
+});
+
+router.get('/products', async (_req, res) => {
+  try {
+    const cols = await getCols();
+    const [productRows, variantRows] = await Promise.all([
+      cols.products
+        .find({ isActive: true }, { projection: { _id: 0 } })
+        .sort({ popularityScore: -1 })
+        .toArray(),
+      cols.productVariants.find({}, { projection: { _id: 0 } }).toArray(),
+    ]);
+
+    const variantsByProduct = new Map<string, typeof variantRows>();
+    for (const v of variantRows) {
+      const list = variantsByProduct.get(v.productId) ?? [];
+      list.push(v);
+      variantsByProduct.set(v.productId, list);
+    }
+
+    const serialized = productRows.map((p) =>
+      serializeProduct(p, variantsByProduct.get(p.id) ?? [])
+    );
+
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
+    res.json({ products: serialized });
+  } catch (error) {
+    logError('store.products_fetch_failed', error);
+    res.status(500).json({
+      code: 'PRODUCTS_FETCH_ERROR',
+      message: 'Unable to load product catalog.',
+    });
+  }
+});
+
+router.get('/products/:productId/reviews', async (req, res) => {
+  const productId = (req.params.productId ?? '').trim();
+  if (!productId || productId.length > 128) {
+    res.status(400).json({
+      code: 'INVALID_PRODUCT_ID',
+      message: 'Valid product ID is required.',
+    });
+    return;
+  }
+
+  try {
+    const cols = await getCols();
+    // STRICT SECURITY: Public product endpoint ONLY reads Approved reviews and strips PII
+    const approvedReviews = await cols.reviews
+      .find({ productId, status: 'Approved' }, { projection: { _id: 0 } })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    const userIds = Array.from(new Set(approvedReviews.map((r) => r.userId)));
+    const userRows =
+      userIds.length > 0
+        ? await cols.users
+            .find({ id: { $in: userIds } }, { projection: { _id: 0, id: 1, name: 1 } })
+            .toArray()
+        : [];
+    const nameByUserId = new Map(userRows.map((u) => [u.id, u.name]));
+
+    const publicReviews = approvedReviews
+      .filter((review) => nameByUserId.has(review.userId))
+      .map((review) =>
+        serializeReview(
+          review,
+          { name: nameByUserId.get(review.userId) ?? 'Verified Customer' },
+          { includePrivateFields: false }
+        )
+      );
+
+    const summary = calculateProductReviewSummary(productId, publicReviews);
+    res.json({ summary });
+  } catch (error) {
+    logError('store.reviews_fetch_failed', error);
+    res.status(500).json({
+      code: 'REVIEWS_FETCH_ERROR',
+      message: 'Unable to load product reviews.',
+    });
+  }
+});
+
+router.get('/geocode/reverse', geocodeLimiter, async (req, res) => {
+  const latRaw = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
+  const lonRaw = typeof req.query.lon === 'string' ? Number(req.query.lon) : NaN;
+
+  if (
+    !Number.isFinite(latRaw) ||
+    !Number.isFinite(lonRaw) ||
+    latRaw < -90 ||
+    latRaw > 90 ||
+    lonRaw < -180 ||
+    lonRaw > 180
+  ) {
+    res.status(400).json({
+      code: 'INVALID_COORDINATES',
+      message: 'Valid latitude (-90..90) and longitude (-180..180) are required.',
+    });
+    return;
+  }
+
+  const location = await reverseGeocodeCoordinates(latRaw, lonRaw);
+  if (!location) {
+    res.status(502).json({
+      code: 'GEOCODE_UNAVAILABLE',
+      message:
+        'Address lookup is temporarily unavailable. Please enter your address manually.',
+    });
+    return;
+  }
+
+  res.json({ location });
+});
+
+// ---------------------------------------------------------------------------
+// Authenticated Customer Address Book (Strictly Owner-Scoped)
+// ---------------------------------------------------------------------------
+
+const addressInputSchema = z.object({
+  fullName: z.string().trim().min(2, 'Recipient name is required.').max(100),
+  phone: z
+    .string()
+    .trim()
+    .refine(
+      (val) => val.replace(/\D/g, '').length >= 10,
+      'Enter a valid 10-digit delivery mobile number.'
+    ),
+  pincode: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter a valid 6-digit pincode.'),
+  houseBuilding: z.string().trim().min(1, 'House / Building is required.').max(160),
+  streetArea: z.string().trim().min(2, 'Street / Area is required.').max(200),
+  landmark: z.string().trim().max(160).optional(),
+  city: z.string().trim().min(2, 'City is required.').max(100),
+  state: z.string().trim().min(2, 'State is required.').max(100),
+  label: z.enum(['Home', 'Work', 'Other']).default('Home'),
+  isDefault: z.boolean().optional(),
+});
+
+router.get('/addresses', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const cols = await getCols();
+    const rows = await cols.addresses
+      .find({ userId: req.auth!.user.id }, { projection: { _id: 0 } })
+      .sort({ isDefault: -1, updatedAt: -1 })
+      .toArray();
+
+    res.json({ addresses: rows.map(serializeAddress) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/addresses', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const parsed = addressInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid delivery address.',
+      });
+      return;
+    }
+
+    const userId = req.auth!.user.id;
+    const nowIso = new Date().toISOString();
+    const newId = `addr_${crypto.randomUUID()}`;
+    const cols = await getCols();
+
+    const created = await runMongoTransaction(async (session) => {
+      const existingCount = await cols.addresses.countDocuments({ userId }, { session });
+      const shouldBeDefault = Boolean(parsed.data.isDefault) || existingCount === 0;
+      if (shouldBeDefault) {
+        await cols.addresses.updateMany(
+          { userId },
+          { $set: { isDefault: false, updatedAt: nowIso } },
+          { session }
+        );
+      }
+
+      const newDoc = {
+        id: newId,
+        userId,
+        fullName: parsed.data.fullName,
+        phone: parsed.data.phone,
+        pincode: parsed.data.pincode,
+        houseBuilding: parsed.data.houseBuilding,
+        streetArea: parsed.data.streetArea,
+        landmark: parsed.data.landmark || null,
+        city: parsed.data.city,
+        state: parsed.data.state,
+        label: parsed.data.label,
+        isDefault: shouldBeDefault,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await cols.addresses.insertOne({ ...newDoc }, { session });
+      return newDoc;
+    });
+
+    res.status(201).json({ address: serializeAddress(created) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/addresses/:id', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const addressId = (req.params.id ?? '').trim();
+    const parsed = addressInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid delivery address.',
+      });
+      return;
+    }
+
+    const cols = await getCols();
+    const userId = req.auth!.user.id;
+    const existing = await cols.addresses.findOne(
+      { id: addressId, userId },
+      { projection: { _id: 0 } }
+    );
+
+    if (!existing) {
+      res.status(404).json({
+        code: 'ADDRESS_NOT_FOUND',
+        message: 'Address not found.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated = await runMongoTransaction(async (session) => {
+      if (parsed.data.isDefault) {
+        await cols.addresses.updateMany(
+          { userId },
+          { $set: { isDefault: false, updatedAt: nowIso } },
+          { session }
+        );
+      }
+
+      const row = await cols.addresses.findOneAndUpdate(
+        { id: addressId, userId },
+        {
+          $set: {
+            fullName: parsed.data.fullName,
+            phone: parsed.data.phone,
+            pincode: parsed.data.pincode,
+            houseBuilding: parsed.data.houseBuilding,
+            streetArea: parsed.data.streetArea,
+            landmark: parsed.data.landmark || null,
+            city: parsed.data.city,
+            state: parsed.data.state,
+            label: parsed.data.label,
+            isDefault: parsed.data.isDefault ?? existing.isDefault,
+            updatedAt: nowIso,
+          },
+        },
+        { session, returnDocument: 'after', projection: { _id: 0 } }
+      );
+
+      return row ?? existing;
+    });
+
+    res.json({ address: serializeAddress(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/addresses/:id/default', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const addressId = (req.params.id ?? '').trim();
+    const userId = req.auth!.user.id;
+    const cols = await getCols();
+
+    const existing = await cols.addresses.findOne(
+      { id: addressId, userId },
+      { projection: { _id: 0, id: 1 } }
+    );
+
+    if (!existing) {
+      res.status(404).json({ code: 'ADDRESS_NOT_FOUND', message: 'Address not found.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    await runMongoTransaction(async (session) => {
+      await cols.addresses.updateMany(
+        { userId },
+        { $set: { isDefault: false, updatedAt: nowIso } },
+        { session }
+      );
+      await cols.addresses.updateOne(
+        { id: addressId, userId },
+        { $set: { isDefault: true, updatedAt: nowIso } },
+        { session }
+      );
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/addresses/:id', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const addressId = (req.params.id ?? '').trim();
+    const userId = req.auth!.user.id;
+    const cols = await getCols();
+
+    const existing = await cols.addresses.findOne(
+      { id: addressId, userId },
+      { projection: { _id: 0 } }
+    );
+
+    if (!existing) {
+      res.status(404).json({ code: 'ADDRESS_NOT_FOUND', message: 'Address not found.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    await runMongoTransaction(async (session) => {
+      await cols.addresses.deleteOne({ id: addressId, userId }, { session });
+
+      if (existing.isDefault) {
+        const nextFallback = await cols.addresses.findOne(
+          { userId },
+          { session, projection: { _id: 0, id: 1 } }
+        );
+        if (nextFallback) {
+          await cols.addresses.updateOne(
+            { id: nextFallback.id },
+            { $set: { isDefault: true, updatedAt: nowIso } },
+            { session }
+          );
+        }
+      }
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Authenticated Customer Cart Persistence (MongoDB cart_items)
+// ---------------------------------------------------------------------------
+
+const cartItemInputSchema = z.object({
+  productId: z.string().trim().min(1).max(128),
+  packSize: z.enum(['50g', '100g', '200g']),
+  quantity: z.number().int().min(1).max(25),
+});
+
+const putCartSchema = z.object({
+  items: z.array(cartItemInputSchema).max(50),
+});
+
+async function loadValidatedCartItems(userId: string): Promise<CartItem[]> {
+  const cols = await getCols();
+  const cartRows = await cols.cartItems
+    .find({ userId }, { projection: { _id: 0 } })
+    .toArray();
+  if (cartRows.length === 0) return [];
+
+  const productIds = Array.from(new Set(cartRows.map((c) => c.productId)));
+  const [productRows, variantRows] = await Promise.all([
+    cols.products
+      .find({ id: { $in: productIds }, isActive: true }, { projection: { _id: 0 } })
+      .toArray(),
+    cols.productVariants
+      .find({ productId: { $in: productIds } }, { projection: { _id: 0 } })
+      .toArray(),
+  ]);
+
+  const activeProductMap = new Map(productRows.map((p) => [p.id, p]));
+  const variantMap = new Map(
+    variantRows.map((v) => [`${v.productId}::${v.packSize}`, v])
+  );
+
+  return cartRows
+    .map((r) => {
+      const prod = activeProductMap.get(r.productId);
+      const variant = variantMap.get(`${r.productId}::${r.packSize}`);
+      if (!prod || !prod.inStock || !variant || !variant.isAvailable || variant.stockCount <= 0) {
+        return null;
+      }
+      return {
+        productId: r.productId,
+        packSize: r.packSize as PackSize,
+        quantity: Math.min(25, Math.min(variant.stockCount, Math.max(1, r.quantity))),
+      };
+    })
+    .filter((item): item is CartItem => item !== null);
+}
+
+async function sanitizeCartPayloadAgainstCatalog(
+  rawItems: Array<{ productId: string; packSize: PackSize; quantity: number }>
+): Promise<CartItem[]> {
+  if (rawItems.length === 0) return [];
+  const merged = new Map<string, CartItem>();
+  for (const item of rawItems) {
+    const key = `${item.productId}::${item.packSize}`;
+    const existing = merged.get(key);
+    const nextQty = Math.min(25, Math.max(1, (existing?.quantity ?? 0) + item.quantity));
+    merged.set(key, {
+      productId: item.productId,
+      packSize: item.packSize,
+      quantity: nextQty,
+    });
+  }
+
+  const cols = await getCols();
+  const [productRows, variantRows] = await Promise.all([
+    cols.products.find({ isActive: true }, { projection: { _id: 0 } }).toArray(),
+    cols.productVariants.find({}, { projection: { _id: 0 } }).toArray(),
+  ]);
+  const activeProductMap = new Map(productRows.map((p) => [p.id, p]));
+  const variantMap = new Map(
+    variantRows.map((v) => [`${v.productId}::${v.packSize}`, v])
+  );
+
+  const sanitized: CartItem[] = [];
+  for (const item of merged.values()) {
+    const prod = activeProductMap.get(item.productId);
+    const variant = variantMap.get(`${item.productId}::${item.packSize}`);
+    if (!prod || !prod.inStock || !variant || !variant.isAvailable || variant.stockCount <= 0) {
+      continue;
+    }
+    sanitized.push({
+      productId: item.productId,
+      packSize: item.packSize,
+      quantity: Math.min(25, Math.min(variant.stockCount, Math.max(1, item.quantity))),
+    });
+  }
+  return sanitized;
+}
+
+router.get('/cart', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const items = await loadValidatedCartItems(req.auth!.user.id);
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/cart', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const parsed = putCartSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid cart items payload.',
+      });
+      return;
+    }
+
+    const userId = req.auth!.user.id;
+    const sanitized = await sanitizeCartPayloadAgainstCatalog(parsed.data.items);
+    const nowIso = new Date().toISOString();
+    const cols = await getCols();
+
+    await runMongoTransaction(async (session) => {
+      await cols.cartItems.deleteMany({ userId }, { session });
+      if (sanitized.length > 0) {
+        await cols.cartItems.insertMany(
+          sanitized.map((item) => ({
+            id: `cart_${crypto.randomUUID()}`,
+            userId,
+            productId: item.productId,
+            packSize: item.packSize,
+            quantity: item.quantity,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })),
+          { session }
+        );
+      }
+    });
+
+    res.json({ items: sanitized });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cart/merge', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const parsed = putCartSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid cart merge payload.',
+      });
+      return;
+    }
+
+    const userId = req.auth!.user.id;
+    const existing = await loadValidatedCartItems(userId);
+    const mergedMap = new Map<string, CartItem>();
+
+    for (const item of existing) {
+      mergedMap.set(`${item.productId}::${item.packSize}`, { ...item });
+    }
+    for (const guestItem of parsed.data.items) {
+      const key = `${guestItem.productId}::${guestItem.packSize}`;
+      const prev = mergedMap.get(key);
+      mergedMap.set(key, {
+        productId: guestItem.productId,
+        packSize: guestItem.packSize,
+        quantity: Math.min(25, Math.max(prev?.quantity ?? 0, guestItem.quantity)),
+      });
+    }
+
+    const sanitized = await sanitizeCartPayloadAgainstCatalog(Array.from(mergedMap.values()));
+    const nowIso = new Date().toISOString();
+    const cols = await getCols();
+
+    await runMongoTransaction(async (session) => {
+      await cols.cartItems.deleteMany({ userId }, { session });
+      if (sanitized.length > 0) {
+        await cols.cartItems.insertMany(
+          sanitized.map((item) => ({
+            id: `cart_${crypto.randomUUID()}`,
+            userId,
+            productId: item.productId,
+            packSize: item.packSize,
+            quantity: item.quantity,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })),
+          { session }
+        );
+      }
+    });
+
+    res.json({ items: sanitized });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/cart', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const cols = await getCols();
+    await cols.cartItems.deleteMany({ userId: req.auth!.user.id });
+    res.json({ ok: true, items: [] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

@@ -1,0 +1,126 @@
+# Deploying Barely Junk on AWS EC2 + MongoDB Atlas
+
+This project is split cleanly into three workspaces:
+
+- `frontend/` — Vite + React 19 storefront + Admin console + PWA (builds to `frontend/dist/`)
+- `backend/` — Express + TypeScript API server using the official `mongodb` Node driver (`^7.10.0`)
+- `shared/` — Pure domain types, GST/pricing rules, payment math, review logic, and SEO helpers shared cleanly between frontend and backend
+
+---
+
+## 1. Provision MongoDB Atlas
+
+1. Create a **MongoDB Atlas** cluster (M0 Free for staging or M10+ dedicated replica set for production with automated continuous backup/PITR enabled).
+2. Under **Database Access**:
+   - Create a dedicated database user (for example `barelyjunk_app`) with **readWrite** access to the `barely_junk` database (avoid overly broad Atlas Admin roles).
+3. Under **Network Access**:
+   - Add your AWS EC2 instance's **Elastic IP** (`/32`), or configure AWS VPC Peering / PrivateLink if using an M10+ cluster.
+   - Wait for Atlas to finish deploying the IP Access List rule before migrating.
+4. Click **Connect -> Drivers -> Node.js** and copy the SRV connection string:
+   ```text
+   mongodb+srv://<user>:<password>@<cluster-host>.mongodb.net/?retryWrites=true&w=majority&appName=barely-junk
+   ```
+   > MongoDB Atlas clusters are replica sets, so ACID multi-document checkout & inventory transactions (`withTransaction`) work automatically in production.
+
+---
+
+## 2. Launch & Prepare the AWS EC2 Instance
+
+Recommended instance: **Ubuntu 24.04 LTS**, `t3.small` or larger, with an attached **Elastic IP** and a Security Group allowing:
+
+- Port `22` (SSH — restricted to your IP)
+- Port `80` (HTTP — public, redirected to HTTPS by Certbot)
+- Port `443` (HTTPS — public)
+- Do **not** expose port `3000` publicly; Nginx proxies `80/443 -> 127.0.0.1:3000`.
+
+SSH into your EC2 instance and install Node.js 22, PM2, and Nginx:
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get update && sudo apt-get install -y nodejs nginx git certbot python3-certbot-nginx
+sudo npm install -g pm2
+```
+
+(Optional, for manual backup drills via `mongodump`, install `mongodb-database-tools` from MongoDB's official apt repository.)
+
+---
+
+## 3. Clone, Configure `.env`, Build, and Initialize Indexes
+
+```bash
+sudo mkdir -p /var/www/barely-junk/logs
+sudo chown -R $USER:$USER /var/www/barely-junk
+cd /var/www/barely-junk
+git clone <YOUR_REPO_URL> .
+
+cp .env.example .env
+```
+
+Edit `/var/www/barely-junk/.env` with your production secrets:
+
+- `APP_URL="https://barelyjunk.in"`
+- `MONGODB_URI="mongodb+srv://..."`
+- `MONGODB_DB_NAME="barely_junk"`
+- `SESSION_SECRET="<64-hex random string>"` (generate with `openssl rand -hex 32`)
+- `ADMIN_EMAILS="owner@barelyjunk.in"`
+- `TRUST_PROXY="1"` (behind Nginx on EC2)
+- `SERVE_FRONTEND="true"` (Express serves `frontend/dist` with per-route SEO HTML injection, or set `"false"` if serving `frontend/dist` directly from S3/CloudFront/Nginx-only)
+- `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `VITE_RAZORPAY_KEY_ID`
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+- `FIREBASE_CLIENT_EMAIL` & `FIREBASE_PRIVATE_KEY` (or `FIREBASE_SERVICE_ACCOUNT_JSON`) for Google Sign-In ID token verification & revocation checks
+- `BACKUP_ENCRYPTION_AT_REST_VERIFIED="true"` once Atlas encryption/snapshots are verified
+
+Install dependencies, build both workspaces, create MongoDB Atlas indexes, and seed initial catalog data:
+
+```bash
+npm ci
+npm run build
+npm run db:migrate
+npm run db:seed
+```
+
+Run the test suite to verify:
+
+```bash
+npm test
+```
+
+---
+
+## 4. Start with PM2 & Configure Nginx + HTTPS
+
+Start the Express backend + built frontend server under PM2:
+
+```bash
+pm2 start deploy/ec2/ecosystem.config.cjs
+pm2 save
+pm2 startup
+```
+
+Configure Nginx and obtain a free Let's Encrypt TLS certificate:
+
+```bash
+sudo mkdir -p /var/www/certbot
+sudo cp deploy/ec2/nginx.conf /etc/nginx/sites-available/barelyjunk
+sudo sed -i 's/barelyjunk\.in/your-domain.com/g' /etc/nginx/sites-available/barelyjunk
+sudo ln -sf /etc/nginx/sites-available/barelyjunk /etc/nginx/sites-enabled/barelyjunk
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t && sudo systemctl reload nginx
+
+sudo certbot --nginx -d your-domain.com -d www.your-domain.com
+```
+
+Verify live endpoints:
+
+```bash
+curl -sS https://your-domain.com/healthz
+curl -sS https://your-domain.com/api/status
+```
+
+---
+
+## 5. External Integrations & Backups Checklist
+
+- **Firebase Authentication**: Add `your-domain.com` under **Firebase Console -> Authentication -> Settings -> Authorized domains**.
+- **Razorpay Webhooks**: Configure webhook URL `https://your-domain.com/api/webhooks/razorpay` for `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`, and `refund.failed` using the exact `RAZORPAY_WEBHOOK_SECRET` in `.env`.
+- **MongoDB Atlas Backups**: Verify automated Cloud Backups in Atlas (or run encrypted `mongodump --uri="$MONGODB_URI" --archive=backup.gz --gzip` on EC2) and log backup checkpoints in **Admin -> System Health**.

@@ -8,3 +8,7 @@ coverage/
 .env*
 !.env.example
 .aistudio/
+storage/tmp/
+storage/logs/
+storage/backups/
+

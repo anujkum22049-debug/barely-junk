@@ -1,0 +1,759 @@
+import dotenv from 'dotenv';
+import { existsSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import cookieParser from 'cookie-parser';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import helmet from 'helmet';
+import { SEO_STATIC_PRODUCTS } from '../shared/seoCatalog.ts';
+import {
+  checkDatabaseHealth,
+  closeDatabasePool,
+  DatabaseNotConfiguredError,
+  getCols,
+  isDatabaseConfigured,
+} from './src/db/mongodb.ts';
+import { seedDatabaseIfEmpty } from './src/db/seed.ts';
+import {
+  getPositiveIntEnv,
+  getSessionSecret,
+  isOriginAllowed,
+  isProductionEnv,
+  isSmtpConfigured,
+  logStartupReadinessWarnings,
+  resolveTrustProxySetting,
+} from './src/services/config.ts';
+import { createDbRateLimitMiddleware } from './src/services/dbRateLimitAndLocks.ts';
+import {
+  logError,
+  logInfo,
+  logSecurityEvent,
+  logWarn,
+  requestLoggingMiddleware,
+  type RequestWithId,
+} from './src/services/logger.ts';
+import { getMaintenanceScheduler } from './src/services/maintenance.ts';
+import { hasSessionCookieAttempt } from './src/middleware/auth.ts';
+import { injectSeoIntoHtml, resolveServerRouteSeo } from './src/services/seoHtml.ts';
+import adminRoutes from './src/routes/adminRoutes.ts';
+import authRoutes from './src/routes/authRoutes.ts';
+import orderRoutes, {
+  razorpayWebhookHandler,
+  runOnlineCheckoutExpirySweepNow,
+  waitForActiveOnlineCheckoutExpirySweep,
+} from './src/routes/orderRoutes.ts';
+import reviewRoutes from './src/routes/reviewRoutes.ts';
+import storeRoutes from './src/routes/storeRoutes.ts';
+
+const CANDIDATE_WORKSPACE_ROOTS = [
+  process.cwd(),
+  path.resolve(import.meta.dirname, '..'),
+  path.resolve(import.meta.dirname, '..', '..'),
+];
+const WORKSPACE_ROOT =
+  CANDIDATE_WORKSPACE_ROOTS.find(
+    (dir) =>
+      existsSync(path.join(dir, 'frontend', 'index.html')) ||
+      existsSync(path.join(dir, 'frontend', 'dist', 'index.html'))
+  ) || path.resolve(import.meta.dirname, '..');
+
+// Load env from current directory first, then fall back to workspace root .env
+dotenv.config();
+if (!process.env.MONGODB_URI) {
+  dotenv.config({ path: path.join(WORKSPACE_ROOT, '.env') });
+}
+
+const FRONTEND_DIR = path.join(WORKSPACE_ROOT, 'frontend');
+const FRONTEND_DIST_DIR = path.join(FRONTEND_DIR, 'dist');
+
+function hasDangerousPrototypeKeys(value: unknown, depth = 0): boolean {
+  if (depth > 20 || value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasDangerousPrototypeKeys(item, depth + 1));
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, '__proto__') ||
+    Object.prototype.hasOwnProperty.call(value, 'constructor') ||
+    Object.prototype.hasOwnProperty.call(value, 'prototype')
+  ) {
+    return true;
+  }
+  for (const key of Object.keys(value)) {
+    if (hasDangerousPrototypeKeys((value as Record<string, unknown>)[key], depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolvePublicBaseUrl(req: Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const host = (req.get('host') || 'barelyjunk.in').trim();
+  const protocol = req.protocol === 'https' ? 'https' : 'http';
+  return `${protocol}://${host}`;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+const STATIC_ASSET_EXTENSION_RE =
+  /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|json|webmanifest|txt|xml|woff2?|ttf|eot)$/i;
+
+async function readHtmlTemplate(preferDist: boolean): Promise<string> {
+  if (preferDist) {
+    const distTemplate = path.join(FRONTEND_DIST_DIR, 'index.html');
+    try {
+      return await fs.readFile(distTemplate, 'utf-8');
+    } catch {
+      // Fall back to frontend/index.html if frontend/dist/index.html is absent
+    }
+  }
+  const sourceTemplate = path.join(FRONTEND_DIR, 'index.html');
+  return fs.readFile(sourceTemplate, 'utf-8');
+}
+
+async function sendSeoHtmlResponse(
+  req: Request,
+  res: Response,
+  rawHtml: string
+): Promise<void> {
+  const resolved = await resolveServerRouteSeo(req);
+  if (resolved.descriptor.robots === 'noindex, nofollow') {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
+  const html = injectSeoIntoHtml(rawHtml, resolved);
+  res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
+}
+
+const MONGO_ERROR_NAMES = new Set([
+  'MongoServerError',
+  'MongoNetworkError',
+  'MongoServerSelectionError',
+  'MongoAPIError',
+  'MongoTopologyClosedError',
+]);
+
+function globalErrorHandler(
+  err: Error & { type?: string; status?: number; code?: unknown },
+  req: Request,
+  res: Response,
+  _next: NextFunction
+) {
+  if (res.headersSent) return;
+  if (err?.type === 'entity.parse.failed') {
+    res.status(400).json({
+      code: 'INVALID_JSON',
+      message: 'Malformed JSON request body.',
+    });
+    return;
+  }
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    res.status(413).json({
+      code: 'PAYLOAD_TOO_LARGE',
+      message: 'Request payload exceeds maximum allowed size.',
+    });
+    return;
+  }
+  logError('http.unhandled_error', err, {
+    requestId: (req as RequestWithId).requestId,
+    method: req.method,
+    path: req.path,
+  });
+  if (err instanceof DatabaseNotConfiguredError) {
+    res.status(503).json({
+      code: err.code,
+      message: err.message,
+    });
+    return;
+  }
+  const errCode = err?.code;
+  if (
+    MONGO_ERROR_NAMES.has(err?.name || '') ||
+    (typeof errCode === 'string' &&
+      ['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET'].includes(errCode))
+  ) {
+    res.status(500).json({
+      code: 'DATABASE_UNAVAILABLE',
+      message:
+        'Unable to connect to MongoDB Atlas database. Please verify MONGODB_URI and cluster network access.',
+    });
+    return;
+  }
+  res.status(500).json({
+    code: 'INTERNAL_ERROR',
+    message: 'An unexpected server error occurred. Please try again.',
+  });
+}
+
+export interface CreateAppOptions {
+  enableStaticHtmlFallback?: boolean;
+  skipErrorHandler?: boolean;
+}
+
+export function createApp(options: CreateAppOptions = {}) {
+  const secret = getSessionSecret();
+  const isProdRuntime = process.env.NODE_ENV === 'production';
+  const shouldServeFrontend =
+    options.enableStaticHtmlFallback ?? process.env.SERVE_FRONTEND !== 'false';
+  const app = express();
+
+  app.set('trust proxy', resolveTrustProxySetting());
+
+  app.use(requestLoggingMiddleware);
+
+  // Security headers with explicit CSP compatible with Razorpay checkout & Firebase Google popup auth
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://checkout.razorpay.com',
+            'https://apis.google.com',
+            'https://www.gstatic.com',
+          ],
+          styleSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://fonts.googleapis.com',
+          ],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          connectSrc: [
+            "'self'",
+            'https://api.razorpay.com',
+            'https://checkout.razorpay.com',
+            'https://lumberjack.razorpay.com',
+            'https://*.googleapis.com',
+            'https://*.firebaseapp.com',
+            'https://identitytoolkit.googleapis.com',
+            'https://securetoken.googleapis.com',
+            'https://accounts.google.com',
+          ],
+          frameSrc: [
+            "'self'",
+            'https://api.razorpay.com',
+            'https://checkout.razorpay.com',
+            'https://*.firebaseapp.com',
+            'https://accounts.google.com',
+          ],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: [
+            "'self'",
+            'https://api.razorpay.com',
+            'https://checkout.razorpay.com',
+          ],
+          frameAncestors: isProdRuntime
+            ? ["'self'"]
+            : ["'self'", 'https://aistudio.google.com', 'https://*.googleusercontent.com'],
+        },
+      },
+      frameguard: isProdRuntime ? { action: 'sameorigin' } : false,
+      crossOriginEmbedderPolicy: false,
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      strictTransportSecurity: isProdRuntime
+        ? { maxAge: 31536000, includeSubDomains: true }
+        : false,
+    })
+  );
+
+  app.use((_req, res, next) => {
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(self), payment=(self)'
+    );
+    next();
+  });
+
+  const webhookLimiter = createDbRateLimitMiddleware({
+    prefix: 'razorpay_webhook',
+    windowMs: 60 * 1000,
+    max: 120,
+    code: 'RATE_LIMITED',
+    message: 'Too many webhook requests.',
+  });
+
+  // CRITICAL: Mount Razorpay webhook BEFORE express.json() so HMAC verifies raw request bytes
+  app.post(
+    '/api/webhooks/razorpay',
+    webhookLimiter,
+    express.raw({ type: 'application/json', limit: '512kb' }),
+    razorpayWebhookHandler
+  );
+
+  // DB-independent liveness check for AWS ALB / Nginx / EC2 health checks
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      service: 'barely-junk',
+      uptimeSeconds: Math.round(process.uptime()),
+      databaseConfigured: isDatabaseConfigured(),
+    });
+  });
+
+  // Dynamic Search Engine Crawling Endpoints (override static fallback with live domain & DB products)
+  app.get('/robots.txt', (req, res) => {
+    const baseUrl = resolvePublicBaseUrl(req);
+    const lines = [
+      'User-agent: *',
+      'Allow: /',
+      'Allow: /shop',
+      'Allow: /product/',
+      'Allow: /support',
+      'Disallow: /cart',
+      'Disallow: /auth',
+      'Disallow: /checkout',
+      'Disallow: /order-success',
+      'Disallow: /orders',
+      'Disallow: /reorder',
+      'Disallow: /addresses',
+      'Disallow: /reviews',
+      'Disallow: /account',
+      'Disallow: /admin',
+      'Disallow: /api/',
+      '',
+      `Sitemap: ${baseUrl}/sitemap.xml`,
+    ];
+    res.type('text/plain; charset=utf-8').send(`${lines.join('\n')}\n`);
+  });
+
+  app.get('/sitemap.xml', async (req, res) => {
+    const baseUrl = resolvePublicBaseUrl(req);
+    const entries = new Map<string, { loc: string; changefreq: string; priority: string; lastmod?: string }>();
+    const addEntry = (routePath: string, changefreq: string, priority: string, lastmod?: string) => {
+      const loc = `${baseUrl}${routePath}`;
+      if (!entries.has(loc)) {
+        entries.set(loc, { loc, changefreq, priority, lastmod });
+      }
+    };
+
+    addEntry('/', 'weekly', '1.0');
+    addEntry('/shop', 'daily', '0.9');
+    addEntry('/support', 'monthly', '0.6');
+    addEntry('/privacy-policy', 'monthly', '0.5');
+    addEntry('/terms', 'monthly', '0.5');
+    addEntry('/refund-policy', 'monthly', '0.5');
+    addEntry('/shipping-policy', 'monthly', '0.5');
+
+    let catalogItems: Array<{ slug: string; category: string; updatedAt?: string }> =
+      SEO_STATIC_PRODUCTS.map((p) => ({ slug: p.slug, category: p.category }));
+
+    if (isDatabaseConfigured()) {
+      try {
+        const cols = await getCols();
+        const dbProducts = await cols.products
+          .find(
+            { isActive: true },
+            { projection: { _id: 0, slug: 1, category: 1, updatedAt: 1 } }
+          )
+          .toArray();
+        if (dbProducts.length > 0) {
+          catalogItems = dbProducts;
+        }
+      } catch (err) {
+        logWarn('sitemap.catalog_fallback', {
+          message: err instanceof Error ? err.message : 'Unable to query catalog for sitemap',
+        });
+      }
+    }
+
+    for (const item of catalogItems) {
+      if (item.category) {
+        addEntry(`/shop?category=${encodeURIComponent(item.category)}`, 'weekly', '0.75');
+      }
+      if (item.slug) {
+        const lastmodDate = item.updatedAt ? item.updatedAt.slice(0, 10) : undefined;
+        addEntry(
+          `/product/${encodeURIComponent(item.slug)}`,
+          'weekly',
+          '0.8',
+          lastmodDate
+        );
+      }
+    }
+
+    const urlBlocks = Array.from(entries.values())
+      .map((entry) => {
+        const lastmodTag = entry.lastmod ? `\n    <lastmod>${escapeXml(entry.lastmod)}</lastmod>` : '';
+        return `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>${lastmodTag}\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`;
+      })
+      .join('\n');
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlBlocks}\n</urlset>\n`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(xml);
+  });
+
+  // Strict origin/CORS enforcement and noindex/no-store headers for browser/crawler API calls
+  app.use('/api', (req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Cache-Control', 'no-store');
+    const origin = req.headers.origin;
+    if (origin) {
+      if (!isOriginAllowed(origin, req.headers.host)) {
+        logSecurityEvent('security.cors_origin_forbidden', req, { origin });
+        res.status(403).json({
+          code: 'CORS_ORIGIN_FORBIDDEN',
+          message: 'Origin is not permitted to access this API.',
+        });
+        return;
+      }
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader(
+        'Access-Control-Allow-Methods',
+        'GET,POST,PUT,PATCH,DELETE,OPTIONS'
+      );
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Requested-With'
+      );
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser(secret));
+
+  // Prototype pollution guard & HTTP Parameter Pollution (HPP) normalization
+  app.use('/api', (req, res, next) => {
+    if (
+      hasDangerousPrototypeKeys(req.body) ||
+      hasDangerousPrototypeKeys(req.query)
+    ) {
+      logSecurityEvent('security.prototype_pollution_blocked', req);
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid request payload keys.',
+      });
+      return;
+    }
+    if (req.query && typeof req.query === 'object') {
+      for (const [key, val] of Object.entries(req.query)) {
+        if (Array.isArray(val) && val.length > 0) {
+          (req.query as Record<string, unknown>)[key] = val[val.length - 1];
+        }
+      }
+    }
+    next();
+  });
+
+  // Defense-in-depth CSRF verification on state-changing API routes
+  app.use('/api', (req, res, next) => {
+    if (
+      req.method === 'GET' ||
+      req.method === 'HEAD' ||
+      req.method === 'OPTIONS' ||
+      req.path === '/webhooks/razorpay'
+    ) {
+      next();
+      return;
+    }
+
+    const origin = req.headers.origin;
+    if (origin && !isOriginAllowed(origin, req.headers.host)) {
+      logSecurityEvent('security.csrf_blocked', req, { reason: 'disallowed_origin' });
+      res.status(403).json({
+        code: 'CSRF_ORIGIN_FORBIDDEN',
+        message: 'Origin is not permitted for state-changing requests.',
+      });
+      return;
+    }
+
+    if (!origin && typeof req.headers.referer === 'string' && req.headers.referer.trim()) {
+      let refererOrigin: string | undefined;
+      try {
+        refererOrigin = new URL(req.headers.referer).origin;
+      } catch {
+        refererOrigin = 'invalid://origin';
+      }
+      if (!isOriginAllowed(refererOrigin, req.headers.host)) {
+        logSecurityEvent('security.csrf_blocked', req, { reason: 'disallowed_referer' });
+        res.status(403).json({
+          code: 'CSRF_ORIGIN_FORBIDDEN',
+          message: 'Referer origin is not permitted for state-changing requests.',
+        });
+        return;
+      }
+    }
+
+    const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (
+      secFetchSite === 'cross-site' &&
+      !(origin && isOriginAllowed(origin, req.headers.host))
+    ) {
+      logSecurityEvent('security.csrf_blocked', req, { reason: 'cross_site_fetch' });
+      res.status(403).json({
+        code: 'CSRF_CROSS_SITE_FORBIDDEN',
+        message: 'Cross-site state-changing requests are forbidden.',
+      });
+      return;
+    }
+
+    if (hasSessionCookieAttempt(req)) {
+      const requestedWith = String(req.headers['x-requested-with'] || '').trim();
+      if (!requestedWith) {
+        logSecurityEvent('security.csrf_blocked', req, {
+          reason: 'missing_x_requested_with',
+        });
+        res.status(403).json({
+          code: 'CSRF_HEADER_REQUIRED',
+          message: 'Missing required CSRF protection header.',
+        });
+        return;
+      }
+    }
+
+    next();
+  });
+
+  const apiLimiter = createDbRateLimitMiddleware({
+    prefix: 'api_global',
+    windowMs: 60 * 1000,
+    max: getPositiveIntEnv('API_RATE_LIMIT_MAX', 100, 20, 1000),
+    code: 'RATE_LIMITED',
+    message: 'Too many requests. Please slow down and retry shortly.',
+    skip: (req) =>
+      req.path === '/health' || req.path === '/healthz' || req.path === '/status',
+  });
+
+  app.use('/api', apiLimiter);
+
+  app.get('/api/status', (_req, res) => {
+    const databaseConfigured = isDatabaseConfigured();
+    const smtpConfigured = isSmtpConfigured();
+    const emailOtpReady = databaseConfigured && (!isProductionEnv() || smtpConfigured);
+    res.status(200).json({
+      ok: true,
+      service: 'barely-junk-api',
+      database: 'mongodb',
+      databaseConfigured,
+      smtpConfigured,
+      emailOtpReady,
+    });
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      const dbHealth = await checkDatabaseHealth();
+      res.status(dbHealth.connected ? 200 : 503).json({
+        ok: dbHealth.connected,
+        service: 'barely-junk-api',
+        database: dbHealth.dialect,
+        databaseConnected: dbHealth.connected,
+        ...(dbHealth.serverVersion ? { serverVersion: dbHealth.serverVersion } : {}),
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        service: 'barely-junk-api',
+        database: 'mongodb',
+        databaseConnected: false,
+      });
+    }
+  });
+
+  // Require MONGODB_URI for data-backed API endpoints
+  app.use('/api', (req, res, next) => {
+    if (
+      req.path === '/health' ||
+      req.path === '/status' ||
+      req.path === '/geocode/reverse'
+    ) {
+      next();
+      return;
+    }
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({
+        code: 'DATABASE_NOT_CONFIGURED',
+        message: 'MongoDB Atlas MONGODB_URI is not configured on the server.',
+      });
+      return;
+    }
+    next();
+  });
+
+  app.use('/api/auth', authRoutes);
+  app.use('/api/reviews', reviewRoutes);
+  app.use('/api/admin', adminRoutes);
+  app.use('/api', storeRoutes);
+  app.use('/api', orderRoutes);
+
+  // 404 for unmatched API endpoints
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ code: 'NOT_FOUND', message: 'API endpoint not found.' });
+  });
+
+  if (shouldServeFrontend) {
+    const isProd = process.env.NODE_ENV === 'production';
+    if (isProd) {
+      app.use(
+        express.static(FRONTEND_DIST_DIR, {
+          index: false,
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith(`${path.sep}sw.js`)) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
+    }
+
+    app.get('*', async (req, res, next) => {
+      if (STATIC_ASSET_EXTENSION_RE.test(req.path)) {
+        res.status(404).end();
+        return;
+      }
+      try {
+        const rawHtml = await readHtmlTemplate(isProd);
+        await sendSeoHtmlResponse(req, res, rawHtml);
+      } catch (err) {
+        next(err);
+      }
+    });
+  } else if (!options.skipErrorHandler) {
+    app.use((_req, res) => {
+      res.status(404).json({
+        code: 'NOT_FOUND',
+        message: 'Route not found on API server.',
+      });
+    });
+  }
+
+  // Global sanitized JSON error handler (never expose DB details or internal stack traces)
+  if (!options.skipErrorHandler) {
+    app.use(globalErrorHandler);
+  }
+
+  return app;
+}
+
+export async function startServer() {
+  // Fail fast in production if SESSION_SECRET is missing or insecure
+  getSessionSecret();
+  logStartupReadinessWarnings();
+
+  const dbConfigured = isDatabaseConfigured();
+  if (dbConfigured) {
+    await seedDatabaseIfEmpty();
+  } else {
+    logWarn('db.not_configured', {
+      message:
+        'MONGODB_URI is not configured yet. MongoDB Atlas index setup and API data routes await MONGODB_URI.',
+    });
+  }
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const port = Number(process.env.PORT || '3000');
+
+  const app = createApp(
+    isProd
+      ? undefined
+      : { enableStaticHtmlFallback: false, skipErrorHandler: true }
+  );
+
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      configFile: path.join(FRONTEND_DIR, 'vite.config.ts'),
+      server: { middlewareMode: true },
+      appType: 'custom',
+    });
+    app.use(vite.middlewares);
+
+    app.get('*', async (req, res, next) => {
+      if (STATIC_ASSET_EXTENSION_RE.test(req.path)) {
+        res.status(404).end();
+        return;
+      }
+      try {
+        const rawHtml = await readHtmlTemplate(false);
+        const transformedHtml = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        await sendSeoHtmlResponse(req, res, transformedHtml);
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    app.use(globalErrorHandler);
+  }
+
+  let expiryTimer: ReturnType<typeof setInterval> | null = null;
+  const maintenanceScheduler = getMaintenanceScheduler();
+  if (dbConfigured) {
+    void runOnlineCheckoutExpirySweepNow().catch((err) => {
+      logWarn('expiry_sweep.startup_failed', {
+        message: err instanceof Error ? err.message : 'Sweep warning',
+      });
+    });
+    expiryTimer = setInterval(() => {
+      void runOnlineCheckoutExpirySweepNow().catch((err) => {
+        logWarn('expiry_sweep.scheduled_failed', {
+          message: err instanceof Error ? err.message : 'Sweep warning',
+        });
+      });
+    }, 2 * 60 * 1000);
+    expiryTimer.unref();
+
+    maintenanceScheduler.start();
+  }
+
+  const server = app.listen(port, '0.0.0.0', () => {
+    logInfo('server.started', {
+      port,
+      nodeEnv: process.env.NODE_ENV || 'development',
+      dbConfigured,
+      serveFrontend: isProd ? process.env.SERVE_FRONTEND !== 'false' : true,
+    });
+  });
+
+  const shutdown = () => {
+    if (expiryTimer) {
+      clearInterval(expiryTimer);
+      expiryTimer = null;
+    }
+    const forceTimer = setTimeout(() => {
+      process.exit(0);
+    }, 10000);
+    forceTimer.unref();
+
+    server.close(() => {
+      void Promise.allSettled([
+        waitForActiveOnlineCheckoutExpirySweep(4500),
+        maintenanceScheduler.stop(4500),
+      ])
+        .then(() => closeDatabasePool())
+        .finally(() => process.exit(0));
+    });
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
+
+if (
+  process.env.BARELY_JUNK_NO_AUTOSTART !== '1' &&
+  process.env.NODE_TEST_CONTEXT === undefined
+) {
+  startServer().catch((err) => {
+    logError('server.fatal_startup_error', err);
+    process.exit(1);
+  });
+}
