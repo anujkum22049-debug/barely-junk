@@ -42,8 +42,13 @@ export function getMongoDbName(uri: string = getMongoUri()): string {
   return 'barely_junk';
 }
 
+export function hasUnreplacedUriPlaceholder(uri: string): boolean {
+  return /<(?:db_)?password>/i.test(uri);
+}
+
 export function isDatabaseConfigured(): boolean {
-  return getMongoUri().length > 0;
+  const uri = getMongoUri();
+  return uri.length > 0 && !hasUnreplacedUriPlaceholder(uri);
 }
 
 export function redactMongoUri(value: string): string {
@@ -69,6 +74,12 @@ export function buildMongoClientConfig(
   const trimmed = connectionString.trim();
   if (!trimmed) {
     throw new DatabaseNotConfiguredError();
+  }
+
+  if (hasUnreplacedUriPlaceholder(trimmed)) {
+    throw new DatabaseNotConfiguredError(
+      'MONGODB_URI still contains an unreplaced <db_password> placeholder. Replace it with your URL-encoded MongoDB Atlas database user password.'
+    );
   }
 
   if (!/^mongodb(\+srv)?:\/\//i.test(trimmed)) {

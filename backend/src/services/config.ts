@@ -174,10 +174,11 @@ export function getSessionCookieOptions(): {
 } {
   const crossSite = process.env.CROSS_SITE_COOKIES === 'true';
   const domain = (process.env.COOKIE_DOMAIN ?? '').trim();
+  const isExplicitPlainHttp = (process.env.APP_URL ?? '').trim().toLowerCase().startsWith('http://');
   return {
     httpOnly: true,
     sameSite: crossSite ? 'none' : 'lax',
-    secure: crossSite ? true : isProductionEnv(),
+    secure: crossSite ? true : isProductionEnv() && !isExplicitPlainHttp,
     signed: true,
     path: '/',
     ...(domain ? { domain } : {}),

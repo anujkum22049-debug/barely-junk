@@ -81,6 +81,12 @@ describe('MongoDB Atlas Configuration, Collections & Standalone API Separation',
 
     delete process.env.MONGODB_URI;
     assert.equal(isDatabaseConfigured(), false);
+    process.env.MONGODB_URI = 'mongodb+srv://u:<db_password>@cluster.mongodb.net/';
+    assert.equal(isDatabaseConfigured(), false);
+    assert.throws(
+      () => buildMongoClientConfig('mongodb+srv://u:<db_password>@cluster.mongodb.net/'),
+      /placeholder/i
+    );
     process.env.MONGODB_URI = 'mongodb+srv://u:p@cluster.mongodb.net/bj';
     assert.equal(isDatabaseConfigured(), true);
 
@@ -115,6 +121,30 @@ describe('MongoDB Atlas Configuration, Collections & Standalone API Separation',
 
       const health = await fetch(`http://127.0.0.1:${port}/healthz`);
       assert.equal(health.status, 200);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve()))
+      );
+    }
+  });
+
+  it('omits upgrade-insecure-requests and HSTS when APP_URL is explicitly plain http:// for pre-SSL EC2 access', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.SESSION_SECRET = '9f8e7d6c5b4a392817263544536271809abcdef0123456789abcdef012345678';
+    process.env.APP_URL = 'http://3.106.20.100';
+    delete process.env.MONGODB_URI;
+
+    const app = createApp();
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const health = await fetch(`http://127.0.0.1:${port}/healthz`);
+      assert.equal(health.status, 200);
+      const csp = health.headers.get('content-security-policy') || '';
+      assert.equal(csp.includes('upgrade-insecure-requests'), false);
+      assert.equal(health.headers.get('strict-transport-security'), null);
     } finally {
       await new Promise<void>((resolve, reject) =>
         server.close((err) => (err ? reject(err) : resolve()))

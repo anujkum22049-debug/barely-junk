@@ -1,9 +1,17 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const BACKEND_BUNDLE = path.join(REPO_ROOT, 'backend', 'dist-server', 'server.mjs');
+const ROOT_BUNDLE = path.join(REPO_ROOT, 'dist-server', 'server.mjs');
+const USE_BACKEND_DIR = !fs.existsSync(ROOT_BUNDLE) && fs.existsSync(BACKEND_BUNDLE);
+
 module.exports = {
   apps: [
     {
       name: 'barely-junk-api',
-      cwd: '/var/www/barely-junk',
-      script: 'dist-server/server.mjs',
+      cwd: USE_BACKEND_DIR ? path.join(REPO_ROOT, 'backend') : REPO_ROOT,
+      script: USE_BACKEND_DIR ? 'dist-server/server.mjs' : 'dist-server/server.mjs',
       instances: 1,
       exec_mode: 'fork',
       autorestart: true,
@@ -14,8 +22,8 @@ module.exports = {
         PORT: 3000,
         SERVE_FRONTEND: 'true',
       },
-      error_file: '/var/www/barely-junk/logs/pm2-error.log',
-      out_file: '/var/www/barely-junk/logs/pm2-out.log',
+      error_file: path.join(REPO_ROOT, 'logs', 'pm2-error.log'),
+      out_file: path.join(REPO_ROOT, 'logs', 'pm2-out.log'),
       merge_logs: true,
       time: true,
       kill_timeout: 10000,

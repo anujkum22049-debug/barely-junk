@@ -200,6 +200,8 @@ export interface CreateAppOptions {
 export function createApp(options: CreateAppOptions = {}) {
   const secret = getSessionSecret();
   const isProdRuntime = process.env.NODE_ENV === 'production';
+  const appUrlLower = (process.env.APP_URL ?? '').trim().toLowerCase();
+  const isExplicitPlainHttp = appUrlLower.startsWith('http://');
   const shouldServeFrontend =
     options.enableStaticHtmlFallback ?? process.env.SERVE_FRONTEND !== 'false';
   const app = express();
@@ -257,15 +259,20 @@ export function createApp(options: CreateAppOptions = {}) {
           frameAncestors: isProdRuntime
             ? ["'self'"]
             : ["'self'", 'https://aistudio.google.com', 'https://*.googleusercontent.com'],
+          ...(isExplicitPlainHttp ? { upgradeInsecureRequests: null } : {}),
         },
       },
       frameguard: isProdRuntime ? { action: 'sameorigin' } : false,
       crossOriginEmbedderPolicy: false,
-      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      crossOriginOpenerPolicy: isExplicitPlainHttp
+        ? false
+        : { policy: 'same-origin-allow-popups' },
+      originAgentCluster: !isExplicitPlainHttp,
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
-      strictTransportSecurity: isProdRuntime
-        ? { maxAge: 31536000, includeSubDomains: true }
-        : false,
+      strictTransportSecurity:
+        isProdRuntime && !isExplicitPlainHttp
+          ? { maxAge: 31536000, includeSubDomains: true }
+          : false,
     })
   );
 
@@ -653,11 +660,18 @@ export async function startServer() {
 
   const dbConfigured = isDatabaseConfigured();
   if (dbConfigured) {
-    await seedDatabaseIfEmpty();
+    try {
+      await seedDatabaseIfEmpty();
+    } catch (err) {
+      logError('db.startup_seed_failed', err, {
+        message:
+          'Unable to reach MongoDB Atlas during startup seeding. Check MONGODB_URI password and Atlas Network Access IP allowlist.',
+      });
+    }
   } else {
     logWarn('db.not_configured', {
       message:
-        'MONGODB_URI is not configured yet. MongoDB Atlas index setup and API data routes await MONGODB_URI.',
+        'MONGODB_URI is not configured yet (or still contains a <db_password> placeholder). MongoDB Atlas index setup and API data routes await a valid MONGODB_URI.',
     });
   }
 

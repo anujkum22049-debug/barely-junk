@@ -1,6 +1,15 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import path from 'node:path';
 import { closeDatabasePool, isDatabaseConfigured } from './mongodb.ts';
 import { seedDatabaseIfEmpty } from './seed.ts';
+
+dotenv.config();
+if (!process.env.MONGODB_URI) {
+  dotenv.config({ path: path.resolve(import.meta.dirname, '../../.env') });
+}
+if (!process.env.MONGODB_URI) {
+  dotenv.config({ path: path.resolve(import.meta.dirname, '../../../.env') });
+}
 
 async function main(): Promise<void> {
   if (!isDatabaseConfigured()) {
