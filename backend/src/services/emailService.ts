@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { getCols, isDatabaseConfigured } from '../db/mongodb.ts';
 import type { Order } from '../../../shared/types.ts';
-import { escapeEmailHtml, isSmtpConfigured, sanitizeHeaderText } from './config.ts';
+import {
+  escapeEmailHtml,
+  isSmtpConfigured,
+  resolveSmtpFromAddress,
+  sanitizeHeaderText,
+} from './config.ts';
 
 export interface EmailMessageContent {
   subject: string;
@@ -63,6 +68,10 @@ function createNodemailerTransport(): EmailSendTransport {
     host: process.env.SMTP_HOST!.trim(),
     port,
     secure,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+    dnsTimeout: 5_000,
     auth: {
       user: process.env.SMTP_USER!.trim(),
       pass: process.env.SMTP_PASS!.trim(),
@@ -354,7 +363,7 @@ export async function dispatchIdempotentTransactionalEmail(params: {
 
     const transport = params.transport ?? createNodemailerTransport();
     await transport.sendMail({
-      from: process.env.SMTP_FROM?.trim() || 'Barely Junk <no-reply@barelyjunk.in>',
+      from: resolveSmtpFromAddress(),
       to: recipient,
       subject: params.content.subject,
       text: params.content.text,

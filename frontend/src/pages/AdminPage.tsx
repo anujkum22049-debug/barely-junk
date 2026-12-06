@@ -32,6 +32,7 @@ import { ProductImage } from '../components/ProductImage';
 import { StarRatingDisplay } from '../components/StarRating';
 import { useStore } from '../context/StoreContext';
 import { auth, googleAuthProvider } from '../lib/firebase';
+import { formatFirebaseAuthError } from '../lib/firebaseAuthErrors';
 import { ApiError } from '../services/apiClient';
 import { requestEmailOtp, stepUpAdminAuth } from '../services/authService';
 import {
@@ -464,7 +465,7 @@ export const AdminPage: React.FC = () => {
       showToast('Admin identity verified with Google. You can now retry your action.');
     } catch (err) {
       setReauthError(
-        err instanceof Error ? err.message : 'Google re-verification failed.'
+        formatFirebaseAuthError(err, 'Google re-verification failed.')
       );
     } finally {
       setReauthBusy(false);

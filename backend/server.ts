@@ -57,11 +57,9 @@ const WORKSPACE_ROOT =
       existsSync(path.join(dir, 'frontend', 'dist', 'index.html'))
   ) || path.resolve(import.meta.dirname, '..');
 
-// Load env from current directory first, then fall back to workspace root .env
+// Load env from current directory first, then fill any missing keys from workspace root .env
 dotenv.config();
-if (!process.env.MONGODB_URI) {
-  dotenv.config({ path: path.join(WORKSPACE_ROOT, '.env') });
-}
+dotenv.config({ path: path.join(WORKSPACE_ROOT, '.env') });
 
 const FRONTEND_DIR = path.join(WORKSPACE_ROOT, 'frontend');
 const FRONTEND_DIST_DIR = path.join(FRONTEND_DIR, 'dist');

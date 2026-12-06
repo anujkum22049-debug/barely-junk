@@ -193,6 +193,14 @@ export function isSmtpConfigured(): boolean {
   );
 }
 
+export function resolveSmtpFromAddress(): string {
+  const configuredFrom = process.env.SMTP_FROM?.trim();
+  if (configuredFrom) return configuredFrom;
+  const smtpUser = process.env.SMTP_USER?.trim();
+  if (smtpUser) return `Barely Junk <${smtpUser}>`;
+  return 'Barely Junk <no-reply@barelyjunk.in>';
+}
+
 export async function verifyCaptchaTokenIfConfigured(
   token: string | undefined,
   remoteIp?: string
@@ -331,6 +339,10 @@ export async function sendOtpEmail(params: {
       host: process.env.SMTP_HOST!.trim(),
       port,
       secure,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+      dnsTimeout: 5_000,
       auth: {
         user: process.env.SMTP_USER!.trim(),
         pass: process.env.SMTP_PASS!.trim(),
@@ -340,7 +352,7 @@ export async function sendOtpEmail(params: {
     const content = buildOtpEmailContent({ code, username, purpose });
 
     await transporter.sendMail({
-      from: process.env.SMTP_FROM?.trim() || 'Barely Junk <no-reply@barelyjunk.in>',
+      from: resolveSmtpFromAddress(),
       to,
       subject: content.subject,
       text: content.text,

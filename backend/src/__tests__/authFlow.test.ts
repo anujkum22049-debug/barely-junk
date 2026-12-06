@@ -21,6 +21,7 @@ import {
   verifyEmailOtp,
 } from '../../../frontend/src/services/authService.ts';
 import { resetSecurityTrackingForTests } from '../services/dbRateLimitAndLocks.ts';
+import { formatFirebaseAuthError } from '../../../frontend/src/lib/firebaseAuthErrors.ts';
 import type { DbUserRow } from '../services/serializers.ts';
 import {
   type ActiveOtpRow,
@@ -969,5 +970,25 @@ describe('Authentication Flow: Registration vs Login & Null/Invalid Response Saf
         process.env[k] = v;
       }
     }
+  });
+
+  it('formats Firebase Auth errors cleanly including unauthorized-domain with active hostname guidance', () => {
+    (globalThis as { window?: unknown }).window = {
+      location: { hostname: '3.106.20.100' },
+    };
+
+    const unauthErr = Object.assign(
+      new Error('Firebase: Error (auth/unauthorized-domain).'),
+      { code: 'auth/unauthorized-domain' }
+    );
+    const formatted = formatFirebaseAuthError(unauthErr);
+    assert.match(formatted, /3\.106\.20\.100/);
+    assert.match(formatted, /Authorized domains/);
+    assert.match(formatted, /Email OTP/);
+
+    const popupClosed = formatFirebaseAuthError(
+      new Error('Firebase: Error (auth/popup-closed-by-user).')
+    );
+    assert.match(popupClosed, /closed before completing sign-in/);
   });
 });

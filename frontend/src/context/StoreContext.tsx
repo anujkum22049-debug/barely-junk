@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { getProductById, PRODUCTS } from '../data/products';
+import { formatFirebaseAuthError } from '../lib/firebaseAuthErrors';
 import {
   apiRequest,
   assertBackendReadyForAuth,
@@ -1017,21 +1018,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         message: res.message || 'Signed in with Google.',
       };
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Google Sign-In could not be completed.';
-      if (msg.includes('popup-closed-by-user')) {
-        return {
-          ok: false,
-          message: 'Google Sign-In window was closed before completing sign-in.',
-        };
-      }
-      if (msg.includes('popup-blocked')) {
-        return {
-          ok: false,
-          message: 'Please allow browser popups to continue with Google Sign-In.',
-        };
-      }
-      return { ok: false, message: msg };
+      return {
+        ok: false,
+        message: formatFirebaseAuthError(
+          err,
+          'Google Sign-In could not be completed. Please try again.'
+        ),
+      };
     }
   }, [applyAuthenticatedSession]);
 

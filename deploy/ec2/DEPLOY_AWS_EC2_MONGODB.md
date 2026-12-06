@@ -26,19 +26,26 @@ This project is split cleanly into three workspaces:
 
 ## 2. Launch & Prepare the AWS EC2 Instance
 
-Recommended instance: **Ubuntu 24.04 LTS**, `t3.small` or larger, with an attached **Elastic IP** and a Security Group allowing:
+Recommended instance: **Ubuntu 24.04 LTS**, `t3.small` or larger (if using a 1 GB `t2.micro` / `t3.micro`, add a 2 GB swap file before running `vite build`), with an attached **Elastic IP** and a Security Group allowing:
 
 - Port `22` (SSH — restricted to your IP)
 - Port `80` (HTTP — public, redirected to HTTPS by Certbot)
 - Port `443` (HTTPS — public)
 - Do **not** expose port `3000` publicly; Nginx proxies `80/443 -> 127.0.0.1:3000`.
 
-SSH into your EC2 instance and install Node.js 22, PM2, and Nginx:
+SSH into your EC2 instance and install **Node.js 22 LTS** (avoid unstable odd/bleeding-edge Node releases such as Node 26 with Vite 8 native bindings), PM2, and Nginx:
 
 ```bash
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt-get update && sudo apt-get install -y nodejs nginx git certbot python3-certbot-nginx
 sudo npm install -g pm2
+```
+
+If using a 1 GB RAM instance (`t2.micro` / `t3.micro`), add a 2 GB swap file so Vite + Tailwind v4 builds smoothly:
+
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
 (Optional, for manual backup drills via `mongodump`, install `mongodb-database-tools` from MongoDB's official apt repository.)
@@ -58,23 +65,23 @@ cp .env.example .env
 
 Edit `/var/www/barely-junk/.env` with your production secrets:
 
-- `APP_URL="https://barelyjunk.in"`
-- `MONGODB_URI="mongodb+srv://..."`
+- `APP_URL="https://barelyjunk.in"` *(for initial IP-only testing before SSL, set `APP_URL="http://<EC2_PUBLIC_IP>"` so Helmet omits HTTPS upgrade headers and allows plain-HTTP sessions until Certbot runs)*
+- `MONGODB_URI="mongodb+srv://..."` *(URL-encode special password characters such as `@` as `%40`)*
 - `MONGODB_DB_NAME="barely_junk"`
 - `SESSION_SECRET="<64-hex random string>"` (generate with `openssl rand -hex 32`)
 - `ADMIN_EMAILS="owner@barelyjunk.in"`
 - `TRUST_PROXY="1"` (behind Nginx on EC2)
 - `SERVE_FRONTEND="true"` (Express serves `frontend/dist` with per-route SEO HTML injection, or set `"false"` if serving `frontend/dist` directly from S3/CloudFront/Nginx-only)
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `VITE_RAZORPAY_KEY_ID`
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
-- `FIREBASE_CLIENT_EMAIL` & `FIREBASE_PRIVATE_KEY` (or `FIREBASE_SERVICE_ACCOUNT_JSON`) for Google Sign-In ID token verification & revocation checks
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` *(required in production for Email OTP; for Gmail use `smtp.gmail.com`, port `587`, `SMTP_SECURE=false`, and a Google App Password)*
+- `FIREBASE_CLIENT_EMAIL` & `FIREBASE_PRIVATE_KEY` (or `FIREBASE_SERVICE_ACCOUNT_JSON`) for Google Sign-In ID token revocation checks
 - `BACKUP_ENCRYPTION_AT_REST_VERIFIED="true"` once Atlas encryption/snapshots are verified
 
 Install dependencies, build both workspaces, create MongoDB Atlas indexes, and seed initial catalog data:
 
 ```bash
 npm ci
-npm run build
+RAYON_NUM_THREADS=1 NODE_OPTIONS="--max-old-space-size=1536" npm run build
 npm run db:migrate
 npm run db:seed
 ```

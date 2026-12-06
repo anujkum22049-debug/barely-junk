@@ -8,6 +8,7 @@ coverage/
 .env*
 !.env.example
 .aistudio/
+public/assets/aistudio/
 storage/tmp/
 storage/logs/
 storage/backups/

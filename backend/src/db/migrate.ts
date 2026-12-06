@@ -7,12 +7,8 @@ import {
 } from './mongodb.ts';
 
 dotenv.config();
-if (!process.env.MONGODB_URI) {
-  dotenv.config({ path: path.resolve(import.meta.dirname, '../../.env') });
-}
-if (!process.env.MONGODB_URI) {
-  dotenv.config({ path: path.resolve(import.meta.dirname, '../../../.env') });
-}
+dotenv.config({ path: path.resolve(import.meta.dirname, '../../.env') });
+dotenv.config({ path: path.resolve(import.meta.dirname, '../../../.env') });
 
 async function main(): Promise<void> {
   if (!isDatabaseConfigured()) {

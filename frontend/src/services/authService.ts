@@ -139,6 +139,7 @@ export async function requestEmailOtp(payload: {
     method: 'POST',
     body: payload,
     skipAuthHeader: true,
+    timeoutMs: 25_000,
   });
   return assertValidOtpRequestResponse(data);
 }
