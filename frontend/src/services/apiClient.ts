@@ -16,7 +16,7 @@ const RAW_API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL ?? '')
   .trim()
   .replace(/\/+$/, '');
 
-const DB_STATUS_TIMEOUT_MS = 8000;
+const DB_STATUS_TIMEOUT_MS = 12_000;
 const DB_READY_TRUE_TTL_MS = 120_000;
 const DB_READY_FALSE_TTL_MS = 15_000;
 const DEFAULT_API_TIMEOUT_MS = 10_000;
@@ -57,6 +57,7 @@ export interface BackendStatusResult {
   databaseConfigured: boolean;
   smtpConfigured: boolean;
   emailOtpReady: boolean;
+  reason?: string;
 }
 
 interface DbReadyCacheEntry {
@@ -147,6 +148,7 @@ export async function getBackendStatus(
       databaseConfigured: false,
       smtpConfigured: false,
       emailOtpReady: false,
+      reason: 'API base URL not configured',
     };
   }
   if (typeof window === 'undefined') {
@@ -168,6 +170,7 @@ export async function getBackendStatus(
       databaseConfigured: false,
       smtpConfigured: false,
       emailOtpReady: false,
+      reason: 'Browser is offline',
     };
   }
 
@@ -189,8 +192,11 @@ export async function getBackendStatus(
   if (!inFlightDbReadyPromise) {
     const timeoutMs = options.timeoutMs ?? DB_STATUS_TIMEOUT_MS;
     let probePromise: Promise<BackendStatusResult> | null = null;
-    probePromise = (async () => {
-      const { signal, cleanup } = createLinkedTimeoutController(timeoutMs);
+    const probeOnce = async (): Promise<{
+      status: BackendStatusResult;
+      retryable: boolean;
+    }> => {
+      const { signal, didTimeout, cleanup } = createLinkedTimeoutController(timeoutMs);
       try {
         const response = await fetch(buildApiUrl('/api/status'), {
           method: 'GET',
@@ -201,11 +207,18 @@ export async function getBackendStatus(
         });
         if (!response.ok) {
           return {
-            reachable: false,
-            offline: false,
-            databaseConfigured: false,
-            smtpConfigured: false,
-            emailOtpReady: false,
+            retryable:
+              response.status === 502 ||
+              response.status === 503 ||
+              response.status === 504,
+            status: {
+              reachable: false,
+              offline: false,
+              databaseConfigured: false,
+              smtpConfigured: false,
+              emailOtpReady: false,
+              reason: `HTTP ${response.status}`,
+            },
           };
         }
         const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
@@ -214,11 +227,15 @@ export async function getBackendStatus(
           !contentType.includes('+json')
         ) {
           return {
-            reachable: false,
-            offline: false,
-            databaseConfigured: false,
-            smtpConfigured: false,
-            emailOtpReady: false,
+            retryable: false,
+            status: {
+              reachable: false,
+              offline: false,
+              databaseConfigured: false,
+              smtpConfigured: false,
+              emailOtpReady: false,
+              reason: `Unexpected content-type: ${contentType || 'unknown'}`,
+            },
           };
         }
         const data = (await response.json()) as {
@@ -242,25 +259,51 @@ export async function getBackendStatus(
             status: statusResult,
             checkedAtMs: Date.now(),
           };
-          return statusResult;
+          return { status: statusResult, retryable: false };
         }
         return {
-          reachable: false,
-          offline: false,
-          databaseConfigured: false,
-          smtpConfigured: false,
-          emailOtpReady: false,
+          retryable: false,
+          status: {
+            reachable: false,
+            offline: false,
+            databaseConfigured: false,
+            smtpConfigured: false,
+            emailOtpReady: false,
+            reason: 'Invalid status JSON payload',
+          },
         };
-      } catch {
+      } catch (err) {
+        const reason = didTimeout()
+          ? `Timed out after ${Math.round(timeoutMs / 1000)}s`
+          : err instanceof Error && err.message
+            ? err.message
+            : 'Network error';
         return {
-          reachable: false,
-          offline: false,
-          databaseConfigured: false,
-          smtpConfigured: false,
-          emailOtpReady: false,
+          retryable: true,
+          status: {
+            reachable: false,
+            offline: false,
+            databaseConfigured: false,
+            smtpConfigured: false,
+            emailOtpReady: false,
+            reason,
+          },
         };
       } finally {
         cleanup();
+      }
+    };
+
+    probePromise = (async () => {
+      try {
+        const first = await probeOnce();
+        if (!first.status.reachable && first.retryable && isBrowserOnline()) {
+          await sleep(300);
+          const second = await probeOnce();
+          return second.status;
+        }
+        return first.status;
+      } finally {
         if (inFlightDbReadyPromise === probePromise) {
           inFlightDbReadyPromise = null;
         }
@@ -291,8 +334,9 @@ export async function assertBackendReadyForAuth(options?: {
     );
   }
   if (!status.reachable) {
+    const detail = status.reason ? ` (${status.reason})` : '';
     throw new ApiError(
-      'Authentication server is currently starting or unavailable. Please ensure the backend server is running and try again.',
+      `Authentication server is currently starting or unavailable${detail}. Please ensure the backend server is running and try again.`,
       503,
       'BACKEND_UNAVAILABLE'
     );
