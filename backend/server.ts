@@ -610,12 +610,20 @@ export function createApp(options: CreateAppOptions = {}) {
   if (shouldServeFrontend) {
     const isProd = process.env.NODE_ENV === 'production';
     if (isProd) {
+      const assetsPrefix = `${path.sep}assets${path.sep}`;
       app.use(
         express.static(FRONTEND_DIST_DIR, {
           index: false,
+          maxAge: '1h',
           setHeaders: (res, filePath) => {
-            if (filePath.endsWith(`${path.sep}sw.js`)) {
-              res.setHeader('Cache-Control', 'no-cache');
+            if (
+              filePath.endsWith(`${path.sep}sw.js`) ||
+              filePath.endsWith(`${path.sep}manifest.webmanifest`) ||
+              filePath.endsWith(`${path.sep}index.html`)
+            ) {
+              res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            } else if (filePath.includes(assetsPrefix)) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
             }
           },
         })

@@ -7,51 +7,25 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ReviewReminderBanner } from './components/ReviewReminderBanner';
 import { SeoHead } from './components/SeoHead';
 import { StoreProvider, useStore } from './context/StoreContext';
+import { AccountPage } from './pages/AccountPage';
+import { AuthPage } from './pages/AuthPage';
 import { CartPage } from './pages/CartPage';
+import { CheckoutPage } from './pages/CheckoutPage';
 import { HomePage } from './pages/HomePage';
+import { LegalPolicyPage } from './pages/LegalPolicyPage';
+import { MyReviewsPage } from './pages/MyReviewsPage';
+import { OrderSuccessPage } from './pages/OrderSuccessPage';
+import { OrdersPage } from './pages/OrdersPage';
 import { ProductDetailsPage } from './pages/ProductDetailsPage';
+import { ReorderPage } from './pages/ReorderPage';
 import { ShopPage } from './pages/ShopPage';
 import { SupportPage } from './pages/SupportPage';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const AuthPage = lazyWithRetry(
-  () => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })),
-  'Sign In'
-);
-const CheckoutPage = lazyWithRetry(
-  () => import('./pages/CheckoutPage').then((m) => ({ default: m.CheckoutPage })),
-  'Checkout'
-);
-const OrderSuccessPage = lazyWithRetry(
-  () =>
-    import('./pages/OrderSuccessPage').then((m) => ({ default: m.OrderSuccessPage })),
-  'Order Confirmation'
-);
-const OrdersPage = lazyWithRetry(
-  () => import('./pages/OrdersPage').then((m) => ({ default: m.OrdersPage })),
-  'My Orders'
-);
-const ReorderPage = lazyWithRetry(
-  () => import('./pages/ReorderPage').then((m) => ({ default: m.ReorderPage })),
-  'Reorder'
-);
-const MyReviewsPage = lazyWithRetry(
-  () => import('./pages/MyReviewsPage').then((m) => ({ default: m.MyReviewsPage })),
-  'My Reviews'
-);
-const LegalPolicyPage = lazyWithRetry(
-  () =>
-    import('./pages/LegalPolicyPage').then((m) => ({ default: m.LegalPolicyPage })),
-  'Store Policy'
-);
-const AccountPage = lazyWithRetry(
-  () => import('./pages/AccountPage').then((m) => ({ default: m.AccountPage })),
-  'Profile'
-);
-const AdminPage = lazyWithRetry(
-  () => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
-  'Admin Console'
-);
+const loadAdminPage = () =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }));
+
+const AdminPage = lazyWithRetry(loadAdminPage, 'Admin Console');
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -101,7 +75,7 @@ const PageFallback: React.FC = () => {
   const [timedOut, setTimedOut] = useState(false);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setTimedOut(true), 5000);
+    const timer = window.setTimeout(() => setTimedOut(true), 15_000);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -152,7 +126,15 @@ const PageFallback: React.FC = () => {
 };
 
 const AppShell: React.FC = () => {
-  const { currentPage, toastMessage } = useStore();
+  const { currentPage, toastMessage, isAuthenticated, user } = useStore();
+
+  useEffect(() => {
+    if (!isAuthenticated || user.role !== 'admin') return;
+    const timer = window.setTimeout(() => {
+      void loadAdminPage().catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [isAuthenticated, user.role]);
 
   const renderPage = () => {
     switch (currentPage) {

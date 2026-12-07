@@ -2,7 +2,7 @@ import React, { ComponentType, lazy } from 'react';
 import { RefreshCw, WifiOff } from 'lucide-react';
 import { isBrowserOnline } from '../services/apiClient';
 
-const DEFAULT_CHUNK_TIMEOUT_MS = 10_000;
+const DEFAULT_CHUNK_TIMEOUT_MS = 15_000;
 
 export interface ChunkFallbackProps {
   pageLabel: string;
@@ -89,34 +89,33 @@ export function lazyWithRetry<T extends ComponentType<any>>(
   timeoutMs: number = DEFAULT_CHUNK_TIMEOUT_MS
 ): React.LazyExoticComponent<T> {
   return lazy<T>(async () => {
-    try {
-      return await importWithTimeout(importer, timeoutMs);
-    } catch {
-      if (isBrowserOnline()) {
-        await new Promise<void>((r) => globalThis.setTimeout(r, 450));
-        try {
-          return await importWithTimeout(importer, timeoutMs);
-        } catch {
-          // Fall through to graceful recovery component instead of infinite spinner
+    const retryDelaysMs = [400, 900];
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+      try {
+        return await importWithTimeout(importer, timeoutMs);
+      } catch {
+        if (!isBrowserOnline() || attempt === retryDelaysMs.length) {
+          break;
         }
+        await new Promise<void>((r) => globalThis.setTimeout(r, retryDelaysMs[attempt]));
       }
-
-      const RecoveryComponent = (() => (
-        <ChunkLoadFallbackCard
-          pageLabel={pageLabel}
-          offline={!isBrowserOnline()}
-          onRetry={() => window.location.reload()}
-          onGoHome={() => {
-            if (window.location.pathname !== '/') {
-              window.location.assign('/');
-            } else {
-              window.location.reload();
-            }
-          }}
-        />
-      )) as unknown as T;
-
-      return { default: RecoveryComponent };
     }
+
+    const RecoveryComponent = (() => (
+      <ChunkLoadFallbackCard
+        pageLabel={pageLabel}
+        offline={!isBrowserOnline()}
+        onRetry={() => window.location.reload()}
+        onGoHome={() => {
+          if (window.location.pathname !== '/') {
+            window.location.assign('/');
+          } else {
+            window.location.reload();
+          }
+        }}
+      />
+    )) as unknown as T;
+
+    return { default: RecoveryComponent };
   });
 }

@@ -10,14 +10,16 @@ interface ProductCardProps {
   buttonVariant?: 'blinkit';
   preferredSize?: PackSize;
   tone?: 'default' | 'warm';
+  priority?: boolean;
 }
 
 export const ProductCard: React.FC<ProductCardProps> = memo(({
   product,
   preferredSize,
   tone = 'default',
+  priority = false,
 }) => {
-  const { cart, navigate, addToCart, updateQuantity } = useStore();
+  const { cartQuantityMap, navigate, addToCart, updateQuantity } = useStore();
   const [selectedSize, setSelectedSize] = useState<PackSize>(
     preferredSize && product.availableSizes.includes(preferredSize)
       ? preferredSize
@@ -35,10 +37,8 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
   const inStock = isProductInStock(product);
   const activePricing = getPackPricing(product, selectedSize);
 
-  const activeCartItem = cart.find(
-    (item) => item.productId === product.id && item.packSize === selectedSize
-  );
-  const activeQtyInCart = activeCartItem?.quantity ?? 0;
+  const activeQtyInCart =
+    cartQuantityMap.get(`${product.id}::${selectedSize}`) ?? 0;
 
   const handleOpenProduct = () => {
     navigate('product', { productId: product.id });
@@ -74,6 +74,9 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
             alt={product.name}
             width={240}
             height={240}
+            loading={priority ? 'eager' : 'lazy'}
+            fetchPriority={priority ? 'high' : 'auto'}
+            decoding={priority ? 'sync' : 'async'}
             sizes="(max-width: 640px) 46vw, (max-width: 1024px) 24vw, 18vw"
             className="w-full h-full object-contain object-center mix-blend-multiply transition-transform duration-200 group-hover:scale-[1.04]"
           />

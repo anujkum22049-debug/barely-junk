@@ -128,7 +128,7 @@ export const Navbar: React.FC = () => {
       route: 'support',
       icon: <HelpCircle className="w-4 h-4" />,
     },
-    { label: 'Profile', route: 'account', icon: <User className="w-4 h-4" /> },
+    { label: 'Profile / Address', route: 'account', icon: <User className="w-4 h-4" /> },
   ];
 
   const isAccountActive =

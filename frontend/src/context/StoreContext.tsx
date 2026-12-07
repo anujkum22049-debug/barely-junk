@@ -153,6 +153,7 @@ interface StoreContextValue {
   startLoginFromCart: () => void;
 
   cart: CartItem[];
+  cartQuantityMap: Map<string, number>;
   itemCount: number;
   subtotal: number;
   tax: number;
@@ -595,6 +596,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
     };
 
+    const scheduleDeferredFirebaseListener = () => {
+      if (!active) return;
+      const w = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof w.requestIdleCallback === 'function') {
+        const idleId = w.requestIdleCallback(() => attachFirebaseAuthListener(), {
+          timeout: 2500,
+        });
+        cancelDeferredListener = () => w.cancelIdleCallback?.(idleId);
+      } else {
+        const timerId = window.setTimeout(attachFirebaseAuthListener, 1500);
+        cancelDeferredListener = () => window.clearTimeout(timerId);
+      }
+    };
+
+    let cancelDeferredListener: (() => void) | null = null;
+
     const bootstrapAuth = async () => {
       try {
         if (!isBrowserOnline() || !(await checkBackendDatabaseReady())) {
@@ -628,8 +648,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         initialDone = true;
         if (active) {
           setAuthLoading(false);
-          // Defer Firebase auth listener outside initial storefront render path
-          deferredTimer = window.setTimeout(attachFirebaseAuthListener, 250);
+          // Defer heavy Firebase runtime until browser is idle after banner/product images load
+          scheduleDeferredFirebaseListener();
         }
       }
     };
@@ -638,6 +658,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     return () => {
       active = false;
+      if (cancelDeferredListener) {
+        cancelDeferredListener();
+      }
       if (deferredTimer !== null) {
         window.clearTimeout(deferredTimer);
       }
@@ -864,6 +887,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
     [cart]
   );
+
+  const cartQuantityMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cart) {
+      map.set(`${item.productId}::${item.packSize}`, item.quantity);
+    }
+    return map;
+  }, [cart]);
 
   const pricingSummary = useMemo(
     () => computeClientCartPricing(subtotal, cart.length > 0, storeSettings),
@@ -1421,6 +1452,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       closeCartDrawer,
       startLoginFromCart,
       cart,
+      cartQuantityMap,
       itemCount,
       subtotal,
       tax,
@@ -1489,6 +1521,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       closeCartDrawer,
       startLoginFromCart,
       cart,
+      cartQuantityMap,
       itemCount,
       subtotal,
       tax,
