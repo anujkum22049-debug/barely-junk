@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Loader2, Mail, ShieldCheck, User, WifiOff } from 'lucide-react';
 import { ProductImage } from '../components/ProductImage';
 import { useStore } from '../context/StoreContext';
@@ -14,6 +14,8 @@ export const AuthPage: React.FC = () => {
     verifyEmailOtpLogin,
     completeOtpRegistrationLogin,
     signInWithGoogle,
+    googleRedirectError,
+    clearGoogleRedirectError,
   } = useStore();
 
   const [username, setUsername] = useState('');
@@ -27,6 +29,13 @@ export const AuthPage: React.FC = () => {
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+
+  useEffect(() => {
+    if (googleRedirectError) {
+      setError(googleRedirectError);
+      clearGoogleRedirectError();
+    }
+  }, [clearGoogleRedirectError, googleRedirectError]);
 
   const busy = sendingOtp || verifyingOtp || googleLoading;
 
@@ -50,8 +59,13 @@ export const AuthPage: React.FC = () => {
     setError('');
     setInfoBanner('');
     setGoogleLoading(true);
+    let stayLoadingForRedirect = false;
     try {
       const res = await signInWithGoogle();
+      if (res?.redirecting) {
+        stayLoadingForRedirect = true;
+        return;
+      }
       if (!res || !res.ok) {
         setError(
           res?.message || 'Google Sign-In could not be completed. Please try again.'
@@ -64,7 +78,9 @@ export const AuthPage: React.FC = () => {
           : 'Google Sign-In could not be completed. Please try again.'
       );
     } finally {
-      setGoogleLoading(false);
+      if (!stayLoadingForRedirect) {
+        setGoogleLoading(false);
+      }
     }
   };
 

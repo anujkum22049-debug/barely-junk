@@ -122,6 +122,7 @@ interface NavigateOptions {
 export interface AuthActionResult {
   ok: boolean;
   message: string;
+  redirecting?: boolean;
   isReturningUser?: boolean;
   linked?: boolean;
   needsUsernameCompletion?: boolean;
@@ -185,6 +186,8 @@ interface StoreContextValue {
     username: string;
   }) => Promise<AuthActionResult>;
   signInWithGoogle: () => Promise<AuthActionResult>;
+  googleRedirectError: string | null;
+  clearGoogleRedirectError: () => void;
   logout: () => Promise<void>;
   updateUserProfile: (profile: {
     name: string;
@@ -243,28 +246,48 @@ function readCartStorage(): CartItem[] {
   }
 }
 
+const GOOGLE_REDIRECT_PENDING_KEY = 'barely_junk_google_redirect_pending';
+const GOOGLE_REDIRECT_TARGET_KEY = 'barely_junk_google_redirect_target';
+
 interface FirebaseAuthRuntime {
   auth: Awaited<typeof import('../lib/firebase')>['auth'];
   googleAuthProvider: Awaited<typeof import('../lib/firebase')>['googleAuthProvider'];
   onAuthStateChanged: typeof import('firebase/auth').onAuthStateChanged;
   signInWithPopup: typeof import('firebase/auth').signInWithPopup;
+  signInWithRedirect: typeof import('firebase/auth').signInWithRedirect;
+  getRedirectResult: typeof import('firebase/auth').getRedirectResult;
   signOut: typeof import('firebase/auth').signOut;
 }
 
+let cachedFirebaseAuthRuntime: FirebaseAuthRuntime | null = null;
 let firebaseAuthRuntimePromise: Promise<FirebaseAuthRuntime> | null = null;
 
 function loadFirebaseAuthRuntime(): Promise<FirebaseAuthRuntime> {
+  if (cachedFirebaseAuthRuntime) {
+    return Promise.resolve(cachedFirebaseAuthRuntime);
+  }
   if (!firebaseAuthRuntimePromise) {
     firebaseAuthRuntimePromise = Promise.all([
       import('../lib/firebase'),
       import('firebase/auth'),
-    ]).then(([firebaseModule, authModule]) => ({
-      auth: firebaseModule.auth,
-      googleAuthProvider: firebaseModule.googleAuthProvider,
-      onAuthStateChanged: authModule.onAuthStateChanged,
-      signInWithPopup: authModule.signInWithPopup,
-      signOut: authModule.signOut,
-    }));
+    ])
+      .then(([firebaseModule, authModule]) => {
+        const runtime: FirebaseAuthRuntime = {
+          auth: firebaseModule.auth,
+          googleAuthProvider: firebaseModule.googleAuthProvider,
+          onAuthStateChanged: authModule.onAuthStateChanged,
+          signInWithPopup: authModule.signInWithPopup,
+          signInWithRedirect: authModule.signInWithRedirect,
+          getRedirectResult: authModule.getRedirectResult,
+          signOut: authModule.signOut,
+        };
+        cachedFirebaseAuthRuntime = runtime;
+        return runtime;
+      })
+      .catch((err) => {
+        firebaseAuthRuntimePromise = null;
+        throw err;
+      });
   }
   return firebaseAuthRuntimePromise;
 }
@@ -332,6 +355,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
   const [snoozedUntilByProduct, setSnoozedUntilByProduct] = useState<Record<string, number>>({});
   const [reminderDismissedThisSession, setReminderDismissedThisSession] = useState(false);
+  const [googleRedirectError, setGoogleRedirectError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const productsRef = useRef<Product[]>(PRODUCTS);
@@ -341,9 +365,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const guestTouchedCartRef = useRef(false);
   const serverCartReadyRef = useRef(false);
   const activeSessionUserIdRef = useRef('');
+  const navigateRef = useRef<(page: PageRoute, options?: NavigateOptions) => void>(() => {});
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
+  }, []);
+
+  const clearGoogleRedirectError = useCallback(() => {
+    setGoogleRedirectError(null);
   }, []);
 
   const refreshStoreSettings = useCallback(
@@ -616,6 +645,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let cancelDeferredListener: (() => void) | null = null;
 
     const bootstrapAuth = async () => {
+      let hasPendingGoogleRedirect = false;
+      let redirectTarget: PageRoute = 'home';
+      try {
+        hasPendingGoogleRedirect =
+          typeof window !== 'undefined' &&
+          sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
+        const storedTarget =
+          typeof window !== 'undefined'
+            ? sessionStorage.getItem(GOOGLE_REDIRECT_TARGET_KEY)
+            : null;
+        if (storedTarget === 'checkout') {
+          redirectTarget = 'checkout';
+        }
+        if (hasPendingGoogleRedirect) {
+          sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+          sessionStorage.removeItem(GOOGLE_REDIRECT_TARGET_KEY);
+        }
+      } catch {
+        hasPendingGoogleRedirect = false;
+      }
+
       try {
         if (!isBrowserOnline() || !(await checkBackendDatabaseReady())) {
           if (!active) return;
@@ -625,6 +675,45 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setUser(EMPTY_USER);
           return;
         }
+
+        if (hasPendingGoogleRedirect) {
+          try {
+            const { auth, getRedirectResult } = await loadFirebaseAuthRuntime();
+            const redirectCredential = await getRedirectResult(auth);
+            if (!active) return;
+            if (redirectCredential?.user) {
+              const idToken = await redirectCredential.user.getIdToken(true);
+              const res = await authenticateGoogleToken(idToken);
+              if (!active) return;
+              if (res && res.ok && res.user && res.user.id) {
+                activeSessionUserIdRef.current = res.user.id;
+                setIsAuthenticated(true);
+                setReminderDismissedThisSession(false);
+                setUser(res.user);
+                await hydrateAuthenticatedUserData({ mergeGuestCart: true });
+                if (!active) return;
+                showToast(
+                  res.message || `Signed in with Google as ${res.user.name}`
+                );
+                setPostAuthRedirect(null);
+                navigateRef.current(redirectTarget);
+                return;
+              }
+              setGoogleRedirectError(
+                res?.message || 'Google Sign-In returned an invalid session.'
+              );
+            }
+          } catch (redirectErr) {
+            if (!active) return;
+            setGoogleRedirectError(
+              formatFirebaseAuthError(
+                redirectErr,
+                'Google Sign-In could not be completed. Please try again.'
+              )
+            );
+          }
+        }
+
         const session = await fetchCurrentSession();
         if (!active) return;
         if (session.authenticated && session.user) {
@@ -668,7 +757,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         unsubscribeFirebase();
       }
     };
-  }, [hydrateAuthenticatedUserData]);
+  }, [hydrateAuthenticatedUserData, showToast]);
+
+  useEffect(() => {
+    // Preload Firebase Auth runtime as soon as user opens /auth so clicking
+    // "Continue with Google" invokes signInWithPopup synchronously in the click turn.
+    if (currentPage === 'auth' && isOnline) {
+      void loadFirebaseAuthRuntime().catch(() => {
+        // Retry cleanly on explicit button click if preload fails transiently
+      });
+    }
+  }, [currentPage, isOnline]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.cart, JSON.stringify(cart));
@@ -772,6 +871,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, [searchQuery, selectedProductId, shopCategory]);
+  navigateRef.current = navigate;
 
   const openCartDrawer = useCallback(() => setIsCartDrawerOpen(true), []);
   const closeCartDrawer = useCallback(() => setIsCartDrawerOpen(false), []);
@@ -1023,11 +1123,73 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         message: 'Internet connection is required to sign in with Google.',
       };
     }
+
+    setGoogleRedirectError(null);
+
+    // Start backend health check in parallel so Chrome's transient user-activation
+    // gesture does NOT expire waiting on GET /api/status before opening the popup.
+    const backendReadyPromise = assertBackendReadyForAuth();
+    backendReadyPromise.catch(() => {
+      // Prevent unhandled promise rejection if user closes popup before check finishes
+    });
+
     try {
-      await assertBackendReadyForAuth();
-      const { auth, googleAuthProvider, signInWithPopup } =
-        await loadFirebaseAuthRuntime();
-      const credential = await signInWithPopup(auth, googleAuthProvider);
+      const runtime =
+        cachedFirebaseAuthRuntime ?? (await loadFirebaseAuthRuntime());
+
+      let credential;
+      try {
+        credential = await runtime.signInWithPopup(
+          runtime.auth,
+          runtime.googleAuthProvider
+        );
+      } catch (popupErr) {
+        const popupCode =
+          popupErr &&
+          typeof popupErr === 'object' &&
+          'code' in popupErr &&
+          typeof (popupErr as { code?: unknown }).code === 'string'
+            ? (popupErr as { code: string }).code
+            : '';
+
+        let isTopLevelWindow = false;
+        try {
+          isTopLevelWindow =
+            typeof window !== 'undefined' && window.self === window.top;
+        } catch {
+          isTopLevelWindow = false;
+        }
+
+        // In normal browser tabs, seamlessly fall back to full-page Google redirect
+        // if browser settings still block popups.
+        if (popupCode === 'auth/popup-blocked' && isTopLevelWindow) {
+          await backendReadyPromise;
+          try {
+            sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+            if (postAuthRedirect) {
+              sessionStorage.setItem(
+                GOOGLE_REDIRECT_TARGET_KEY,
+                postAuthRedirect
+              );
+            }
+          } catch {
+            // Ignore restricted storage environments
+          }
+          await runtime.signInWithRedirect(
+            runtime.auth,
+            runtime.googleAuthProvider
+          );
+          return {
+            ok: true,
+            redirecting: true,
+            message: 'Redirecting to Google Sign-In...',
+          };
+        }
+
+        throw popupErr;
+      }
+
+      await backendReadyPromise;
       const idToken = await credential.user.getIdToken(true);
       const res = await authenticateGoogleToken(idToken);
       if (!res || !res.ok || !res.user || !res.user.id) {
@@ -1048,6 +1210,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         message: res.message || 'Signed in with Google.',
       };
     } catch (err) {
+      try {
+        sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+        sessionStorage.removeItem(GOOGLE_REDIRECT_TARGET_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       return {
         ok: false,
         message: formatFirebaseAuthError(
@@ -1056,7 +1224,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ),
       };
     }
-  }, [applyAuthenticatedSession]);
+  }, [applyAuthenticatedSession, postAuthRedirect]);
 
   const logout = useCallback(async () => {
     const firebaseLogoutPromise = firebaseAuthRuntimePromise
@@ -1472,6 +1640,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       verifyEmailOtpLogin,
       completeOtpRegistrationLogin,
       signInWithGoogle,
+      googleRedirectError,
+      clearGoogleRedirectError,
       logout,
       updateUserProfile,
       addresses,
@@ -1540,6 +1710,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       verifyEmailOtpLogin,
       completeOtpRegistrationLogin,
       signInWithGoogle,
+      googleRedirectError,
+      clearGoogleRedirectError,
       logout,
       updateUserProfile,
       addresses,
