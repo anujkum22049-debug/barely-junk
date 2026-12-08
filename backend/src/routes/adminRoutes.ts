@@ -54,6 +54,7 @@ import {
   requireAuth,
   requireRecentAdminAuth,
 } from '../middleware/auth.ts';
+import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
 import { serializeOrder, serializeProduct, serializeReview } from '../services/serializers.ts';
 import {
   getActiveStoreSettings,
@@ -2775,6 +2776,7 @@ router.patch('/reviews/:id', async (req: AuthRequest, res, next) => {
       { id: updated.userId },
       { projection: { _id: 0, name: 1, email: 1 } }
     );
+    const { summary, productRating } = await computeLiveProductRatingSummary(updated.productId);
 
     res.json({
       review: serializeReview(
@@ -2782,6 +2784,8 @@ router.patch('/reviews/:id', async (req: AuthRequest, res, next) => {
         author ?? { name: 'Customer' },
         { includePrivateFields: true }
       ),
+      summary,
+      productRating,
     });
   } catch (err) {
     next(err);

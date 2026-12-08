@@ -526,13 +526,12 @@ describe('Enterprise Security Hardening Verification Suite', () => {
     // MongoDB ReDoS-safe regex escaping
     assert.equal(escapeRegexPattern('a.*+?^${}()|[]\\b'), 'a\\.\\*\\+\\?\\^\\$\\{\\}\\(\\)\\|\\[\\]\\\\b');
 
-    const reviewValidation = validateReviewInput({
-      rating: 5,
-      title: 'Great\x00 crunch!',
-      comment: 'Really crispy and delicious lotus seeds with great spice balance.',
-    });
+    const reviewValidation = validateReviewInput({ rating: 5 });
     assert.equal(reviewValidation.valid, true);
-    assert.equal(reviewValidation.sanitized?.title?.includes('\x00'), false);
+    assert.equal(reviewValidation.sanitized?.rating, 5);
+    assert.equal(validateReviewInput({ rating: 0 }).valid, false);
+    assert.equal(validateReviewInput({ rating: 6 }).valid, false);
+    assert.equal(validateReviewInput({ rating: 4.5 }).valid, false);
 
     assert.equal(canLinkGoogleUid(null, 'uid_new'), true);
     assert.equal(canLinkGoogleUid('uid_owner', 'uid_owner'), true);

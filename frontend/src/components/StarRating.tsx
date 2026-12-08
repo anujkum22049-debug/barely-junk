@@ -24,7 +24,7 @@ export const StarRatingDisplay: React.FC<StarDisplayProps> = ({
   return (
     <div
       className="inline-flex items-center gap-0.5 shrink-0"
-      aria-label={hasRating ? `${rating.toFixed(1)} out of 5 stars` : 'No reviews yet'}
+      aria-label={hasRating ? `${rating.toFixed(1)} out of 5 stars` : '0 ratings'}
     >
       {[1, 2, 3, 4, 5].map((star) => {
         const isFilled = hasRating && rounded >= star;
@@ -69,30 +69,25 @@ interface StarRatingInputProps {
   value: number;
   onChange: (rating: number) => void;
   disabled?: boolean;
+  size?: 'md' | 'lg';
 }
-
-const RATING_LABELS: Record<number, string> = {
-  1: 'Poor',
-  2: 'Fair',
-  3: 'Good',
-  4: 'Very Good',
-  5: 'Loved It',
-};
 
 export const StarRatingInput: React.FC<StarRatingInputProps> = ({
   value,
   onChange,
   disabled = false,
+  size = 'md',
 }) => {
   const [hovered, setHovered] = useState<number>(0);
   const displayValue = hovered || value;
+  const starSizeClass = size === 'lg' ? 'w-8 h-8' : 'w-7 h-7';
 
   return (
     <div className="flex flex-wrap items-center gap-3">
       <div
         role="radiogroup"
         aria-label="Star rating"
-        className="inline-flex items-center gap-1.5"
+        className="inline-flex items-center gap-1"
         onMouseLeave={() => setHovered(0)}
       >
         {[1, 2, 3, 4, 5].map((star) => {
@@ -104,14 +99,18 @@ export const StarRatingInput: React.FC<StarRatingInputProps> = ({
               type="button"
               role="radio"
               aria-checked={checked}
-              aria-label={`${star} ${star === 1 ? 'star' : 'stars'}`}
+              aria-label={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
               disabled={disabled}
-              onMouseEnter={() => setHovered(star)}
-              onClick={() => onChange(star)}
-              className="p-1 rounded-lg transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#3a6b35] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              onMouseEnter={() => {
+                if (!disabled) setHovered(star);
+              }}
+              onClick={() => {
+                if (!disabled) onChange(star);
+              }}
+              className="p-1.5 rounded-xl transition-transform hover:scale-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#3a6b35] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
             >
               <Star
-                className={`w-7 h-7 transition-colors ${
+                className={`${starSizeClass} transition-colors ${
                   active
                     ? 'text-[#D9822B] fill-[#D9822B]'
                     : 'text-[#D7D0BF] fill-transparent hover:text-[#D9822B]'
@@ -122,10 +121,12 @@ export const StarRatingInput: React.FC<StarRatingInputProps> = ({
         })}
       </div>
 
-      {displayValue > 0 && (
-        <span className="text-xs font-semibold text-[#1D3F1E] px-2.5 py-1 rounded-lg bg-[#EEF4EB] border border-[#D4E6CE]">
-          {displayValue}/5 · {RATING_LABELS[displayValue]}
+      {displayValue > 0 ? (
+        <span className="text-xs font-semibold text-[#1D3F1E] px-2.5 py-1 rounded-lg bg-[#EEF4EB] border border-[#D4E6CE] tabular-nums">
+          {displayValue} / 5 {displayValue === 1 ? 'Star' : 'Stars'}
         </span>
+      ) : (
+        <span className="text-xs text-neutral-500">Select 1 to 5 stars</span>
       )}
     </div>
   );

@@ -365,6 +365,7 @@ export interface ApiRequestOptions {
   skipAuthHeader?: boolean;
   timeoutMs?: number;
   retries?: number;
+  cache?: RequestCache;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -424,6 +425,7 @@ export async function apiRequest<T>(
     skipAuthHeader = false,
     timeoutMs = DEFAULT_API_TIMEOUT_MS,
     retries,
+    cache,
   } = options;
 
   const maxRetries =
@@ -465,6 +467,7 @@ export async function apiRequest<T>(
         method,
         credentials: 'include',
         signal: timeoutCtrl.signal,
+        ...(cache ? { cache } : {}),
         headers: {
           Accept: 'application/json',
           'X-Requested-With': 'fetch',

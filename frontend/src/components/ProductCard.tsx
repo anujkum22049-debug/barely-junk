@@ -148,9 +148,9 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
             aria-label={
               reviewCount > 0
                 ? `${averageRating.toFixed(1)} out of 5 stars from ${reviewCount} ${
-                    reviewCount === 1 ? 'review' : 'reviews'
-                  }. View reviews`
-                : `0 reviews yet for ${product.shortName}. View reviews`
+                    reviewCount === 1 ? 'rating' : 'ratings'
+                  }. View ratings`
+                : `0 ratings yet for ${product.shortName}. View ratings`
             }
             className="mt-1 min-h-[20px] inline-flex items-center gap-1.5 text-left rounded-md py-0.5 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#318616] cursor-pointer max-w-full"
           >
@@ -162,7 +162,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
                   : 'font-normal text-neutral-400'
               }`}
             >
-              {reviewCount} {reviewCount === 1 ? 'review' : 'reviews'}
+              {reviewCount} {reviewCount === 1 ? 'rating' : 'ratings'}
             </span>
           </button>
         </div>

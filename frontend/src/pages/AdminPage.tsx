@@ -106,7 +106,7 @@ const ADMIN_NAV_ITEMS: { id: AdminTab; label: string; icon: React.ReactNode }[] 
   { id: 'products', label: 'Products & Stock', icon: <ShoppingBag className="w-4 h-4" /> },
   { id: 'customers', label: 'Customers', icon: <Users className="w-4 h-4" /> },
   { id: 'refunds', label: 'Refunds', icon: <RotateCcw className="w-4 h-4" /> },
-  { id: 'reviews', label: 'Review Moderation', icon: <MessageSquare className="w-4 h-4" /> },
+  { id: 'reviews', label: 'Rating Moderation', icon: <MessageSquare className="w-4 h-4" /> },
   { id: 'audit', label: 'Audit Logs', icon: <ClipboardList className="w-4 h-4" /> },
   { id: 'settings', label: 'Store Settings', icon: <Settings className="w-4 h-4" /> },
   { id: 'system-health', label: 'System Health', icon: <Activity className="w-4 h-4" /> },
@@ -246,7 +246,7 @@ function formatAuditTargetLabel(target: string): string {
     case 'inventory':
       return 'Inventory';
     case 'review':
-      return 'Reviews';
+      return 'Ratings';
     case 'settings':
       return 'Settings';
     default:
@@ -265,6 +265,7 @@ export const AdminPage: React.FC = () => {
     refreshOrders,
     refreshMyReviews,
     refreshStoreSettings,
+    syncProductRatingStats,
   } = useStore();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
@@ -356,8 +357,8 @@ export const AdminPage: React.FC = () => {
   const [editDetailsDraft, setEditDetailsDraft] = useState<ProductDetailsDraft | null>(null);
   const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
 
-  // Review moderation filter & search state
-  const [reviewFilter, setReviewFilter] = useState<'All' | ReviewStatus>('Pending');
+  // Rating moderation filter & search state
+  const [reviewFilter, setReviewFilter] = useState<'All' | ReviewStatus>('All');
   const [reviewSearch, setReviewSearch] = useState('');
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [busyReviewId, setBusyReviewId] = useState<string | null>(null);
@@ -884,8 +885,7 @@ export const AdminPage: React.FC = () => {
         r.customerName.toLowerCase().includes(query) ||
         (r.customerEmail ?? '').toLowerCase().includes(query) ||
         r.orderId.toLowerCase().includes(query) ||
-        r.comment.toLowerCase().includes(query) ||
-        (r.title ?? '').toLowerCase().includes(query)
+        `${r.rating}`.includes(query)
       );
     });
   }, [reviewFilter, reviewSearch, reviews]);
@@ -1545,13 +1545,20 @@ export const AdminPage: React.FC = () => {
         )
       );
       invalidatePublicProductReviewsCache(res.review.productId);
+      if (res.productRating) {
+        syncProductRatingStats(res.productRating);
+      }
       void refreshCatalog({ forceDbCheck: true });
       void refreshMyReviews();
       void fetchAdminOverview().then((r) => setMetrics(r.metrics));
       refreshAuditTrail();
-      showToast(`Review marked ${status}`);
+      showToast(
+        status === 'Rejected'
+          ? 'Rating hidden from public product display.'
+          : 'Rating is visible on the product page.'
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to moderate review.');
+      showToast(err instanceof Error ? err.message : 'Unable to update rating visibility.');
     } finally {
       setBusyReviewId(null);
     }
@@ -1762,14 +1769,13 @@ export const AdminPage: React.FC = () => {
 
                   <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5">
                     <p className="text-xs font-semibold text-neutral-500">
-                      Customers &amp; Reviews
+                      Customers &amp; Ratings
                     </p>
                     <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
                       {metrics?.totalCustomersCount ?? 0}
                     </p>
                     <p className="mt-1 text-xs text-neutral-500 tabular-nums">
-                      {metrics?.pendingReviewsCount ?? 0} pending reviews ·{' '}
-                      {metrics?.approvedReviewsCount ?? 0} live
+                      {metrics?.approvedReviewsCount ?? 0} live star ratings
                     </p>
                   </div>
                 </div>
@@ -1974,12 +1980,12 @@ export const AdminPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setReviewFilter('Pending');
+                        setReviewFilter('All');
                         setActiveTab('reviews');
                       }}
                       className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
                     >
-                      Pending Reviews ({metrics?.pendingReviewsCount ?? 0})
+                      Product Ratings ({metrics?.approvedReviewsCount ?? 0})
                     </button>
                     <button
                       type="button"
@@ -4385,25 +4391,34 @@ export const AdminPage: React.FC = () => {
               </div>
             )}
 
-            {/* REVIEW MODERATION MODULE */}
+            {/* STAR RATING MODERATION MODULE */}
             {activeTab === 'reviews' && (
               <div className="space-y-4">
                 <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {(['Pending', 'Approved', 'Rejected', 'All'] as const).map((tab) => {
-                      const active = reviewFilter === tab;
+                    {(
+                      [
+                        { key: 'All', label: 'All Ratings' },
+                        { key: 'Approved', label: 'Visible' },
+                        { key: 'Rejected', label: 'Hidden' },
+                        ...(reviewCounts.Pending > 0
+                          ? [{ key: 'Pending' as const, label: 'Pending' }]
+                          : []),
+                      ] as const
+                    ).map((tab) => {
+                      const active = reviewFilter === tab.key;
                       return (
                         <button
-                          key={tab}
+                          key={tab.key}
                           type="button"
-                          onClick={() => setReviewFilter(tab)}
+                          onClick={() => setReviewFilter(tab.key)}
                           className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer tabular-nums ${
                             active
                               ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
                               : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35]'
                           }`}
                         >
-                          {tab} ({reviewCounts[tab]})
+                          {tab.label} ({reviewCounts[tab.key]})
                         </button>
                       );
                     })}
@@ -4420,12 +4435,19 @@ export const AdminPage: React.FC = () => {
 
                 {filteredReviews.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center text-sm text-neutral-600">
-                    No {reviewFilter === 'All' ? '' : reviewFilter.toLowerCase()} reviews in queue.
+                    No {reviewFilter === 'All' ? '' : reviewFilter === 'Approved' ? 'visible ' : reviewFilter === 'Rejected' ? 'hidden ' : 'pending '}
+                    product ratings found.
                   </div>
                 ) : (
                   <div className="space-y-3">
                     {filteredReviews.map((review) => {
                       const isBusy = busyReviewId === review.id;
+                      const statusLabel =
+                        review.status === 'Approved'
+                          ? 'Visible'
+                          : review.status === 'Rejected'
+                            ? 'Hidden'
+                            : 'Pending';
                       return (
                         <article
                           key={review.id}
@@ -4446,7 +4468,7 @@ export const AdminPage: React.FC = () => {
                                         : 'bg-[#FDF5E4] text-[#7A4F0B]'
                                   }`}
                                 >
-                                  {review.status}
+                                  {statusLabel}
                                 </span>
                                 {review.verifiedPurchase && (
                                   <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#e8f0e6] text-[#2c5228]">
@@ -4461,17 +4483,13 @@ export const AdminPage: React.FC = () => {
                               </p>
                             </div>
 
-                            <StarRatingDisplay rating={review.rating} size="sm" />
+                            <div className="inline-flex items-center gap-2">
+                              <StarRatingDisplay rating={review.rating} size="sm" />
+                              <span className="text-xs font-bold text-[#1D3F1E] tabular-nums">
+                                {review.rating}/5
+                              </span>
+                            </div>
                           </div>
-
-                          {review.title && (
-                            <p className="font-display text-sm font-bold text-[#1D3F1E]">
-                              {review.title}
-                            </p>
-                          )}
-                          <p className="text-xs sm:text-sm text-neutral-700 leading-relaxed whitespace-pre-line">
-                            {review.comment}
-                          </p>
 
                           <div className="pt-2 border-t border-[#EAE6DC]/70 flex flex-wrap items-center justify-between gap-2.5">
                             <input
@@ -4483,7 +4501,7 @@ export const AdminPage: React.FC = () => {
                                   [review.id]: e.target.value,
                                 }))
                               }
-                              placeholder="Optional moderation note..."
+                              placeholder="Optional moderation reason (e.g. suspicious activity)..."
                               className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
                             />
 
@@ -4495,7 +4513,7 @@ export const AdminPage: React.FC = () => {
                                 className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-[#3a6b35] hover:bg-[#2c5228] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Approve</span>
+                                <span>Restore Rating</span>
                               </button>
                               <button
                                 type="button"
@@ -4504,7 +4522,7 @@ export const AdminPage: React.FC = () => {
                                 className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 text-xs font-semibold cursor-pointer"
                               >
                                 <XCircle className="w-3.5 h-3.5" />
-                                <span>Reject</span>
+                                <span>Hide Rating</span>
                               </button>
                             </div>
                           </div>

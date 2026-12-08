@@ -9,9 +9,6 @@ import type {
 
 export const REVIEW_SNOOZE_DAYS = 7;
 export const REVIEW_SNOOZE_MS = REVIEW_SNOOZE_DAYS * 24 * 60 * 60 * 1000;
-export const MIN_REVIEW_COMMENT_LENGTH = 10;
-export const MAX_REVIEW_COMMENT_LENGTH = 1000;
-export const MAX_REVIEW_TITLE_LENGTH = 100;
 
 export function computeSnoozeUntil(nowMs: number = Date.now()): number {
   return nowMs + REVIEW_SNOOZE_MS;
@@ -31,58 +28,26 @@ export function formatReviewDate(isoDate: string): string {
 
 export interface ReviewFormInput {
   rating: number;
-  title?: string;
-  comment: string;
 }
 
 export interface ReviewValidationResult {
   valid: boolean;
   errors: {
     rating?: string;
-    title?: string;
-    comment?: string;
   };
   sanitized?: {
     rating: ReviewRating;
-    title?: string;
-    comment: string;
   };
 }
 
-function stripReviewControlChars(value: string): string {
-  let out = '';
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
-      out += value[i];
-    }
-  }
-  return out;
-}
-
 export function validateReviewInput(input: ReviewFormInput): ReviewValidationResult {
-  const errors: ReviewValidationResult['errors'] = {};
-
   if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
-    errors.rating = 'Please select a star rating from 1 to 5.';
-  }
-
-  const trimmedTitle = stripReviewControlChars(input.title ?? '').trim();
-  if (trimmedTitle.length > MAX_REVIEW_TITLE_LENGTH) {
-    errors.title = `Review title must be ${MAX_REVIEW_TITLE_LENGTH} characters or less.`;
-  }
-
-  const trimmedComment = stripReviewControlChars(input.comment).trim();
-  if (!trimmedComment) {
-    errors.comment = 'Please share a few words about your snack experience.';
-  } else if (trimmedComment.length < MIN_REVIEW_COMMENT_LENGTH) {
-    errors.comment = `Please write at least ${MIN_REVIEW_COMMENT_LENGTH} characters.`;
-  } else if (trimmedComment.length > MAX_REVIEW_COMMENT_LENGTH) {
-    errors.comment = `Review must be ${MAX_REVIEW_COMMENT_LENGTH} characters or less.`;
-  }
-
-  if (Object.keys(errors).length > 0) {
-    return { valid: false, errors };
+    return {
+      valid: false,
+      errors: {
+        rating: 'Please select a star rating from 1 to 5.',
+      },
+    };
   }
 
   return {
@@ -90,8 +55,6 @@ export function validateReviewInput(input: ReviewFormInput): ReviewValidationRes
     errors: {},
     sanitized: {
       rating: input.rating as ReviewRating,
-      title: trimmedTitle || undefined,
-      comment: trimmedComment,
     },
   };
 }

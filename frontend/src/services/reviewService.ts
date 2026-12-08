@@ -1,6 +1,7 @@
 import type {
   Order,
   Product,
+  ProductRatingSnapshot,
   ProductReview,
   ProductReviewSummary,
   ReviewEligibilityItem,
@@ -10,9 +11,6 @@ import { apiRequest, isApiConfigured } from './apiClient.ts';
 
 export const REVIEW_SNOOZE_DAYS = 7;
 export const REVIEW_SNOOZE_MS = REVIEW_SNOOZE_DAYS * 24 * 60 * 60 * 1000;
-export const MIN_REVIEW_COMMENT_LENGTH = 10;
-export const MAX_REVIEW_COMMENT_LENGTH = 1000;
-export const MAX_REVIEW_TITLE_LENGTH = 100;
 
 export function isLiveReviewApiConfigured(): boolean {
   return isApiConfigured();
@@ -35,63 +33,31 @@ export function formatReviewDate(isoDate: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Input Validation
+// Star-Only Input Validation
 // ---------------------------------------------------------------------------
 
 export interface ReviewFormInput {
   rating: number;
-  title?: string;
-  comment: string;
 }
 
 export interface ReviewValidationResult {
   valid: boolean;
   errors: {
     rating?: string;
-    title?: string;
-    comment?: string;
   };
   sanitized?: {
     rating: ReviewRating;
-    title?: string;
-    comment: string;
   };
 }
 
-function stripReviewControlChars(value: string): string {
-  let out = '';
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
-      out += value[i];
-    }
-  }
-  return out;
-}
-
 export function validateReviewInput(input: ReviewFormInput): ReviewValidationResult {
-  const errors: ReviewValidationResult['errors'] = {};
-
   if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
-    errors.rating = 'Please select a star rating from 1 to 5.';
-  }
-
-  const trimmedTitle = stripReviewControlChars(input.title ?? '').trim();
-  if (trimmedTitle.length > MAX_REVIEW_TITLE_LENGTH) {
-    errors.title = `Review title must be ${MAX_REVIEW_TITLE_LENGTH} characters or less.`;
-  }
-
-  const trimmedComment = stripReviewControlChars(input.comment).trim();
-  if (!trimmedComment) {
-    errors.comment = 'Please share a few words about your snack experience.';
-  } else if (trimmedComment.length < MIN_REVIEW_COMMENT_LENGTH) {
-    errors.comment = `Please write at least ${MIN_REVIEW_COMMENT_LENGTH} characters.`;
-  } else if (trimmedComment.length > MAX_REVIEW_COMMENT_LENGTH) {
-    errors.comment = `Review must be ${MAX_REVIEW_COMMENT_LENGTH} characters or less.`;
-  }
-
-  if (Object.keys(errors).length > 0) {
-    return { valid: false, errors };
+    return {
+      valid: false,
+      errors: {
+        rating: 'Please select a star rating from 1 to 5.',
+      },
+    };
   }
 
   return {
@@ -99,8 +65,6 @@ export function validateReviewInput(input: ReviewFormInput): ReviewValidationRes
     errors: {},
     sanitized: {
       rating: input.rating as ReviewRating,
-      title: trimmedTitle || undefined,
-      comment: trimmedComment,
     },
   };
 }
@@ -131,7 +95,7 @@ function doesOrderQualifyForReview(order: Order, customerEmail?: string): boolea
  * the specified product. Pending ('Order Placed'), 'Dispatched', and
  * cancelled orders are excluded.
  * Note: Frontend eligibility is UX-only; backend must authoritatively enforce
- * Completed order ownership before accepting a review.
+ * Completed order ownership before accepting a rating.
  */
 export function isProductEligibleForReview(
   orders: Order[],
@@ -150,10 +114,10 @@ export function isProductEligibleForReview(
 }
 
 /**
- * Resolves products eligible for review from Completed orders only.
+ * Resolves products eligible for rating from Completed orders only.
  * Pending ('Order Placed'), 'Dispatched', or cancelled orders are excluded.
  * Note: Frontend eligibility is UX-only; backend must authoritatively enforce
- * Completed order ownership before persisting any review.
+ * Completed order ownership before persisting any rating.
  */
 export function getEligibleProductsForReview(
   orders: Order[],
@@ -180,7 +144,6 @@ export function getEligibleProductsForReview(
 
       const existingEntry = eligibleMap.get(item.productId);
       if (existingEntry) {
-        // Keep the latest completed order timestamp for display
         const existingTs = Date.parse(existingEntry.completedAt) || 0;
         const nextTs = Date.parse(completedAt) || 0;
         if (nextTs > existingTs) {
@@ -215,8 +178,7 @@ export function getEligibleProductsForReview(
 }
 
 /**
- * Selects at most ONE eligible unreviewed product whose 7-day snooze has expired.
- * Eligible products are surfaced one-by-one rather than flooding the customer.
+ * Selects at most ONE eligible unrated product whose 7-day snooze has expired.
  */
 export function getNextReminderCandidate(
   eligibleItems: ReviewEligibilityItem[],
@@ -237,9 +199,9 @@ export function getNextReminderCandidate(
 }
 
 /**
- * Computes public review summary for a product.
- * SECURITY RULE: Only reviews with status === 'Approved' are included publicly.
- * Pending and Rejected reviews are strictly excluded from public counts & ratings.
+ * Computes public rating summary for a product.
+ * SECURITY RULE: Only ratings with status === 'Approved' are included publicly.
+ * Pending and Rejected (hidden) ratings are strictly excluded from public counts & ratings.
  */
 export function calculateProductReviewSummary(
   productId: string,
@@ -282,21 +244,17 @@ export function calculateProductReviewSummary(
 }
 
 // ---------------------------------------------------------------------------
-// Future Backend API Contracts (No fake/demo verification on client)
+// API Contracts
 // ---------------------------------------------------------------------------
 
 export interface SubmitReviewRequest {
   productId: string;
   orderId: string;
   rating: ReviewRating;
-  title?: string;
-  comment: string;
 }
 
 export interface UpdateReviewRequest {
   rating: ReviewRating;
-  title?: string;
-  comment: string;
 }
 
 export interface ProductReviewsResponse {
@@ -310,6 +268,8 @@ export interface MyReviewsResponse {
 
 export interface ReviewMutationResponse {
   review: ProductReview;
+  summary?: ProductReviewSummary;
+  productRating?: ProductRatingSnapshot;
 }
 
 const PUBLIC_REVIEWS_CACHE_TTL_MS = 30_000;
@@ -330,6 +290,21 @@ export function invalidatePublicProductReviewsCache(productId?: string): void {
   inFlightPublicReviews.clear();
 }
 
+export function seedPublicProductReviewsCache(
+  productId: string,
+  summary: ProductReviewSummary
+): void {
+  if (!productId) return;
+  if (publicReviewsMemoryCache.size >= PUBLIC_REVIEWS_CACHE_MAX_ENTRIES) {
+    const oldestKey = publicReviewsMemoryCache.keys().next().value;
+    if (oldestKey) publicReviewsMemoryCache.delete(oldestKey);
+  }
+  publicReviewsMemoryCache.set(productId, {
+    expiresAtMs: Date.now() + PUBLIC_REVIEWS_CACHE_TTL_MS,
+    data: { summary },
+  });
+}
+
 export async function fetchPublicProductReviews(
   productId: string,
   signal?: AbortSignal
@@ -345,11 +320,9 @@ export async function fetchPublicProductReviews(
 
   let sharedPromise = inFlightPublicReviews.get(productId);
   if (!sharedPromise) {
-    // Do not bind a single consumer component's AbortSignal to the shared in-flight request
-    // so unmounting one caller (e.g. SeoHead) never aborts the request for ProductDetailsPage.
     sharedPromise = apiRequest<ProductReviewsResponse>(
       `/api/products/${encodeURIComponent(productId)}/reviews`,
-      { method: 'GET', skipAuthHeader: true }
+      { method: 'GET', skipAuthHeader: true, cache: 'no-store' }
     )
       .then((res) => {
         if (publicReviewsMemoryCache.size >= PUBLIC_REVIEWS_CACHE_MAX_ENTRIES) {
@@ -394,6 +367,7 @@ export async function fetchPublicProductReviews(
 export function fetchMyReviews(signal?: AbortSignal): Promise<MyReviewsResponse> {
   return apiRequest<MyReviewsResponse>('/api/reviews/my', {
     method: 'GET',
+    cache: 'no-store',
     signal,
   });
 }
@@ -408,6 +382,9 @@ export async function createReviewRequest(
     signal,
   });
   invalidatePublicProductReviewsCache(payload.productId);
+  if (res.summary) {
+    seedPublicProductReviewsCache(payload.productId, res.summary);
+  }
   return res;
 }
 
@@ -424,6 +401,10 @@ export async function updateReviewRequest(
       signal,
     }
   );
-  invalidatePublicProductReviewsCache(res.review?.productId);
+  const pid = res.review?.productId;
+  invalidatePublicProductReviewsCache(pid);
+  if (pid && res.summary) {
+    seedPublicProductReviewsCache(pid, res.summary);
+  }
   return res;
 }

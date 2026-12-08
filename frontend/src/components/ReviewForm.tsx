@@ -3,9 +3,6 @@ import { Loader2, X } from 'lucide-react';
 import { ProductImage } from './ProductImage';
 import { StarRatingInput } from './StarRating';
 import {
-  MAX_REVIEW_COMMENT_LENGTH,
-  MAX_REVIEW_TITLE_LENGTH,
-  MIN_REVIEW_COMMENT_LENGTH,
   ReviewFormInput,
   validateReviewInput,
 } from '../services/reviewService';
@@ -14,8 +11,6 @@ interface ReviewFormProps {
   productName: string;
   productImage: string;
   initialRating?: number;
-  initialTitle?: string;
-  initialComment?: string;
   submitLabel?: string;
   onSubmit: (
     input: ReviewFormInput
@@ -27,51 +22,37 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
   productName,
   productImage,
   initialRating = 0,
-  initialTitle = '',
-  initialComment = '',
-  submitLabel = 'Submit Review',
+  submitLabel = 'Submit Rating',
   onSubmit,
   onCancel,
 }) => {
   const [rating, setRating] = useState<number>(initialRating);
-  const [title, setTitle] = useState<string>(initialTitle);
-  const [comment, setComment] = useState<string>(initialComment);
-  const [fieldErrors, setFieldErrors] = useState<{
-    rating?: string;
-    title?: string;
-    comment?: string;
-  }>({});
+  const [ratingError, setRatingError] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setRating(initialRating);
-    setTitle(initialTitle);
-    setComment(initialComment);
-    setFieldErrors({});
+    setRatingError('');
     setSubmitError('');
-  }, [initialRating, initialTitle, initialComment]);
+  }, [initialRating]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
 
-    const check = validateReviewInput({ rating, title, comment });
-    if (!check.valid) {
-      setFieldErrors(check.errors);
+    const check = validateReviewInput({ rating });
+    if (!check.valid || !check.sanitized) {
+      setRatingError(check.errors.rating || 'Please select a star rating from 1 to 5.');
       setSubmitError('');
       return;
     }
 
-    setFieldErrors({});
+    setRatingError('');
     setSubmitError('');
     setSubmitting(true);
     try {
-      const result = await onSubmit({
-        rating,
-        title: title.trim() || undefined,
-        comment: comment.trim(),
-      });
+      const result = await onSubmit({ rating: check.sanitized.rating });
       if (!result.ok) {
         setSubmitError(result.message);
       }
@@ -82,7 +63,6 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {/* Product Header */}
       <div className="flex items-center gap-3.5 p-3 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]">
         <div className="w-12 h-12 rounded-lg bg-white border border-[#EAE5D9] p-1 shrink-0">
           <ProductImage
@@ -93,7 +73,7 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
         </div>
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3a6b35]">
-            Reviewing Snack
+            Star Rating
           </p>
           <p className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] truncate">
             {productName}
@@ -101,95 +81,23 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
         </div>
       </div>
 
-      {/* Mandatory 1-5 Star Rating */}
       <div>
         <label className="block text-xs font-semibold text-neutral-800 mb-1.5">
-          Overall Rating <span className="text-red-600">*</span>
+          Select Your Rating (1–5 Stars) <span className="text-red-600">*</span>
         </label>
         <StarRatingInput
           value={rating}
+          size="lg"
           onChange={(val) => {
             setRating(val);
-            if (fieldErrors.rating) {
-              setFieldErrors((prev) => ({ ...prev, rating: undefined }));
-            }
+            if (ratingError) setRatingError('');
+            if (submitError) setSubmitError('');
           }}
           disabled={submitting}
         />
-        {fieldErrors.rating && (
-          <p role="alert" className="mt-1 text-xs font-medium text-red-600">
-            {fieldErrors.rating}
-          </p>
-        )}
-      </div>
-
-      {/* Optional Review Title */}
-      <div>
-        <div className="flex items-center justify-between mb-1">
-          <label
-            htmlFor="review-title-input"
-            className="text-xs font-semibold text-neutral-800"
-          >
-            Review Title{' '}
-            <span className="font-normal text-neutral-500">(Optional)</span>
-          </label>
-          <span className="text-[11px] text-neutral-400 tabular-nums">
-            {title.length}/{MAX_REVIEW_TITLE_LENGTH}
-          </span>
-        </div>
-        <input
-          id="review-title-input"
-          type="text"
-          maxLength={MAX_REVIEW_TITLE_LENGTH}
-          disabled={submitting}
-          value={title}
-          onChange={(e) => {
-            setTitle(e.target.value);
-            if (fieldErrors.title) {
-              setFieldErrors((prev) => ({ ...prev, title: undefined }));
-            }
-          }}
-          placeholder="e.g. Crisp crunch and balanced masala"
-          className="w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
-        />
-        {fieldErrors.title && (
-          <p role="alert" className="mt-1 text-xs font-medium text-red-600">
-            {fieldErrors.title}
-          </p>
-        )}
-      </div>
-
-      {/* Mandatory Written Comment */}
-      <div>
-        <div className="flex items-center justify-between mb-1">
-          <label
-            htmlFor="review-comment-input"
-            className="text-xs font-semibold text-neutral-800"
-          >
-            Your Review <span className="text-red-600">*</span>
-          </label>
-          <span className="text-[11px] text-neutral-400 tabular-nums">
-            {comment.trim().length}/{MAX_REVIEW_COMMENT_LENGTH}
-          </span>
-        </div>
-        <textarea
-          id="review-comment-input"
-          rows={4}
-          maxLength={MAX_REVIEW_COMMENT_LENGTH}
-          disabled={submitting}
-          value={comment}
-          onChange={(e) => {
-            setComment(e.target.value);
-            if (fieldErrors.comment) {
-              setFieldErrors((prev) => ({ ...prev, comment: undefined }));
-            }
-          }}
-          placeholder={`Tell us about the taste, crunch, and freshness (at least ${MIN_REVIEW_COMMENT_LENGTH} characters)...`}
-          className="w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] resize-y"
-        />
-        {fieldErrors.comment && (
-          <p role="alert" className="mt-1 text-xs font-medium text-red-600">
-            {fieldErrors.comment}
+        {ratingError && (
+          <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">
+            {ratingError}
           </p>
         )}
       </div>
@@ -220,7 +128,7 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
           className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-          <span>{submitting ? 'Submitting...' : submitLabel}</span>
+          <span>{submitting ? 'Saving...' : submitLabel}</span>
         </button>
       </div>
     </form>
@@ -233,8 +141,6 @@ interface ReviewModalProps {
   productName: string;
   productImage: string;
   initialRating?: number;
-  initialTitle?: string;
-  initialComment?: string;
   submitLabel?: string;
   onClose: () => void;
   onSubmit: (
@@ -248,8 +154,6 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
   productName,
   productImage,
   initialRating,
-  initialTitle,
-  initialComment,
   submitLabel,
   onClose,
   onSubmit,
@@ -274,7 +178,7 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg bg-white rounded-t-2xl sm:rounded-2xl border border-[#EAE5D9] shadow-2xl max-h-[92vh] overflow-y-auto"
+        className="w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-2xl border border-[#EAE5D9] shadow-2xl max-h-[92vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-[#EAE5D9] flex items-center justify-between gap-3 sticky top-0 bg-white z-10">
@@ -287,7 +191,7 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close review form"
+            aria-label="Close rating form"
             className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-950 hover:bg-[#F6F3EA] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -299,8 +203,6 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
             productName={productName}
             productImage={productImage}
             initialRating={initialRating}
-            initialTitle={initialTitle}
-            initialComment={initialComment}
             submitLabel={submitLabel}
             onSubmit={onSubmit}
             onCancel={onClose}

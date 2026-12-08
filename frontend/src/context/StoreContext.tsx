@@ -52,6 +52,7 @@ import {
   PageRoute,
   Product,
   ProductCategory,
+  ProductRatingSnapshot,
   ProductReview,
   ProductReviewSummary,
   ReviewEligibilityItem,
@@ -217,16 +218,29 @@ interface StoreContextValue {
   eligibleReviewItems: ReviewEligibilityItem[];
   activeReviewReminder: ReviewEligibilityItem | null;
   refreshMyReviews: () => Promise<void>;
+  syncProductRatingStats: (snapshot: ProductRatingSnapshot) => void;
   getProductReviewSummary: (productId: string) => ProductReviewSummary;
   getCustomerReviewForProduct: (productId: string) => ProductReview | undefined;
   submitProductReview: (
     productId: string,
     input: ReviewFormInput
-  ) => Promise<{ ok: boolean; message: string; review?: ProductReview }>;
+  ) => Promise<{
+    ok: boolean;
+    message: string;
+    review?: ProductReview;
+    summary?: ProductReviewSummary;
+    productRating?: ProductRatingSnapshot;
+  }>;
   editProductReview: (
     reviewId: string,
     input: ReviewFormInput
-  ) => Promise<{ ok: boolean; message: string; review?: ProductReview }>;
+  ) => Promise<{
+    ok: boolean;
+    message: string;
+    review?: ProductReview;
+    summary?: ProductReviewSummary;
+    productRating?: ProductRatingSnapshot;
+  }>;
   snoozeProductReviewReminder: (productId: string) => void;
   dismissReviewReminderSession: () => void;
 
@@ -420,7 +434,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const res = await apiRequest<{ products: Product[] }>('/api/products', {
           method: 'GET',
           skipAuthHeader: true,
-          headers: options?.forceDbCheck ? { 'Cache-Control': 'no-cache' } : undefined,
+          cache: options?.forceDbCheck ? 'no-store' : undefined,
         });
         if (Array.isArray(res.products) && res.products.length > 0) {
           const hydrated = res.products.map(hydrateBackendProduct);
@@ -489,7 +503,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         reviews: ProductReview[];
         eligibleItems: ReviewEligibilityItem[];
         snoozedUntilByProduct?: Record<string, number>;
-      }>('/api/reviews/my', { method: 'GET' });
+      }>('/api/reviews/my', { method: 'GET', cache: 'no-store' });
 
       setUserReviews(Array.isArray(res.reviews) ? res.reviews : []);
       if (Array.isArray(res.eligibleItems)) {
@@ -508,6 +522,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       // Fallback gracefully
     }
+  }, []);
+
+  const syncProductRatingStats = useCallback((snapshot: ProductRatingSnapshot) => {
+    if (!snapshot?.productId) return;
+    setProducts((prev) => {
+      const next = prev.map((item) =>
+        item.id === snapshot.productId
+          ? {
+              ...item,
+              averageRating: snapshot.averageRating,
+              reviewCount: snapshot.reviewCount,
+            }
+          : item
+      );
+      const saved = writePublicCatalogCache({ products: next });
+      if (saved) {
+        setCatalogCachedAt(saved.updatedAt);
+      }
+      return next;
+    });
   }, []);
 
   const hydrateServerCart = useCallback(async (mergeGuestCart: boolean) => {
@@ -1461,9 +1495,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     async (
       productId: string,
       input: ReviewFormInput
-    ): Promise<{ ok: boolean; message: string; review?: ProductReview }> => {
+    ): Promise<{
+      ok: boolean;
+      message: string;
+      review?: ProductReview;
+      summary?: ProductReviewSummary;
+      productRating?: ProductRatingSnapshot;
+    }> => {
       if (!isAuthenticated) {
-        return { ok: false, message: 'Please sign in to submit a product review.' };
+        return { ok: false, message: 'Please sign in to submit a product rating.' };
       }
 
       const eligibleItem = eligibleReviewItems.find(
@@ -1473,24 +1513,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return {
           ok: false,
           message:
-            'Only customers with a Completed order containing this product can submit a review.',
+            'Only customers with a Completed order containing this product can submit a rating.',
         };
       }
       if (eligibleItem.existingReview) {
         return {
           ok: false,
-          message: 'You have already reviewed this product. You can edit your review in My Reviews.',
+          message: 'You have already rated this product. You can update your rating instead.',
         };
       }
 
       const validation = validateReviewInput(input);
       if (!validation.valid || !validation.sanitized) {
-        const firstErr =
-          validation.errors.rating ||
-          validation.errors.title ||
-          validation.errors.comment ||
-          'Please check your review details.';
-        return { ok: false, message: firstErr };
+        return {
+          ok: false,
+          message: validation.errors.rating || 'Please select a star rating from 1 to 5.',
+        };
       }
 
       try {
@@ -1498,15 +1536,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           productId,
           orderId: eligibleItem.orderId,
           rating: validation.sanitized.rating,
-          title: validation.sanitized.title,
-          comment: validation.sanitized.comment,
         });
+        if (response.productRating) {
+          syncProductRatingStats(response.productRating);
+        }
+        setUserReviews((prev) => [
+          response.review,
+          ...prev.filter((r) => r.id !== response.review.id),
+        ]);
         await refreshMyReviews();
-        showToast('Review submitted and pending moderation.');
+        void refreshCatalog({ forceDbCheck: true });
+        showToast(
+          `Thank you! Your ${validation.sanitized.rating}-star rating is now live.`
+        );
         return {
           ok: true,
-          message: 'Review submitted for moderation.',
+          message: `Your ${validation.sanitized.rating}-star rating has been submitted.`,
           review: response.review,
+          summary: response.summary,
+          productRating: response.productRating,
         };
       } catch (err) {
         return {
@@ -1514,45 +1562,62 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           message:
             err instanceof Error
               ? err.message
-              : 'Unable to submit review. Please try again.',
+              : 'Unable to submit rating. Please try again.',
         };
       }
     },
-    [eligibleReviewItems, isAuthenticated, refreshMyReviews, showToast]
+    [
+      eligibleReviewItems,
+      isAuthenticated,
+      refreshCatalog,
+      refreshMyReviews,
+      showToast,
+      syncProductRatingStats,
+    ]
   );
 
   const editProductReview = useCallback(
     async (
       reviewId: string,
       input: ReviewFormInput
-    ): Promise<{ ok: boolean; message: string; review?: ProductReview }> => {
+    ): Promise<{
+      ok: boolean;
+      message: string;
+      review?: ProductReview;
+      summary?: ProductReviewSummary;
+      productRating?: ProductRatingSnapshot;
+    }> => {
       if (!isAuthenticated) {
-        return { ok: false, message: 'Please sign in to edit your review.' };
+        return { ok: false, message: 'Please sign in to update your rating.' };
       }
 
       const validation = validateReviewInput(input);
       if (!validation.valid || !validation.sanitized) {
-        const firstErr =
-          validation.errors.rating ||
-          validation.errors.title ||
-          validation.errors.comment ||
-          'Please check your review details.';
-        return { ok: false, message: firstErr };
+        return {
+          ok: false,
+          message: validation.errors.rating || 'Please select a star rating from 1 to 5.',
+        };
       }
 
       try {
         const response = await updateReviewRequest(reviewId, {
           rating: validation.sanitized.rating,
-          title: validation.sanitized.title,
-          comment: validation.sanitized.comment,
         });
+        if (response.productRating) {
+          syncProductRatingStats(response.productRating);
+        }
+        setUserReviews((prev) =>
+          prev.map((item) => (item.id === response.review.id ? response.review : item))
+        );
         await refreshMyReviews();
         void refreshCatalog({ forceDbCheck: true });
-        showToast('Review updated and sent for moderation.');
+        showToast(`Rating updated to ${validation.sanitized.rating} stars.`);
         return {
           ok: true,
-          message: 'Review updated.',
+          message: `Your rating has been updated to ${validation.sanitized.rating} stars.`,
           review: response.review,
+          summary: response.summary,
+          productRating: response.productRating,
         };
       } catch (err) {
         return {
@@ -1560,11 +1625,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           message:
             err instanceof Error
               ? err.message
-              : 'Unable to update review. Please try again.',
+              : 'Unable to update rating. Please try again.',
         };
       }
     },
-    [isAuthenticated, refreshMyReviews, showToast]
+    [isAuthenticated, refreshCatalog, refreshMyReviews, showToast, syncProductRatingStats]
   );
 
   const snoozeProductReviewReminder = useCallback(
@@ -1664,6 +1729,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       eligibleReviewItems,
       activeReviewReminder,
       refreshMyReviews,
+      syncProductRatingStats,
       getProductReviewSummary,
       getCustomerReviewForProduct,
       submitProductReview,
@@ -1732,6 +1798,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       eligibleReviewItems,
       activeReviewReminder,
       refreshMyReviews,
+      syncProductRatingStats,
       getProductReviewSummary,
       getCustomerReviewForProduct,
       submitProductReview,

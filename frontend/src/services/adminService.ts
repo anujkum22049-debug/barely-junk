@@ -19,7 +19,9 @@ import {
   OrderStatus,
   PackSize,
   Product,
+  ProductRatingSnapshot,
   ProductReview,
+  ProductReviewSummary,
   ReviewStatus,
   StoreSettings,
 } from '../types';
@@ -265,8 +267,16 @@ export function moderateAdminReview(
   reviewId: string,
   status: ReviewStatus,
   moderationNote?: string
-): Promise<{ review: ProductReview }> {
-  return apiRequest<{ review: ProductReview }>(
+): Promise<{
+  review: ProductReview;
+  summary?: ProductReviewSummary;
+  productRating?: ProductRatingSnapshot;
+}> {
+  return apiRequest<{
+    review: ProductReview;
+    summary?: ProductReviewSummary;
+    productRating?: ProductRatingSnapshot;
+  }>(
     `/api/admin/reviews/${encodeURIComponent(reviewId)}`,
     {
       method: 'PATCH',

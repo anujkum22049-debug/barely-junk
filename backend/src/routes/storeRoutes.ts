@@ -1,17 +1,15 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import {
-  aggregateApprovedReviewStatsByProduct,
-  calculateProductReviewSummary,
-} from '../../../shared/reviewLogic.ts';
+import { aggregateApprovedReviewStatsByProduct } from '../../../shared/reviewLogic.ts';
 import type { CartItem, PackSize } from '../../../shared/types.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
 import { getRazorpayServerConfig } from '../services/config.ts';
 import { createDbRateLimitMiddleware } from '../services/dbRateLimitAndLocks.ts';
 import { logError, logWarn } from '../services/logger.ts';
-import { serializeAddress, serializeProduct, serializeReview } from '../services/serializers.ts';
+import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
+import { serializeAddress, serializeProduct } from '../services/serializers.ts';
 import { getActiveStoreSettings } from '../services/storeSettings.ts';
 
 const router = Router();
@@ -276,7 +274,7 @@ router.get('/products', async (_req, res) => {
       };
     });
 
-    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     res.json({ products: serialized });
   } catch (error) {
     logError('store.products_fetch_failed', error);
@@ -298,39 +296,14 @@ router.get('/products/:productId/reviews', async (req, res) => {
   }
 
   try {
-    const cols = await getCols();
-    // STRICT SECURITY: Public product endpoint ONLY reads Approved reviews and strips PII
-    const approvedReviews = await cols.reviews
-      .find({ productId, status: 'Approved' }, { projection: { _id: 0 } })
-      .sort({ createdAt: -1 })
-      .toArray();
-
-    const userIds = Array.from(new Set(approvedReviews.map((r) => r.userId)));
-    const userRows =
-      userIds.length > 0
-        ? await cols.users
-            .find({ id: { $in: userIds } }, { projection: { _id: 0, id: 1, name: 1 } })
-            .toArray()
-        : [];
-    const nameByUserId = new Map(userRows.map((u) => [u.id, u.name]));
-
-    const publicReviews = approvedReviews
-      .filter((review) => nameByUserId.has(review.userId))
-      .map((review) =>
-        serializeReview(
-          review,
-          { name: nameByUserId.get(review.userId) ?? 'Verified Customer' },
-          { includePrivateFields: false }
-        )
-      );
-
-    const summary = calculateProductReviewSummary(productId, publicReviews);
+    const { summary } = await computeLiveProductRatingSummary(productId);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ summary });
   } catch (error) {
     logError('store.reviews_fetch_failed', error);
     res.status(500).json({
       code: 'REVIEWS_FETCH_ERROR',
-      message: 'Unable to load product reviews.',
+      message: 'Unable to load product ratings.',
     });
   }
 });

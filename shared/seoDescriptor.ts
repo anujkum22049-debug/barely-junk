@@ -522,7 +522,7 @@ export function buildCorePageSeoDescriptor(params: {
     orders: `My Orders — ${storeName}`,
     reorder: `Reorder Your Favorites — ${storeName}`,
     addresses: `My Delivery Addresses — ${storeName}`,
-    reviews: `My Product Reviews — ${storeName}`,
+    reviews: `My Product Ratings — ${storeName}`,
     account: `My Account — ${storeName}`,
     admin: `Store Admin Console — ${storeName}`,
   };

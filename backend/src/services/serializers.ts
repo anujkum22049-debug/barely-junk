@@ -381,8 +381,8 @@ export function serializeReview(
     customerName: author.name,
     orderId: options.includePrivateFields ? row.orderId : '',
     rating: row.rating as ReviewRating,
-    title: row.title ?? undefined,
-    comment: row.comment,
+    title: options.includePrivateFields ? row.title ?? undefined : undefined,
+    comment: options.includePrivateFields ? row.comment || undefined : undefined,
     status: row.status as ReviewStatus,
     verifiedPurchase: Boolean(row.verifiedPurchase),
     moderationNote: options.includePrivateFields

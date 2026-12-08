@@ -235,7 +235,7 @@ export interface ProductReview {
   orderId: string;
   rating: ReviewRating;
   title?: string;
-  comment: string;
+  comment?: string;
   status: ReviewStatus;
   /** Verified purchase flag MUST only be set by the backend after checking Completed order ownership */
   verifiedPurchase: boolean;
@@ -243,6 +243,12 @@ export interface ProductReview {
   moderationNote?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ProductRatingSnapshot {
+  productId: string;
+  averageRating: number;
+  reviewCount: number;
 }
 
 export interface ReviewEligibilityItem {

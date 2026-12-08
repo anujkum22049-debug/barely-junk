@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { MessageSquarePlus, Minus, Plus, ShoppingCart } from 'lucide-react';
+import { Minus, Plus, ShoppingCart } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Footer } from '../components/Footer';
 import { EASE_OUT_EXPO, SPRING_TACTILE } from '../components/MotionPrimitives';
@@ -42,7 +42,6 @@ export const ProductDetailsPage: React.FC = () => {
   const [quantity, setQuantity] = useState<number>(1);
   const [activeImageIdx, setActiveImageIdx] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<DetailTab>('description');
-  const [isWriteReviewModalOpen, setIsWriteReviewModalOpen] = useState(false);
   const [publicSummary, setPublicSummary] = useState<ProductReviewSummary | null>(
     null
   );
@@ -52,7 +51,6 @@ export const ProductDetailsPage: React.FC = () => {
     setQuantity(1);
     setActiveImageIdx(0);
     setActiveTab('description');
-    setIsWriteReviewModalOpen(false);
     setPublicSummary(null);
   }, [product.id, product.defaultSize]);
 
@@ -62,7 +60,6 @@ export const ProductDetailsPage: React.FC = () => {
   const existingCustomerReview = isAuthenticated
     ? getCustomerReviewForProduct(product.id)
     : undefined;
-  const canWriteReview = isEligibleForReview && !existingCustomerReview;
 
   useEffect(() => {
     if (!isOnline || !isLiveReviewApiConfigured()) return;
@@ -206,11 +203,11 @@ export const ProductDetailsPage: React.FC = () => {
                   </span>
                   <span className="text-neutral-500 tabular-nums">
                     ({displayReviewCount}{' '}
-                    {displayReviewCount === 1 ? 'review' : 'reviews'})
+                    {displayReviewCount === 1 ? 'rating' : 'ratings'})
                   </span>
                 </>
               ) : (
-                <span className="text-neutral-500 tabular-nums">0 reviews</span>
+                <span className="text-neutral-500 tabular-nums">0 ratings</span>
               )}
             </a>
 
@@ -400,25 +397,11 @@ export const ProductDetailsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Customer Reviews Section */}
+        {/* Customer Ratings Section */}
         <ProductReviewsSection
           product={product}
           isEligibleToReview={isEligibleForReview}
-          isWriteModalOpen={isWriteReviewModalOpen}
-          onCloseWriteModal={() => setIsWriteReviewModalOpen(false)}
-          writeReviewTrigger={
-            canWriteReview ? (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.97 }}
-                onClick={() => setIsWriteReviewModalOpen(true)}
-                className="px-4 py-2.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <MessageSquarePlus className="w-4 h-4" />
-                <span>Write a Review</span>
-              </motion.button>
-            ) : null
-          }
+          onSummaryUpdated={setPublicSummary}
         />
       </div>
 

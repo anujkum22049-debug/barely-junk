@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MessageSquarePlus, X } from 'lucide-react';
+import { Star, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ReviewEligibilityItem } from '../types';
 import { ProductImage } from './ProductImage';
@@ -27,7 +27,7 @@ export const ReviewReminderBanner: React.FC = () => {
     <>
       {!shouldHideFloatingReminder && activeReviewReminder && !modalTarget && (
         <aside
-          aria-label="Product review reminder"
+          aria-label="Product rating reminder"
           className="fixed bottom-[calc(70px+env(safe-area-inset-bottom))] md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 sm:w-[370px] z-30 bg-white rounded-2xl border border-[#EAE5D9] shadow-[0_10px_30px_rgba(29,63,30,0.12)] p-4"
         >
           <div className="flex items-start gap-3">
@@ -56,7 +56,7 @@ export const ReviewReminderBanner: React.FC = () => {
                 </button>
               </div>
               <p className="text-xs text-neutral-600 mt-0.5 leading-relaxed">
-                Share your experience with{' '}
+                Tap 1–5 stars to rate{' '}
                 <span className="font-semibold text-[#1D3F1E]">
                   {activeReviewReminder.productName}
                 </span>
@@ -69,8 +69,8 @@ export const ReviewReminderBanner: React.FC = () => {
                   onClick={() => setModalTarget(activeReviewReminder)}
                   className="px-3.5 py-1.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <MessageSquarePlus className="w-3.5 h-3.5" />
-                  <span>Write a Review</span>
+                  <Star className="w-3.5 h-3.5" />
+                  <span>Rate Product</span>
                 </button>
                 <button
                   type="button"
@@ -90,9 +90,10 @@ export const ReviewReminderBanner: React.FC = () => {
       {modalTarget && (
         <ReviewModal
           isOpen
-          heading="Write a Review"
+          heading="Rate Your Snack"
           productName={modalTarget.productName}
           productImage={modalTarget.productImage}
+          submitLabel="Submit Rating"
           onClose={() => setModalTarget(null)}
           onSubmit={async (input) => {
             const res = await submitProductReview(modalTarget.productId, input);

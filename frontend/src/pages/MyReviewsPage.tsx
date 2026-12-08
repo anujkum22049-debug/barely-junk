@@ -5,7 +5,6 @@ import {
   Clock,
   Loader2,
   Lock,
-  MessageSquarePlus,
   Pencil,
   ShieldCheck,
   Star,
@@ -23,28 +22,28 @@ import {
 import { ProductReview, ReviewEligibilityItem, ReviewStatus } from '../types';
 import { resolveProductById } from '../utils/catalog';
 
-const REVIEW_STATUS_META: Record<
+const RATING_STATUS_META: Record<
   ReviewStatus,
-  { label: ReviewStatus; badgeClass: string; note: string }
+  { label: string; badgeClass: string; note: string }
 > = {
   Pending: {
     label: 'Pending',
     badgeClass: 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]',
-    note: 'Awaiting admin moderation before public display.',
+    note: 'Awaiting visibility update.',
   },
   Approved: {
-    label: 'Approved',
+    label: 'Published',
     badgeClass: 'bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2]',
-    note: 'Published on the product page.',
+    note: 'Live and counted on the product page.',
   },
   Rejected: {
-    label: 'Rejected',
+    label: 'Hidden',
     badgeClass: 'bg-red-50 text-red-700 border border-red-200',
-    note: 'Not published. You may edit and resubmit this review.',
+    note: 'Hidden by store moderation and excluded from public averages.',
   },
 };
 
-function renderReviewStatusIcon(status: ReviewStatus): React.ReactNode {
+function renderRatingStatusIcon(status: ReviewStatus): React.ReactNode {
   switch (status) {
     case 'Approved':
       return <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />;
@@ -91,7 +90,7 @@ export const MyReviewsPage: React.FC = () => {
         }
       })
       .catch(() => {
-        // Fallback to local reviews state if endpoint is unavailable
+        // Fallback to local ratings state if endpoint is unavailable
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -110,10 +109,10 @@ export const MyReviewsPage: React.FC = () => {
             <Lock className="w-7 h-7" />
           </div>
           <h1 className="font-display text-2xl font-extrabold text-[#1D3F1E]">
-            Sign in to view your reviews
+            Sign in to view your ratings
           </h1>
           <p className="text-sm text-neutral-600">
-            Log in to see your submitted snack reviews, check moderation status, and review completed orders.
+            Log in to see your submitted 1–5 star product ratings and rate items from completed orders.
           </p>
           <div className="pt-2">
             <button
@@ -131,21 +130,20 @@ export const MyReviewsPage: React.FC = () => {
 
   const resolvedReviews = liveReviews ?? userReviews;
   const resolvedEligibleItems = liveEligibleItems ?? eligibleReviewItems;
-  const pendingToReview = resolvedEligibleItems.filter(
+  const pendingToRate = resolvedEligibleItems.filter(
     (item) => !item.existingReview
   );
 
   return (
     <div className="bg-[#FBF9F4] min-h-[calc(100vh-4rem)]">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-10 space-y-8">
-        {/* Page Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
-              My Reviews
+              My Ratings
             </h1>
             <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
-              Manage your snack reviews, track approval status, and review completed orders.
+              Rate snacks from completed orders and update your 1–5 star ratings anytime.
             </p>
           </div>
 
@@ -158,12 +156,12 @@ export const MyReviewsPage: React.FC = () => {
           </button>
         </div>
 
-        {/* Ready to Review from Completed Orders */}
-        {pendingToReview.length > 0 && (
+        {/* Ready to Rate from Completed Orders */}
+        {pendingToRate.length > 0 && (
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-display text-base sm:text-lg font-bold text-[#1D3F1E]">
-                Ready to Review ({pendingToReview.length})
+                Ready to Rate ({pendingToRate.length})
               </h2>
               <span className="text-xs text-neutral-500">
                 From completed orders
@@ -171,7 +169,7 @@ export const MyReviewsPage: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {pendingToReview.map((item) => (
+              {pendingToRate.map((item) => (
                 <div
                   key={`${item.orderId}-${item.productId}`}
                   className="bg-white rounded-2xl border border-[#EAE5D9] p-4 flex items-center justify-between gap-3"
@@ -211,8 +209,8 @@ export const MyReviewsPage: React.FC = () => {
                     onClick={() => setWriteTarget(item)}
                     className="px-3.5 py-2 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                   >
-                    <MessageSquarePlus className="w-3.5 h-3.5" />
-                    <span>Write Review</span>
+                    <Star className="w-3.5 h-3.5" />
+                    <span>Rate Now</span>
                   </button>
                 </div>
               ))}
@@ -220,16 +218,16 @@ export const MyReviewsPage: React.FC = () => {
           </section>
         )}
 
-        {/* Submitted Reviews List */}
+        {/* Submitted Ratings List */}
         <section className="space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-base sm:text-lg font-bold text-[#1D3F1E]">
-              Submitted Reviews ({resolvedReviews.length})
+              Submitted Ratings ({resolvedReviews.length})
             </h2>
             {loadingLive && (
               <span className="inline-flex items-center gap-1.5 text-xs text-neutral-500">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3a6b35]" />
-                <span>Syncing reviews...</span>
+                <span>Syncing ratings...</span>
               </span>
             )}
           </div>
@@ -240,14 +238,14 @@ export const MyReviewsPage: React.FC = () => {
                 <Star className="w-7 h-7" />
               </div>
               <h3 className="font-display text-lg sm:text-xl font-bold text-[#1D3F1E]">
-                No Submitted Reviews Yet
+                No Submitted Ratings Yet
               </h3>
               <p className="text-xs sm:text-sm text-neutral-600 mt-1.5 max-w-md mx-auto leading-relaxed">
-                {pendingToReview.length > 0
-                  ? 'Pick a snack from your completed orders above to share your first review.'
-                  : 'Once your Barely Junk order is marked Completed, you can review the snacks you purchased here.'}
+                {pendingToRate.length > 0
+                  ? 'Pick a snack from your completed orders above to submit your first 1–5 star rating.'
+                  : 'Once your Barely Junk order is marked Completed, you can rate the snacks you purchased here.'}
               </p>
-              {pendingToReview.length === 0 && (
+              {pendingToRate.length === 0 && (
                 <button
                   type="button"
                   onClick={() => navigate('shop', { category: 'All', search: '' })}
@@ -262,7 +260,8 @@ export const MyReviewsPage: React.FC = () => {
             <div className="space-y-4">
               {resolvedReviews.map((review) => {
                 const product = resolveProductById(products, review.productId);
-                const statusMeta = REVIEW_STATUS_META[review.status];
+                const statusMeta = RATING_STATUS_META[review.status];
+                const isHidden = review.status === 'Rejected';
 
                 return (
                   <article
@@ -305,7 +304,7 @@ export const MyReviewsPage: React.FC = () => {
                         <span
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${statusMeta.badgeClass}`}
                         >
-                          {renderReviewStatusIcon(review.status)}
+                          {renderRatingStatusIcon(review.status)}
                           <span>{statusMeta.label}</span>
                         </span>
                       </div>
@@ -313,8 +312,11 @@ export const MyReviewsPage: React.FC = () => {
 
                     <div className="px-4 sm:px-5 py-4 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
                           <StarRatingDisplay rating={review.rating} size="sm" />
+                          <span className="text-xs font-bold text-[#1D3F1E] tabular-nums">
+                            {review.rating}/5
+                          </span>
                           {review.verifiedPurchase && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2] text-[11px] font-semibold">
                               <ShieldCheck className="w-3 h-3 text-[#3a6b35]" />
@@ -323,28 +325,20 @@ export const MyReviewsPage: React.FC = () => {
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => setEditTarget(review)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] text-[#1D3F1E] text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit Review</span>
-                        </button>
+                        {!isHidden && (
+                          <button
+                            type="button"
+                            onClick={() => setEditTarget(review)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] text-[#1D3F1E] text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Update Rating</span>
+                          </button>
+                        )}
                       </div>
 
-                      {review.title && (
-                        <h3 className="font-display text-sm sm:text-base font-bold text-[#1D3F1E]">
-                          {review.title}
-                        </h3>
-                      )}
-
-                      <p className="text-xs sm:text-sm text-neutral-700 leading-relaxed whitespace-pre-line">
-                        {review.comment}
-                      </p>
-
-                      <p className="text-xs text-neutral-500 pt-1">
-                        {review.status === 'Rejected' && review.moderationNote
+                      <p className="text-xs text-neutral-500">
+                        {isHidden && review.moderationNote
                           ? review.moderationNote
                           : statusMeta.note}
                       </p>
@@ -357,13 +351,14 @@ export const MyReviewsPage: React.FC = () => {
         </section>
       </div>
 
-      {/* Write Review Modal (from Ready to Review) */}
+      {/* Submit Star Rating Modal */}
       {writeTarget && (
         <ReviewModal
           isOpen
-          heading="Write a Review"
+          heading="Rate Your Snack"
           productName={writeTarget.productName}
           productImage={writeTarget.productImage}
+          submitLabel="Submit Rating"
           onClose={() => setWriteTarget(null)}
           onSubmit={async (input) => {
             const res = await submitProductReview(writeTarget.productId, input);
@@ -378,17 +373,15 @@ export const MyReviewsPage: React.FC = () => {
         />
       )}
 
-      {/* Edit Review Modal */}
+      {/* Update Star Rating Modal */}
       {editTarget && (
         <ReviewModal
           isOpen
-          heading="Edit Your Review"
+          heading="Update Your Rating"
           productName={resolveProductById(products, editTarget.productId).name}
           productImage={resolveProductById(products, editTarget.productId).image}
           initialRating={editTarget.rating}
-          initialTitle={editTarget.title ?? ''}
-          initialComment={editTarget.comment}
-          submitLabel="Save Changes"
+          submitLabel="Update Rating"
           onClose={() => setEditTarget(null)}
           onSubmit={async (input) => {
             const res = await editProductReview(editTarget.id, input);
