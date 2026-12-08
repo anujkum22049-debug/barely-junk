@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { MessageSquarePlus, Minus, Plus, ShoppingCart } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Footer } from '../components/Footer';
+import { EASE_OUT_EXPO, SPRING_TACTILE } from '../components/MotionPrimitives';
 import { OfflineCatalogBanner } from '../components/OfflineIndicator';
 import { ProductImage } from '../components/ProductImage';
 import { ProductReviewsSection } from '../components/ProductReviewsSection';
@@ -53,6 +56,14 @@ export const ProductDetailsPage: React.FC = () => {
     setPublicSummary(null);
   }, [product.id, product.defaultSize]);
 
+  const isEligibleForReview =
+    isAuthenticated &&
+    isProductEligibleForReview(orders, product.id, user.email);
+  const existingCustomerReview = isAuthenticated
+    ? getCustomerReviewForProduct(product.id)
+    : undefined;
+  const canWriteReview = isEligibleForReview && !existingCustomerReview;
+
   useEffect(() => {
     if (!isOnline || !isLiveReviewApiConfigured()) return;
     const controller = new AbortController();
@@ -75,16 +86,26 @@ export const ProductDetailsPage: React.FC = () => {
       active = false;
       controller.abort();
     };
-  }, [isOnline, product.id]);
+  }, [
+    isOnline,
+    product.id,
+    existingCustomerReview?.status,
+    existingCustomerReview?.updatedAt,
+  ]);
 
-  const isEligibleForReview =
-    isAuthenticated &&
-    isProductEligibleForReview(orders, product.id, user.email);
-  const existingCustomerReview = isAuthenticated
-    ? getCustomerReviewForProduct(product.id)
-    : undefined;
-  const canWriteReview = isEligibleForReview && !existingCustomerReview;
-  const reviewSummary = publicSummary ?? getProductReviewSummary(product.id);
+  const localSummary = getProductReviewSummary(product.id);
+  const fallbackCount =
+    typeof product.reviewCount === 'number' && Number.isFinite(product.reviewCount)
+      ? Math.max(0, Math.floor(product.reviewCount))
+      : localSummary.totalReviews;
+  const fallbackAvg =
+    fallbackCount > 0 &&
+    typeof product.averageRating === 'number' &&
+    Number.isFinite(product.averageRating)
+      ? Math.max(0, Math.min(5, product.averageRating))
+      : localSummary.averageRating;
+  const displayReviewCount = publicSummary ? publicSummary.totalReviews : fallbackCount;
+  const displayAverageRating = publicSummary ? publicSummary.averageRating : fallbackAvg;
 
   const inStock = isProductInStock(product);
   const currentPricing = getPackPricing(product, selectedSize);
@@ -105,23 +126,24 @@ export const ProductDetailsPage: React.FC = () => {
   };
 
   return (
-    <div className="bg-[#FBF9F4] border-b border-[#EAE6DC]">
+    <div className="bg-[#FBF9F4]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-10">
         <OfflineCatalogBanner compact />
         {/* Main 2-Column Product Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-          {/* Left Gallery */}
-          <div className="lg:col-span-6 flex flex-col-reverse sm:flex-row gap-4">
+          {/* Left Sticky Gallery */}
+          <div className="lg:col-span-6 lg:sticky lg:top-24 flex flex-col-reverse sm:flex-row gap-4">
             <div className="flex sm:flex-col gap-3 overflow-x-auto pb-1 sm:pb-0 sm:overflow-visible">
               {product.gallery.map((imgUrl, idx) => (
-                <button
+                <motion.button
                   key={`${product.id}-thumb-${idx}`}
                   type="button"
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => setActiveImageIdx(idx)}
                   aria-label={`View image ${idx + 1}`}
-                  className={`w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-white border p-1.5 shrink-0 overflow-hidden transition-all cursor-pointer ${
+                  className={`w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#FAF7F0] border p-1.5 shrink-0 overflow-hidden transition-colors cursor-pointer ${
                     activeImageIdx === idx
-                      ? 'border-[#1D3F1E] ring-1 ring-[#1D3F1E]'
+                      ? 'border-[#152815] ring-1 ring-[#152815] bg-white'
                       : 'border-[#EAE5D9] hover:border-[#CBB891]'
                   }`}
                 >
@@ -130,48 +152,71 @@ export const ProductDetailsPage: React.FC = () => {
                     alt={`${product.name} thumbnail ${idx + 1}`}
                     className="w-full h-full object-contain mix-blend-multiply rounded-lg"
                   />
-                </button>
+                </motion.button>
               ))}
             </div>
 
-            <div className="flex-1 bg-white border border-[#EAE5D9] rounded-2xl p-6 sm:p-10 aspect-square flex items-center justify-center overflow-hidden">
-              <ProductImage
-                src={product.gallery[activeImageIdx] ?? product.image}
-                alt={`${product.name} (${product.category}) pack`}
-                loading="eager"
-                fetchPriority="high"
-                width={600}
-                height={600}
-                className="w-full h-full object-contain mix-blend-multiply"
-              />
+            <div className="flex-1 bg-[#FAF7F0] border border-[#EAE5D9] rounded-2xl p-6 sm:p-10 aspect-square flex items-center justify-center overflow-hidden">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={`${product.id}-img-${activeImageIdx}`}
+                  initial={{ opacity: 0, scale: 0.98 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.98 }}
+                  transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                  className="w-full h-full flex items-center justify-center"
+                >
+                  <ProductImage
+                    src={product.gallery[activeImageIdx] ?? product.image}
+                    alt={`${product.name} (${product.category}) pack`}
+                    loading="eager"
+                    fetchPriority="high"
+                    width={600}
+                    height={600}
+                    className="w-full h-full object-contain mix-blend-multiply"
+                  />
+                </motion.div>
+              </AnimatePresence>
             </div>
           </div>
 
           {/* Right Purchase Column */}
-          <div className="lg:col-span-6">
-            <h1 className="font-display text-2xl sm:text-4xl font-extrabold text-[#1D3F1E] tracking-tight leading-tight">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.38, ease: EASE_OUT_EXPO }}
+            className="lg:col-span-6"
+          >
+            <p className="text-xs font-semibold uppercase tracking-[0.1em] text-[#3a6b35] mb-1.5">
+              {product.category}
+            </p>
+            <h1 className="font-display text-2xl sm:text-4xl font-extrabold text-[#152815] tracking-tight leading-tight text-balance">
               {product.name}
             </h1>
 
-            {reviewSummary.totalReviews > 0 && (
-              <a
-                href="#product-reviews"
-                className="mt-2.5 inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-neutral-700 hover:text-[#1D3F1E] transition-colors"
-              >
-                <StarRatingDisplay rating={reviewSummary.averageRating} size="sm" />
-                <span className="font-semibold text-[#1D3F1E] tabular-nums">
-                  {reviewSummary.averageRating.toFixed(1)}
-                </span>
-                <span className="text-neutral-500 tabular-nums">
-                  ({reviewSummary.totalReviews}{' '}
-                  {reviewSummary.totalReviews === 1 ? 'review' : 'reviews'})
-                </span>
-              </a>
-            )}
+            <a
+              href="#product-reviews"
+              className="mt-2.5 inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-neutral-700 hover:text-[#152815] transition-colors"
+            >
+              <StarRatingDisplay rating={displayAverageRating} size="sm" />
+              {displayReviewCount > 0 ? (
+                <>
+                  <span className="font-semibold text-[#152815] tabular-nums">
+                    {displayAverageRating.toFixed(1)}
+                  </span>
+                  <span className="text-neutral-500 tabular-nums">
+                    ({displayReviewCount}{' '}
+                    {displayReviewCount === 1 ? 'review' : 'reviews'})
+                  </span>
+                </>
+              ) : (
+                <span className="text-neutral-500 tabular-nums">0 reviews</span>
+              )}
+            </a>
 
-            {/* Price Row */}
-            <div className="mt-5 flex items-center gap-3 tabular-nums">
-              <span className="font-display text-3xl font-extrabold text-[#1D3F1E]">
+            {/* Price Row (Zero-Pill Unboxed Metadata) */}
+            <div className="mt-5 flex items-baseline gap-3 tabular-nums">
+              <span className="font-display text-3xl font-extrabold text-[#152815]">
                 ₹{currentPricing.price}
               </span>
               {currentPricing.mrp > currentPricing.price && (
@@ -179,8 +224,8 @@ export const ProductDetailsPage: React.FC = () => {
                   <span className="text-lg text-neutral-400 line-through">
                     ₹{currentPricing.mrp}
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#cce3c3] text-[#234d1d] text-xs font-bold">
-                    {discountPercent}% OFF
+                  <span className="text-xs font-bold text-[#2D5E29] tracking-wide">
+                    Save {discountPercent}%
                   </span>
                 </>
               )}
@@ -192,78 +237,83 @@ export const ProductDetailsPage: React.FC = () => {
 
             {/* Compact Inline Pack Size Selector */}
             <div className="mt-5 flex flex-wrap items-center gap-2.5">
-              <span className="text-sm font-semibold text-[#1D3F1E] mr-1">
+              <span className="text-sm font-semibold text-[#152815] mr-1">
                 Pack Size:
               </span>
               {product.availableSizes.map((size) => {
                 const active = selectedSize === size;
                 return (
-                  <button
+                  <motion.button
                     key={size}
                     type="button"
+                    whileTap={{ scale: 0.96 }}
                     onClick={() => setSelectedSize(size)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer tabular-nums ${
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer tabular-nums ${
                       active
-                        ? 'bg-[#1D3F1E] text-white border-[#1D3F1E]'
+                        ? 'bg-[#152815] text-white border-[#152815]'
                         : 'bg-white text-neutral-800 border-[#EAE5D9] hover:border-[#3a6b35]'
                     }`}
                   >
                     {size}
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
 
             {/* Quantity Stepper */}
             <div className="mt-4">
-              <span className="block text-sm font-semibold text-[#1D3F1E] mb-2">
+              <span className="block text-sm font-semibold text-[#152815] mb-2">
                 Quantity:
               </span>
               <div className="inline-flex items-center bg-white border border-[#EAE5D9] rounded-xl h-10">
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.9 }}
                   aria-label="Decrease quantity"
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="w-10 h-full flex items-center justify-center text-neutral-700 hover:text-[#1D3F1E] cursor-pointer"
+                  className="w-10 h-full flex items-center justify-center text-neutral-700 hover:text-[#152815] cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="w-10 text-center text-sm font-semibold text-[#1D3F1E] tabular-nums">
+                </motion.button>
+                <span className="w-10 text-center text-sm font-semibold text-[#152815] tabular-nums">
                   {quantity}
                 </span>
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.9 }}
                   aria-label="Increase quantity"
                   onClick={() => setQuantity((q) => Math.min(25, q + 1))}
-                  className="w-10 h-full flex items-center justify-center text-neutral-700 hover:text-[#1D3F1E] cursor-pointer"
+                  className="w-10 h-full flex items-center justify-center text-neutral-700 hover:text-[#152815] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                </button>
+                </motion.button>
               </div>
             </div>
 
             {/* Action Buttons */}
             <div className="mt-6 space-y-3 max-w-lg">
-              <button
+              <motion.button
                 type="button"
                 disabled={!inStock}
+                whileTap={{ scale: 0.985 }}
                 onClick={handleAdd}
-                className="w-full py-3.5 px-6 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed text-white font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full py-3.5 px-6 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed text-white font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
               >
                 <ShoppingCart className="w-4 h-4" />
                 <span>{inStock ? 'Add to Cart' : 'Out of Stock'}</span>
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 disabled={!inStock}
+                whileTap={{ scale: 0.985 }}
                 onClick={handleBuyNow}
-                className="w-full py-3.5 px-6 rounded-xl bg-white hover:bg-[#F6F3EA] disabled:bg-neutral-100 disabled:text-neutral-400 disabled:cursor-not-allowed text-[#1D3F1E] border border-[#EAE5D9] hover:border-[#CBB891] font-semibold text-sm sm:text-base transition-colors cursor-pointer"
+                className="w-full py-3.5 px-6 rounded-xl bg-white hover:bg-[#F6F3EA] disabled:bg-neutral-100 disabled:text-neutral-400 disabled:cursor-not-allowed text-[#152815] border border-[#EAE5D9] hover:border-[#CBB891] font-semibold text-sm sm:text-base transition-colors cursor-pointer"
               >
                 Buy Now
-              </button>
+              </motion.button>
             </div>
-          </div>
+          </motion.div>
         </div>
 
         {/* Unboxed Product Tabs */}
@@ -279,53 +329,74 @@ export const ProductDetailsPage: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`pb-3 text-sm font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                className={`relative pb-3 text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   activeTab === tab.id
-                    ? 'border-[#3a6b35] text-[#1D3F1E]'
-                    : 'border-transparent text-neutral-500 hover:text-[#1D3F1E]'
+                    ? 'text-[#1D3F1E]'
+                    : 'text-neutral-500 hover:text-[#1D3F1E]'
                 }`}
               >
                 {tab.label}
+                {activeTab === tab.id && (
+                  <motion.span
+                    layoutId="pdp-tab-underline"
+                    transition={SPRING_TACTILE}
+                    className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#3a6b35]"
+                  />
+                )}
               </button>
             ))}
           </div>
 
           <div className="pt-5">
-            {activeTab === 'description' && (
-              <div className="space-y-4 max-w-3xl">
-                <p className="text-sm sm:text-base text-neutral-700 leading-relaxed">
-                  {product.fullDescription}
-                </p>
-                <div>
-                  <h3 className="font-display text-sm font-bold text-[#1D3F1E] mb-1">
-                    Ingredients
-                  </h3>
-                  <p className="text-sm text-neutral-600 leading-relaxed">
-                    {product.ingredients}
+            <AnimatePresence mode="wait" initial={false}>
+              {activeTab === 'description' ? (
+                <motion.div
+                  key="pdp-tab-description"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                  className="space-y-4 max-w-3xl"
+                >
+                  <p className="text-sm sm:text-base text-neutral-700 leading-relaxed">
+                    {product.fullDescription}
                   </p>
-                </div>
-              </div>
-            )}
-
-            {activeTab === 'nutrition' && (
-              <div className="max-w-md">
-                <p className="text-xs text-neutral-500 mb-3">
-                  Approximate values per 100g serving
-                </p>
-                <table className="w-full text-sm">
-                  <tbody className="divide-y divide-[#EAE6DC]/70">
-                    {product.nutrition.map((row) => (
-                      <tr key={row.label}>
-                        <td className="py-2.5 text-neutral-700">{row.label}</td>
-                        <td className="py-2.5 text-right font-semibold text-[#1D3F1E] tabular-nums">
-                          {row.per100g}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-[#1D3F1E] mb-1">
+                      Ingredients
+                    </h3>
+                    <p className="text-sm text-neutral-600 leading-relaxed">
+                      {product.ingredients}
+                    </p>
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="pdp-tab-nutrition"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                  className="max-w-md"
+                >
+                  <p className="text-xs text-neutral-500 mb-3">
+                    Approximate values per 100g serving
+                  </p>
+                  <table className="w-full text-sm">
+                    <tbody className="divide-y divide-[#EAE6DC]/70">
+                      {product.nutrition.map((row) => (
+                        <tr key={row.label}>
+                          <td className="py-2.5 text-neutral-700">{row.label}</td>
+                          <td className="py-2.5 text-right font-semibold text-[#1D3F1E] tabular-nums">
+                            {row.per100g}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
 
@@ -337,18 +408,21 @@ export const ProductDetailsPage: React.FC = () => {
           onCloseWriteModal={() => setIsWriteReviewModalOpen(false)}
           writeReviewTrigger={
             canWriteReview ? (
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={() => setIsWriteReviewModalOpen(true)}
                 className="px-4 py-2.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <MessageSquarePlus className="w-4 h-4" />
                 <span>Write a Review</span>
-              </button>
+              </motion.button>
             ) : null
           }
         />
       </div>
+
+      <Footer />
     </div>
   );
 };

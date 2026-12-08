@@ -145,9 +145,19 @@ export function requestLoggingMiddleware(
 
   const startedAt = process.hrtime.bigint();
   res.on('finish', () => {
-    // Skip noisy health checks in routine logs unless unhealthy
-    if (req.path === '/healthz' && res.statusCode < 400) {
-      return;
+    // Skip noisy health checks and routine 2xx/3xx static/Vite dev module requests
+    if (res.statusCode < 400) {
+      if (req.path === '/healthz') {
+        return;
+      }
+      if (
+        req.path.startsWith('/src/') ||
+        req.path.startsWith('/@') ||
+        req.path.startsWith('/node_modules/') ||
+        req.path.startsWith('/assets/')
+      ) {
+        return;
+      }
     }
     const durationMs =
       Math.round((Number(process.hrtime.bigint() - startedAt) / 1_000_000) * 100) / 100;

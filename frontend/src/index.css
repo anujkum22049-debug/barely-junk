@@ -22,6 +22,8 @@
     background-color: #FBF9F4;
     color: #171717;
     scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1,
@@ -35,6 +37,10 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
 }
 
 @media print {
@@ -64,4 +70,3 @@
     display: none !important;
   }
 }
-

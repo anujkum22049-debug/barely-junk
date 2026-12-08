@@ -53,6 +53,8 @@ export interface Product {
   nutrition: NutritionRow[];
   variantStock?: Record<PackSize, number>;
   variantAvailability?: Record<PackSize, boolean>;
+  averageRating?: number;
+  reviewCount?: number;
 }
 
 export interface CartItem {

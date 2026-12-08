@@ -77,6 +77,14 @@ function sanitizeCachedProduct(raw: unknown): Product | null {
     nutrition: Array.isArray(candidate.nutrition) ? candidate.nutrition : [],
     variantStock: candidate.variantStock,
     variantAvailability: candidate.variantAvailability,
+    averageRating:
+      typeof candidate.averageRating === 'number' && Number.isFinite(candidate.averageRating)
+        ? Math.max(0, Math.min(5, candidate.averageRating))
+        : 0,
+    reviewCount:
+      typeof candidate.reviewCount === 'number' && Number.isFinite(candidate.reviewCount)
+        ? Math.max(0, Math.floor(candidate.reviewCount))
+        : 0,
   };
 }
 

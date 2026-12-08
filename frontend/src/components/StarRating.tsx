@@ -18,16 +18,17 @@ export const StarRatingDisplay: React.FC<StarDisplayProps> = ({
   size = 'sm',
 }) => {
   const iconClass = SIZE_CLASS[size];
-  const rounded = Math.round(rating * 2) / 2;
+  const hasRating = Number.isFinite(rating) && rating > 0;
+  const rounded = hasRating ? Math.round(rating * 2) / 2 : 0;
 
   return (
     <div
-      className="inline-flex items-center gap-0.5"
-      aria-label={`${rating.toFixed(1)} out of 5 stars`}
+      className="inline-flex items-center gap-0.5 shrink-0"
+      aria-label={hasRating ? `${rating.toFixed(1)} out of 5 stars` : 'No reviews yet'}
     >
       {[1, 2, 3, 4, 5].map((star) => {
-        const isFilled = rounded >= star;
-        const isHalf = !isFilled && rounded >= star - 0.5;
+        const isFilled = hasRating && rounded >= star;
+        const isHalf = hasRating && !isFilled && rounded >= star - 0.5;
 
         if (isHalf) {
           return (
@@ -37,6 +38,15 @@ export const StarRatingDisplay: React.FC<StarDisplayProps> = ({
                 <Star className={`${iconClass} text-[#D9822B] fill-[#D9822B]`} />
               </span>
             </span>
+          );
+        }
+
+        if (!hasRating) {
+          return (
+            <Star
+              key={star}
+              className={`${iconClass} text-[#C8BFA8] fill-transparent stroke-[1.75]`}
+            />
           );
         }
 

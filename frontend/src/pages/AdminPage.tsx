@@ -59,7 +59,10 @@ import {
   updateAdminStoreSettings,
 } from '../services/adminService';
 import { paiseToRupees, rupeesToPaise } from '../services/paymentService';
-import { formatReviewDate } from '../services/reviewService';
+import {
+  formatReviewDate,
+  invalidatePublicProductReviewsCache,
+} from '../services/reviewService';
 import {
   AdminAuditLogItem,
   AdminCustomerDetail,
@@ -1541,6 +1544,8 @@ export const AdminPage: React.FC = () => {
           item.id === reviewId ? { ...item, ...res.review } : item
         )
       );
+      invalidatePublicProductReviewsCache(res.review.productId);
+      void refreshCatalog({ forceDbCheck: true });
       void refreshMyReviews();
       void fetchAdminOverview().then((r) => setMetrics(r.metrics));
       refreshAuditTrail();

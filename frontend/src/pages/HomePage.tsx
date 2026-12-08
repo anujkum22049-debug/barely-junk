@@ -1,5 +1,8 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { motion } from 'motion/react';
 import { Footer } from '../components/Footer';
+import { EASE_OUT_EXPO } from '../components/MotionPrimitives';
 import { OfflineCatalogBanner } from '../components/OfflineIndicator';
 import { ProductCard } from '../components/ProductCard';
 import { useStore } from '../context/StoreContext';
@@ -49,14 +52,19 @@ export const HomePage: React.FC = () => {
       <h1 className="sr-only">
         Barely Junk — Roasted Makhana Chips, Wholesome Namkeen &amp; Guilt-Free Indian Snacks
       </h1>
-      {/* Compact Framed Hero Banner */}
+
+      {/* Section 1: Compact Framed Hero Banner + Clean Ingredient Strip */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5">
         <OfflineCatalogBanner />
-        <button
+        <motion.button
           type="button"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+          whileTap={{ scale: 0.995 }}
           onClick={() => navigate('shop', { category: 'All', search: '' })}
           aria-label="Shop Barely Junk snacks"
-          className="relative block w-full rounded-2xl overflow-hidden border border-[#EAE5D9] bg-[#F6F3EA] shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3a6b35]"
+          className="group relative block w-full rounded-2xl overflow-hidden border border-[#EAE5D9] bg-[#F6F3EA] shadow-[0_14px_34px_-22px_rgba(29,63,30,0.28)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3a6b35]"
         >
           {!bannerLoaded && (
             <div
@@ -75,57 +83,70 @@ export const HomePage: React.FC = () => {
             decoding="sync"
             fetchPriority="high"
             onLoad={() => setBannerLoaded(true)}
-            className={`w-full aspect-[8/3] sm:aspect-auto sm:h-[225px] md:h-[275px] lg:h-[320px] xl:h-[340px] object-cover object-[50%_62%] block transition-opacity duration-200 ${
+            className={`w-full aspect-[8/3] sm:aspect-auto sm:h-[225px] md:h-[275px] lg:h-[320px] xl:h-[340px] object-cover object-[50%_62%] block transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.018] ${
               bannerLoaded ? 'opacity-100' : 'opacity-0 absolute inset-0'
             }`}
           />
-        </button>
+        </motion.button>
       </section>
 
-      {/* Clean Blinkit-Style "All Products" Grid on Soft Light Off-White */}
+      {/* Section 2: All Products Catalog Grid */}
       <section>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-9">
           <div className="flex items-center justify-between gap-4 mb-5">
-            <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#1D3F1E] tracking-tight">
+            <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#152815] tracking-tight">
               All Products
             </h2>
 
             <button
               type="button"
               onClick={() => navigate('shop', { category: 'All', search: '' })}
-              className="text-xs sm:text-sm font-semibold text-[#318616] hover:text-[#1D3F1E] transition-colors whitespace-nowrap cursor-pointer"
+              className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#318616] hover:text-[#1D3F1E] transition-colors whitespace-nowrap cursor-pointer"
             >
-              Browse by category
+              <span>Browse by category</span>
+              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
             </button>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-4">
             {visibleProducts.map((product, index) => (
-              <ProductCard
+              <motion.div
                 key={product.id}
-                product={product}
-                buttonVariant="blinkit"
-                tone="warm"
-                priority={index < 6}
-              />
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.3,
+                  delay: Math.min(index, 11) * 0.025,
+                  ease: EASE_OUT_EXPO,
+                }}
+              >
+                <ProductCard
+                  product={product}
+                  buttonVariant="blinkit"
+                  tone="warm"
+                  priority={index < 6}
+                />
+              </motion.div>
             ))}
           </div>
 
           {remainingCount > 0 && (
-            <div className="mt-7 flex justify-center">
-              <button
+            <div className="mt-8 flex justify-center">
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={() => setVisibleCount((prev) => prev + PRODUCTS_PER_PAGE)}
                 className="px-6 py-2.5 rounded-xl bg-white hover:bg-[#eef4eb] border border-[#EAE5D9] hover:border-[#318616] text-xs sm:text-sm font-semibold text-[#1D3F1E] transition-colors cursor-pointer tabular-nums"
               >
                 Load More ({remainingCount} more)
-              </button>
+              </motion.button>
             </div>
           )}
         </div>
       </section>
 
-      <Footer tone="warm" />
+      {/* Section 3: Dark Editorial Footer */}
+      <Footer />
     </div>
   );
 };

@@ -420,6 +420,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const res = await apiRequest<{ products: Product[] }>('/api/products', {
           method: 'GET',
           skipAuthHeader: true,
+          headers: options?.forceDbCheck ? { 'Cache-Control': 'no-cache' } : undefined,
         });
         if (Array.isArray(res.products) && res.products.length > 0) {
           const hydrated = res.products.map(hydrateBackendProduct);
@@ -1546,6 +1547,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           comment: validation.sanitized.comment,
         });
         await refreshMyReviews();
+        void refreshCatalog({ forceDbCheck: true });
         showToast('Review updated and sent for moderation.');
         return {
           ok: true,

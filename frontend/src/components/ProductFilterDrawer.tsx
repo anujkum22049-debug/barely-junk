@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { PackSize } from '../types';
+import { SPRING_DRAWER } from './MotionPrimitives';
 
 interface ProductFilterDrawerProps {
   open: boolean;
@@ -44,8 +46,6 @@ export const ProductFilterDrawer: React.FC<ProductFilterDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  if (!open) return null;
-
   const toggleDraftPackSize = (size: PackSize) => {
     setDraftPackSizes((prev) =>
       prev.includes(size) ? prev.filter((item) => item !== size) : [...prev, size]
@@ -68,18 +68,30 @@ export const ProductFilterDrawer: React.FC<ProductFilterDrawerProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end md:items-stretch md:justify-end"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Filter snacks"
-    >
-      <div
-        className="fixed inset-0 bg-black/45 backdrop-blur-[1px]"
-        onClick={onClose}
-      />
+    <AnimatePresence>
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-end md:items-stretch md:justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Filter snacks"
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 bg-black/45 backdrop-blur-[1px]"
+            onClick={onClose}
+          />
 
-      <div className="relative z-10 w-full md:max-w-sm bg-white rounded-t-3xl md:rounded-none md:rounded-l-2xl max-h-[85vh] md:max-h-none md:h-full flex flex-col shadow-2xl">
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 24, scale: 0.99 }}
+            transition={SPRING_DRAWER}
+            className="relative z-10 w-full md:max-w-sm bg-white rounded-t-3xl md:rounded-none md:rounded-l-2xl max-h-[85vh] md:max-h-none md:h-full flex flex-col shadow-2xl"
+          >
         {/* Mobile Drag Handle */}
         <div className="md:hidden pt-3 pb-1 flex justify-center shrink-0">
           <span className="w-10 h-1 rounded-full bg-neutral-300" />
@@ -177,7 +189,9 @@ export const ProductFilterDrawer: React.FC<ProductFilterDrawerProps> = ({
             Apply Filters
           </button>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
   );
 };

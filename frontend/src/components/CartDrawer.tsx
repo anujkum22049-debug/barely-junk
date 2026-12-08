@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useStore } from '../context/StoreContext';
 import { CartContent } from './CartContent';
+import { SPRING_DRAWER } from './MotionPrimitives';
 
 export const CartDrawer: React.FC = () => {
   const { isCartDrawerOpen, closeCartDrawer } = useStore();
@@ -16,17 +18,34 @@ export const CartDrawer: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isCartDrawerOpen, closeCartDrawer]);
 
-  if (!isCartDrawerOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="My Cart">
-      <div
-        onClick={closeCartDrawer}
-        className="fixed inset-0 bg-black/45 backdrop-blur-xs transition-opacity"
-      />
-      <aside className="relative z-10 w-full max-w-md h-full bg-[#FBF9F4] shadow-2xl flex flex-col">
-        <CartContent mode="drawer" onClose={closeCartDrawer} />
-      </aside>
-    </div>
+    <AnimatePresence>
+      {isCartDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="My Cart"
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={closeCartDrawer}
+            className="fixed inset-0 bg-black/45 backdrop-blur-xs"
+          />
+          <motion.aside
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={SPRING_DRAWER}
+            className="relative z-10 w-full max-w-md h-full bg-[#FBF9F4] shadow-2xl flex flex-col"
+          >
+            <CartContent mode="drawer" onClose={closeCartDrawer} />
+          </motion.aside>
+        </div>
+      )}
+    </AnimatePresence>
   );
 };

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Loader2, Mail, ShieldCheck, User, WifiOff } from 'lucide-react';
-import { ProductImage } from '../components/ProductImage';
+import { ArrowLeft, CheckCircle2, Loader2, Mail, User, WifiOff } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { AnimatedBrandCrest, EASE_OUT_EXPO } from '../components/MotionPrimitives';
 import { useStore } from '../context/StoreContext';
-import { BRAND_IMAGES } from '../data/products';
 import { isValidEmail } from '../utils/address';
 
 export const AuthPage: React.FC = () => {
@@ -232,39 +232,18 @@ export const AuthPage: React.FC = () => {
     <div className="min-h-[calc(100vh-4rem)] flex items-center bg-gradient-to-br from-[#dce6d5] via-[#ebf0e3] to-[#f7f4ec] py-8 sm:py-12">
       <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Left Brand Column */}
-          <div className="md:col-span-5 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center gap-2.5 sm:gap-3">
-                <img
-                  src={BRAND_IMAGES.logo}
-                  alt="Barely Junk logo"
-                  decoding="async"
-                  className="w-12 h-12 sm:w-14 sm:h-14 lg:w-16 lg:h-16 object-contain mix-blend-multiply shrink-0"
-                />
-                <div className="font-display font-extrabold text-2xl sm:text-3xl lg:text-[38px] leading-none tracking-tight text-neutral-950 whitespace-nowrap">
-                  Barely Junk
-                </div>
-              </div>
-              <p className="mt-5 font-display text-2xl font-bold text-neutral-950 leading-snug">
-                Good Snacks.
-                <br />
-                Good Mood.
-              </p>
-            </div>
-
-            <div className="mt-8 rounded-2xl overflow-hidden aspect-[4/3] shadow-sm">
-              <ProductImage
-                src={BRAND_IMAGES.makhanaBowl}
-                alt="Bowl of roasted herb-seasoned makhana snacks"
-                loading="eager"
-                className="w-full h-full object-cover"
-              />
-            </div>
+          {/* Left Animated Brand Column */}
+          <div className="md:col-span-5 flex items-center justify-center">
+            <AnimatedBrandCrest />
           </div>
 
           {/* Right Auth Card */}
-          <div className="md:col-span-7 bg-white rounded-2xl border border-[#EAE5D9] shadow-sm p-7 sm:p-10 lg:p-12">
+          <motion.div
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+            className="md:col-span-7 bg-white rounded-2xl border border-[#EAE5D9] shadow-[0_20px_50px_-24px_rgba(29,63,30,0.18)] p-7 sm:p-10 lg:p-12"
+          >
             {/* Flow Header */}
             <div className="mb-6">
               <p className="text-xs font-semibold uppercase tracking-wider text-[#3a6b35] mb-1">
@@ -303,10 +282,11 @@ export const AuthPage: React.FC = () => {
             )}
 
             {/* Single-Click Continue with Google Button */}
-            <button
+            <motion.button
               type="button"
               disabled={busy || !isOnline}
               onClick={handleSingleClickGoogle}
+              whileTap={{ scale: 0.985 }}
               className="w-full py-3 px-4 rounded-xl bg-[#f4f7fe] hover:bg-[#e8effc] border border-[#d2e0fb] text-neutral-800 text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {googleLoading ? (
@@ -334,7 +314,7 @@ export const AuthPage: React.FC = () => {
               <span>
                 {googleLoading ? 'Connecting to Google...' : 'Continue with Google'}
               </span>
-            </button>
+            </motion.button>
 
             <div className="my-5 flex items-center gap-3">
               <div className="flex-1 h-px bg-neutral-200" />
@@ -352,8 +332,17 @@ export const AuthPage: React.FC = () => {
             )}
 
             {/* Email OTP Flow (Zero Phone OTP) */}
+            <AnimatePresence mode="wait" initial={false}>
             {otpStep === 'email' ? (
-              <form onSubmit={handleSendEmailOtp} className="space-y-4">
+              <motion.form
+                key="otp-email"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                onSubmit={handleSendEmailOtp}
+                className="space-y-4"
+              >
                 {authMode === 'signup' && (
                   <div>
                     <label
@@ -372,7 +361,7 @@ export const AuthPage: React.FC = () => {
                         placeholder="Enter your name"
                         autoComplete="name"
                         disabled={busy}
-                        className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35]"
+                        className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] transition-colors"
                       />
                     </div>
                   </div>
@@ -395,7 +384,7 @@ export const AuthPage: React.FC = () => {
                       placeholder="you@example.com"
                       autoComplete="email"
                       disabled={busy}
-                      className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35]"
+                      className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] transition-colors"
                     />
                   </div>
                 </div>
@@ -406,17 +395,26 @@ export const AuthPage: React.FC = () => {
                   </p>
                 )}
 
-                <button
+                <motion.button
                   type="submit"
                   disabled={busy || !isOnline}
+                  whileTap={{ scale: 0.985 }}
                   className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {sendingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>{sendingOtp ? 'Sending Code...' : 'Send Email OTP'}</span>
-                </button>
-              </form>
+                </motion.button>
+              </motion.form>
             ) : otpStep === 'complete-name' ? (
-              <form onSubmit={handleCompleteRegistration} className="space-y-4">
+              <motion.form
+                key="otp-complete-name"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                onSubmit={handleCompleteRegistration}
+                className="space-y-4"
+              >
                 <button
                   type="button"
                   disabled={busy}
@@ -451,7 +449,7 @@ export const AuthPage: React.FC = () => {
                       autoComplete="name"
                       autoFocus
                       disabled={busy}
-                      className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35]"
+                      className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] transition-colors"
                     />
                   </div>
                 </div>
@@ -462,17 +460,26 @@ export const AuthPage: React.FC = () => {
                   </p>
                 )}
 
-                <button
+                <motion.button
                   type="submit"
                   disabled={busy || !isOnline}
+                  whileTap={{ scale: 0.985 }}
                   className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {verifyingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>{verifyingOtp ? 'Creating Account...' : 'Complete Account Setup'}</span>
-                </button>
-              </form>
+                </motion.button>
+              </motion.form>
             ) : (
-              <form onSubmit={handleVerifyEmailOtp} className="space-y-4">
+              <motion.form
+                key="otp-verify"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                onSubmit={handleVerifyEmailOtp}
+                className="space-y-4"
+              >
                 <button
                   type="button"
                   disabled={busy}
@@ -505,7 +512,7 @@ export const AuthPage: React.FC = () => {
                     placeholder="000000"
                     autoFocus
                     disabled={busy}
-                    className="w-full px-4 py-2.5 text-center tracking-[0.45em] font-display text-lg font-bold bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] tabular-nums"
+                    className="w-full px-4 py-2.5 text-center tracking-[0.45em] font-display text-lg font-bold bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] tabular-nums transition-colors"
                   />
                   {devOtpPreview && (
                     <div className="mt-2.5 p-2.5 rounded-xl bg-[#FDF5E4] border border-[#EED9AF] text-xs text-[#7A4F0B] flex items-center justify-between gap-2">
@@ -523,9 +530,10 @@ export const AuthPage: React.FC = () => {
                   </p>
                 )}
 
-                <button
+                <motion.button
                   type="submit"
                   disabled={busy || !isOnline}
+                  whileTap={{ scale: 0.985 }}
                   className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {verifyingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -536,7 +544,7 @@ export const AuthPage: React.FC = () => {
                         ? 'Verify OTP & Create Account'
                         : 'Verify OTP & Sign In'}
                   </span>
-                </button>
+                </motion.button>
 
                 <div className="text-center">
                   <button
@@ -548,8 +556,9 @@ export const AuthPage: React.FC = () => {
                     Resend verification code
                   </button>
                 </div>
-              </form>
+              </motion.form>
             )}
+            </AnimatePresence>
 
             {/* Switch Between Sign In & Create Account */}
             <div className="mt-6 pt-5 border-t border-[#EAE6DC] text-center">
@@ -579,12 +588,7 @@ export const AuthPage: React.FC = () => {
                 </p>
               )}
             </div>
-
-            <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-neutral-500">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#3a6b35]" />
-              <span>Secured with signed HttpOnly sessions &amp; Firebase Auth</span>
-            </div>
-          </div>
+          </motion.div>
         </div>
       </div>
     </div>

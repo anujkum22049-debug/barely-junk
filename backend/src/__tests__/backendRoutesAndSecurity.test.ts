@@ -14,7 +14,10 @@ import {
   deriveRefundState,
   isVerifiedCapturedOnlinePayment,
 } from '../../../shared/paymentMath.ts';
-import { calculateProductReviewSummary } from '../../../shared/reviewLogic.ts';
+import {
+  aggregateApprovedReviewStatsByProduct,
+  calculateProductReviewSummary,
+} from '../../../shared/reviewLogic.ts';
 import {
   getAllowedOrigins,
   getSessionCookieOptions,
@@ -347,6 +350,18 @@ describe('Serializers, Payment Guards & Public Review Aggregation', () => {
     assert.equal(summary.totalReviews, 1);
     assert.equal(summary.averageRating, 5);
     assert.equal(summary.reviews.length, 1);
+  });
+
+  it('aggregates only Approved reviews per product for public catalog cards without fake defaults', () => {
+    const stats = aggregateApprovedReviewStatsByProduct([
+      { productId: 'bj-1', status: 'Approved', rating: 5 },
+      { productId: 'bj-1', status: 'Approved', rating: 4 },
+      { productId: 'bj-1', status: 'Pending', rating: 1 },
+      { productId: 'bj-2', status: 'Rejected', rating: 2 },
+    ]);
+
+    assert.deepEqual(stats['bj-1'], { averageRating: 4.5, reviewCount: 2 });
+    assert.equal(stats['bj-2'], undefined);
   });
 });
 

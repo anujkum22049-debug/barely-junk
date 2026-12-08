@@ -1,7 +1,9 @@
 import React, { Component, Suspense, useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { CartDrawer } from './components/CartDrawer';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { AnimatedBrandCrest } from './components/MotionPrimitives';
 import { Navbar } from './components/Navbar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ReviewReminderBanner } from './components/ReviewReminderBanner';
@@ -117,10 +119,11 @@ const PageFallback: React.FC = () => {
 
   return (
     <div
-      className="min-h-[60vh] flex items-center justify-center bg-[#FBF9F4]"
+      className="min-h-[calc(100vh-4rem)] flex items-center justify-center bg-gradient-to-br from-[#dce6d5] via-[#ebf0e3] to-[#f7f4ec] px-4 py-8"
       aria-busy="true"
+      aria-label="Loading Barely Junk"
     >
-      <div className="w-7 h-7 rounded-full border-2 border-[#EAE5D9] border-t-[#3a6b35] animate-spin" />
+      <AnimatedBrandCrest compact />
     </div>
   );
 };
@@ -181,33 +184,51 @@ const AppShell: React.FC = () => {
       <SeoHead />
       <Navbar />
       <main className="flex-1 pb-[calc(58px+env(safe-area-inset-bottom))] md:pb-0">
-        <Suspense fallback={<PageFallback />}>{renderPage()}</Suspense>
+        <Suspense fallback={<PageFallback />}>
+          <motion.div
+            key={currentPage}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+          >
+            {renderPage()}
+          </motion.div>
+        </Suspense>
       </main>
       <MobileBottomNav />
       <CartDrawer />
       <ReviewReminderBanner />
       <OfflineIndicator />
 
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-[calc(74px+env(safe-area-inset-bottom))] md:bottom-5 right-4 sm:right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl bg-[#1D3F1E] text-white text-xs sm:text-sm font-medium shadow-lg"
-        >
-          <CheckCircle2 className="w-4 h-4 text-[#7cd174] shrink-0" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      <AnimatePresence>
+        {toastMessage && (
+          <motion.div
+            key={toastMessage}
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 14, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+            className="fixed bottom-[calc(74px+env(safe-area-inset-bottom))] md:bottom-5 right-4 sm:right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl bg-[#1D3F1E] text-white text-xs sm:text-sm font-medium shadow-xl"
+          >
+            <CheckCircle2 className="w-4 h-4 text-[#7cd174] shrink-0" />
+            <span>{toastMessage}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
 
 export default function App() {
   return (
-    <AppErrorBoundary>
-      <StoreProvider>
-        <AppShell />
-      </StoreProvider>
-    </AppErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <AppErrorBoundary>
+        <StoreProvider>
+          <AppShell />
+        </StoreProvider>
+      </AppErrorBoundary>
+    </MotionConfig>
   );
 }

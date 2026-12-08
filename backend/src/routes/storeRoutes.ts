@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { calculateProductReviewSummary } from '../../../shared/reviewLogic.ts';
+import {
+  aggregateApprovedReviewStatsByProduct,
+  calculateProductReviewSummary,
+} from '../../../shared/reviewLogic.ts';
 import type { CartItem, PackSize } from '../../../shared/types.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
@@ -230,12 +233,18 @@ router.get('/store/settings', async (_req, res) => {
 router.get('/products', async (_req, res) => {
   try {
     const cols = await getCols();
-    const [productRows, variantRows] = await Promise.all([
+    const [productRows, variantRows, approvedReviewRows] = await Promise.all([
       cols.products
         .find({ isActive: true }, { projection: { _id: 0 } })
         .sort({ popularityScore: -1 })
         .toArray(),
       cols.productVariants.find({}, { projection: { _id: 0 } }).toArray(),
+      cols.reviews
+        .find(
+          { status: 'Approved' },
+          { projection: { _id: 0, productId: 1, userId: 1, rating: 1, status: 1 } }
+        )
+        .toArray(),
     ]);
 
     const variantsByProduct = new Map<string, typeof variantRows>();
@@ -245,11 +254,29 @@ router.get('/products', async (_req, res) => {
       variantsByProduct.set(v.productId, list);
     }
 
-    const serialized = productRows.map((p) =>
-      serializeProduct(p, variantsByProduct.get(p.id) ?? [])
-    );
+    let validApprovedReviews = approvedReviewRows;
+    if (approvedReviewRows.length > 0) {
+      const reviewerIds = Array.from(new Set(approvedReviewRows.map((r) => r.userId)));
+      const validUsers = await cols.users
+        .find({ id: { $in: reviewerIds } }, { projection: { _id: 0, id: 1 } })
+        .toArray();
+      const validUserSet = new Set(validUsers.map((u) => u.id));
+      validApprovedReviews = approvedReviewRows.filter((r) => validUserSet.has(r.userId));
+    }
 
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
+    const reviewStatsByProduct = aggregateApprovedReviewStatsByProduct(validApprovedReviews);
+
+    const serialized = productRows.map((p) => {
+      const base = serializeProduct(p, variantsByProduct.get(p.id) ?? []);
+      const stats = reviewStatsByProduct[p.id];
+      return {
+        ...base,
+        averageRating: stats?.averageRating ?? 0,
+        reviewCount: stats?.reviewCount ?? 0,
+      };
+    });
+
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     res.json({ products: serialized });
   } catch (error) {
     logError('store.products_fetch_failed', error);

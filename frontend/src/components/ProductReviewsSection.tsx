@@ -55,6 +55,10 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
     setLiveSummary(null);
   }, [product.id]);
 
+  const customerReview = isAuthenticated
+    ? getCustomerReviewForProduct(product.id)
+    : undefined;
+
   useEffect(() => {
     if (!isOnline || !isLiveReviewApiConfigured()) {
       setLoadingLiveReviews(false);
@@ -92,13 +96,10 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
       active = false;
       controller.abort();
     };
-  }, [isOnline, product.id]);
+  }, [isOnline, product.id, customerReview?.status, customerReview?.updatedAt]);
 
   const localSummary = getProductReviewSummary(product.id);
   const summary = liveSummary ?? localSummary;
-  const customerReview = isAuthenticated
-    ? getCustomerReviewForProduct(product.id)
-    : undefined;
   const hasCompletedPurchase =
     isEligibleToReview !== undefined
       ? isEligibleToReview

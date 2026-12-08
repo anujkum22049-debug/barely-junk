@@ -244,3 +244,37 @@ export function calculateProductReviewSummary(
     reviews: approvedReviews,
   };
 }
+
+export interface ProductReviewCounts {
+  averageRating: number;
+  reviewCount: number;
+}
+
+/**
+ * Aggregates public product review counts and average ratings per productId.
+ * Strictly counts reviews with status === 'Approved'; Pending/Rejected are excluded.
+ */
+export function aggregateApprovedReviewStatsByProduct(
+  reviews: Array<{ productId: string; status: string; rating: number }>
+): Record<string, ProductReviewCounts> {
+  const buckets = new Map<string, { sum: number; count: number }>();
+
+  for (const review of reviews) {
+    if (review.status !== 'Approved') continue;
+    const clamped = Math.min(5, Math.max(1, Math.round(review.rating)));
+    const bucket = buckets.get(review.productId) ?? { sum: 0, count: 0 };
+    bucket.sum += clamped;
+    bucket.count += 1;
+    buckets.set(review.productId, bucket);
+  }
+
+  const out: Record<string, ProductReviewCounts> = {};
+  for (const [productId, bucket] of buckets.entries()) {
+    out[productId] = {
+      averageRating:
+        bucket.count > 0 ? Math.round((bucket.sum / bucket.count) * 10) / 10 : 0,
+      reviewCount: bucket.count,
+    };
+  }
+  return out;
+}

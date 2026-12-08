@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Home, LayoutGrid, Package, RotateCcw } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useStore } from '../context/StoreContext';
 import { PageRoute } from '../types';
+import { SPRING_TACTILE } from './MotionPrimitives';
 
 const TOP_VISIBLE_OFFSET = 16;
 const SCROLL_DOWN_THRESHOLD = 12;
@@ -144,7 +146,9 @@ export const MobileBottomNav: React.FC = () => {
             }`}
           >
             {item.isActive && (
-              <span
+              <motion.span
+                layoutId="mobile-bottom-active-bar"
+                transition={SPRING_TACTILE}
                 aria-hidden="true"
                 className="absolute top-0 w-10 h-[3px] rounded-b-full bg-[#318616]"
               />
