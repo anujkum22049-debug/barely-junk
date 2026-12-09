@@ -313,7 +313,21 @@ export interface AdminLowStockAlert {
   isActive: boolean;
 }
 
+export interface AdminMonthlyRevenuePoint {
+  monthKey: string;
+  label: string;
+  revenueRupees: number;
+  grossRupees: number;
+  refundedRupees: number;
+  ordersCount: number;
+}
+
 export interface AdminOverviewMetrics {
+  totalVisitorsCount: number;
+  totalVisitsCount: number;
+  totalSalesCount: number;
+  totalUnitsSold: number;
+  pendingOrdersCount: number;
   totalRevenueRupees: number;
   netRevenueRupees: number;
   grossRevenueRupees: number;
@@ -321,6 +335,7 @@ export interface AdminOverviewMetrics {
   paidOrdersCount: number;
   totalOrdersCount: number;
   ordersByStatus: Record<OrderStatus, number>;
+  monthlyRevenues: AdminMonthlyRevenuePoint[];
   pendingReviewsCount: number;
   approvedReviewsCount: number;
   lowStockVariantsCount: number;

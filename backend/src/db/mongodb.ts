@@ -473,6 +473,16 @@ export async function ensureMongoIndexes(): Promise<void> {
           { retentionUntil: 1 },
           { name: 'idx_backup_records_retention_until' }
         ),
+
+        // 22. store_visits
+        cols.storeVisits.createIndex(
+          { visitorId: 1 },
+          { unique: true, name: 'idx_store_visits_visitor_unique' }
+        ),
+        cols.storeVisits.createIndex(
+          { lastVisitedAt: -1 },
+          { name: 'idx_store_visits_last_visited' }
+        ),
       ]);
     })().catch((err) => {
       indexesPromise = null;

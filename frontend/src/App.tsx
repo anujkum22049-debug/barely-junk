@@ -139,6 +139,31 @@ const AppShell: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isAuthenticated, user.role]);
 
+  useEffect(() => {
+    if (currentPage === 'admin') return;
+    try {
+      if (window.sessionStorage.getItem('bj_visit_recorded') === '1') return;
+      let visitorId = window.localStorage.getItem('bj_visitor_id') || '';
+      if (!/^[a-zA-Z0-9_-]{12,64}$/.test(visitorId)) {
+        visitorId =
+          typeof window.crypto?.randomUUID === 'function'
+            ? window.crypto.randomUUID()
+            : `bjv_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        window.localStorage.setItem('bj_visitor_id', visitorId);
+      }
+      window.sessionStorage.setItem('bj_visit_recorded', '1');
+      const path = window.location.pathname || '/';
+      void fetch('/api/store/visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visitorId, path }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      // Ignore storage access errors in restricted privacy contexts
+    }
+  }, [currentPage]);
+
   const renderPage = () => {
     switch (currentPage) {
       case 'home':

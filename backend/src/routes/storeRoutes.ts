@@ -42,6 +42,23 @@ const geocodeLimiter = createDbRateLimitMiddleware({
   keyGenerator: (req) => (req as AuthRequest).auth?.user?.id || req.ip || 'unknown',
 });
 
+const storeVisitLimiter = createDbRateLimitMiddleware({
+  prefix: 'store_visit',
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  code: 'RATE_LIMITED',
+  message: 'Too many visit telemetry requests.',
+  keyGenerator: (req) => req.ip || 'unknown',
+});
+
+const storeVisitSchema = z.object({
+  visitorId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{12,64}$/, 'Invalid visitor identifier.'),
+  path: z.string().trim().max(120).optional(),
+});
+
 function cleanIndianPincode(raw?: string): string {
   if (!raw) return '';
   const digits = raw.replace(/\D/g, '');
@@ -225,6 +242,53 @@ router.get('/store/settings', async (_req, res) => {
     res.status(500).json({
       code: 'STORE_SETTINGS_FETCH_ERROR',
       message: 'Unable to load store configuration.',
+    });
+  }
+});
+
+router.post('/store/visit', storeVisitLimiter, async (req, res) => {
+  const parsed = storeVisitSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      code: 'VALIDATION_ERROR',
+      message: parsed.error.issues[0]?.message || 'Invalid visit payload.',
+    });
+    return;
+  }
+
+  const rawPath = parsed.data.path || '/';
+  const safePath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  if (safePath.startsWith('/admin')) {
+    res.json({ ok: true, skipped: true });
+    return;
+  }
+
+  try {
+    const cols = await getCols();
+    const nowIso = new Date().toISOString();
+    await cols.storeVisits.updateOne(
+      { visitorId: parsed.data.visitorId },
+      {
+        $setOnInsert: {
+          visitorId: parsed.data.visitorId,
+          firstVisitedAt: nowIso,
+        },
+        $set: {
+          lastVisitedAt: nowIso,
+          lastPath: safePath,
+        },
+        $inc: {
+          visitCount: 1,
+        },
+      },
+      { upsert: true }
+    );
+    res.json({ ok: true });
+  } catch (error) {
+    logError('store.visit_track_failed', error);
+    res.status(500).json({
+      code: 'STORE_VISIT_TRACK_ERROR',
+      message: 'Unable to record store visit.',
     });
   }
 });

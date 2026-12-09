@@ -14,6 +14,7 @@ import type {
   AdminCustomerSummary,
   AdminInventoryVariantItem,
   AdminLowStockAlert,
+  AdminMonthlyRevenuePoint,
   AdminOverviewMetrics,
   AdminPaginationMeta,
   AdminRefundLogEntry,
@@ -209,6 +210,25 @@ export function buildCustomerDirectory(
     });
 }
 
+export function buildLast6MonthSlots(
+  referenceDate: Date = new Date()
+): Array<{ monthKey: string; label: string }> {
+  const slots: Array<{ monthKey: string; label: string }> = [];
+  const baseYear = referenceDate.getUTCFullYear();
+  const baseMonth = referenceDate.getUTCMonth();
+  for (let offset = 5; offset >= 0; offset -= 1) {
+    const d = new Date(Date.UTC(baseYear, baseMonth - offset, 1));
+    const monthKey = d.toISOString().slice(0, 7);
+    const label = d.toLocaleDateString('en-US', {
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    slots.push({ monthKey, label });
+  }
+  return slots;
+}
+
 export function computeAdminOverviewMetrics(input: {
   orders: Array<{
     id: string;
@@ -218,6 +238,7 @@ export function computeAdminOverviewMetrics(input: {
     paymentStatus: string;
     totalPaise: number;
     isTestOrder?: boolean;
+    createdAt?: string;
   }>;
   payments: Array<{
     orderId: string;
@@ -241,6 +262,10 @@ export function computeAdminOverviewMetrics(input: {
   }>;
   users: Array<{ role: string }>;
   lowStockThreshold: number;
+  totalVisitorsCount?: number;
+  totalVisitsCount?: number;
+  totalUnitsSold?: number;
+  referenceDate?: Date;
 }): AdminOverviewMetrics {
   const refundedByOrder = new Map<string, number>();
   for (const p of input.payments) {
@@ -260,6 +285,10 @@ export function computeAdminOverviewMetrics(input: {
   let totalRefundedPaise = 0;
   let paidOrdersCount = 0;
   let shortageOrdersCount = 0;
+  const monthBuckets = new Map<
+    string,
+    { grossPaise: number; refundedPaise: number; netPaise: number; ordersCount: number }
+  >();
 
   for (const o of input.orders) {
     if (
@@ -279,6 +308,19 @@ export function computeAdminOverviewMetrics(input: {
     }
 
     const refundedPaise = Math.min(o.totalPaise, refundedByOrder.get(o.id) ?? 0);
+    const monthKey =
+      typeof o.createdAt === 'string' && /^\d{4}-\d{2}/.test(o.createdAt)
+        ? o.createdAt.slice(0, 7)
+        : '';
+    const monthEntry = monthKey
+      ? monthBuckets.get(monthKey) ?? {
+          grossPaise: 0,
+          refundedPaise: 0,
+          netPaise: 0,
+          ordersCount: 0,
+        }
+      : null;
+
     if (
       !isTestOrder &&
       (o.paymentStatus === 'Paid' ||
@@ -287,15 +329,42 @@ export function computeAdminOverviewMetrics(input: {
     ) {
       grossRevenuePaise += Math.max(0, o.totalPaise);
       totalRefundedPaise += refundedPaise;
+      if (monthEntry) {
+        monthEntry.grossPaise += Math.max(0, o.totalPaise);
+        monthEntry.refundedPaise += refundedPaise;
+      }
     }
     if (
       !isTestOrder &&
       (o.paymentStatus === 'Paid' || o.paymentStatus === 'Partially Refunded')
     ) {
-      netRevenuePaise += Math.max(0, o.totalPaise - refundedPaise);
+      const netLine = Math.max(0, o.totalPaise - refundedPaise);
+      netRevenuePaise += netLine;
       paidOrdersCount += 1;
+      if (monthEntry) {
+        monthEntry.netPaise += netLine;
+        monthEntry.ordersCount += 1;
+      }
+    }
+
+    if (monthKey && monthEntry) {
+      monthBuckets.set(monthKey, monthEntry);
     }
   }
+
+  const monthlyRevenues: AdminMonthlyRevenuePoint[] = buildLast6MonthSlots(input.referenceDate).map(
+    (slot) => {
+      const bucket = monthBuckets.get(slot.monthKey);
+      return {
+        monthKey: slot.monthKey,
+        label: slot.label,
+        revenueRupees: paiseToRupees(bucket?.netPaise ?? 0),
+        grossRupees: paiseToRupees(bucket?.grossPaise ?? 0),
+        refundedRupees: paiseToRupees(bucket?.refundedPaise ?? 0),
+        ordersCount: bucket?.ordersCount ?? 0,
+      };
+    }
+  );
 
   let pendingReviewsCount = 0;
   let approvedReviewsCount = 0;
@@ -348,8 +417,15 @@ export function computeAdminOverviewMetrics(input: {
   }).length;
 
   const netRupees = paiseToRupees(netRevenuePaise);
+  const pendingOrdersCount =
+    ordersByStatus['Order Placed'] + ordersByStatus.Processing + ordersByStatus.Dispatched;
 
   return {
+    totalVisitorsCount: Math.max(0, Math.floor(input.totalVisitorsCount ?? 0)),
+    totalVisitsCount: Math.max(0, Math.floor(input.totalVisitsCount ?? 0)),
+    totalSalesCount: paidOrdersCount,
+    totalUnitsSold: Math.max(0, Math.floor(input.totalUnitsSold ?? 0)),
+    pendingOrdersCount,
     totalRevenueRupees: netRupees,
     netRevenueRupees: netRupees,
     grossRevenueRupees: paiseToRupees(grossRevenuePaise),
@@ -357,6 +433,7 @@ export function computeAdminOverviewMetrics(input: {
     paidOrdersCount,
     totalOrdersCount: input.orders.length,
     ordersByStatus,
+    monthlyRevenues,
     pendingReviewsCount,
     approvedReviewsCount,
     lowStockVariantsCount,
@@ -410,6 +487,7 @@ export function computeAdminOverviewFromAggregates(input: {
     inventoryStatus: string | null;
     paymentStatus: string;
     isTestOrder?: boolean;
+    monthKey?: string;
     count: number;
     totalPaise: number | string;
     refundedPaise: number | string;
@@ -432,6 +510,10 @@ export function computeAdminOverviewFromAggregates(input: {
     isAvailable: boolean;
   }>;
   lowStockThreshold: number;
+  totalVisitorsCount?: number;
+  totalVisitsCount?: number;
+  totalUnitsSold?: number;
+  referenceDate?: Date;
 }): AdminOverviewMetrics {
   const ordersByStatus: Record<OrderStatus, number> = {
     'Order Placed': 0,
@@ -447,6 +529,10 @@ export function computeAdminOverviewFromAggregates(input: {
   let totalRefundedPaise = 0;
   let paidOrdersCount = 0;
   let shortageOrdersCount = 0;
+  const monthBuckets = new Map<
+    string,
+    { grossPaise: number; refundedPaise: number; netPaise: number; ordersCount: number }
+  >();
 
   for (const row of input.orderAggregates) {
     const cnt = Math.max(0, Number(row.count || 0));
@@ -469,6 +555,19 @@ export function computeAdminOverviewFromAggregates(input: {
       shortageOrdersCount += cnt;
     }
 
+    const monthKey =
+      typeof row.monthKey === 'string' && /^\d{4}-\d{2}$/.test(row.monthKey)
+        ? row.monthKey
+        : '';
+    const monthEntry = monthKey
+      ? monthBuckets.get(monthKey) ?? {
+          grossPaise: 0,
+          refundedPaise: 0,
+          netPaise: 0,
+          ordersCount: 0,
+        }
+      : null;
+
     if (
       !isTestOrder &&
       (row.paymentStatus === 'Paid' ||
@@ -477,15 +576,42 @@ export function computeAdminOverviewFromAggregates(input: {
     ) {
       grossRevenuePaise += sumTotal;
       totalRefundedPaise += sumRefunded;
+      if (monthEntry) {
+        monthEntry.grossPaise += sumTotal;
+        monthEntry.refundedPaise += sumRefunded;
+      }
     }
     if (
       !isTestOrder &&
       (row.paymentStatus === 'Paid' || row.paymentStatus === 'Partially Refunded')
     ) {
-      netRevenuePaise += Math.max(0, sumTotal - sumRefunded);
+      const netLine = Math.max(0, sumTotal - sumRefunded);
+      netRevenuePaise += netLine;
       paidOrdersCount += cnt;
+      if (monthEntry) {
+        monthEntry.netPaise += netLine;
+        monthEntry.ordersCount += cnt;
+      }
+    }
+
+    if (monthKey && monthEntry) {
+      monthBuckets.set(monthKey, monthEntry);
     }
   }
+
+  const monthlyRevenues: AdminMonthlyRevenuePoint[] = buildLast6MonthSlots(input.referenceDate).map(
+    (slot) => {
+      const bucket = monthBuckets.get(slot.monthKey);
+      return {
+        monthKey: slot.monthKey,
+        label: slot.label,
+        revenueRupees: paiseToRupees(bucket?.netPaise ?? 0),
+        grossRupees: paiseToRupees(bucket?.grossPaise ?? 0),
+        refundedRupees: paiseToRupees(bucket?.refundedPaise ?? 0),
+        ordersCount: bucket?.ordersCount ?? 0,
+      };
+    }
+  );
 
   let pendingReviewsCount = 0;
   let approvedReviewsCount = 0;
@@ -546,8 +672,15 @@ export function computeAdminOverviewFromAggregates(input: {
   }).length;
 
   const netRupees = paiseToRupees(netRevenuePaise);
+  const pendingOrdersCount =
+    ordersByStatus['Order Placed'] + ordersByStatus.Processing + ordersByStatus.Dispatched;
 
   return {
+    totalVisitorsCount: Math.max(0, Math.floor(input.totalVisitorsCount ?? 0)),
+    totalVisitsCount: Math.max(0, Math.floor(input.totalVisitsCount ?? 0)),
+    totalSalesCount: paidOrdersCount,
+    totalUnitsSold: Math.max(0, Math.floor(input.totalUnitsSold ?? 0)),
+    pendingOrdersCount,
     totalRevenueRupees: netRupees,
     netRevenueRupees: netRupees,
     grossRevenueRupees: paiseToRupees(grossRevenuePaise),
@@ -555,6 +688,7 @@ export function computeAdminOverviewFromAggregates(input: {
     paidOrdersCount,
     totalOrdersCount,
     ordersByStatus,
+    monthlyRevenues,
     pendingReviewsCount,
     approvedReviewsCount,
     lowStockVariantsCount,
@@ -1050,6 +1184,8 @@ router.get('/overview', async (_req, res, next) => {
       rawOrderAggs,
       rawReviewCounts,
       rawUserCounts,
+      rawVisitStats,
+      rawUnitsSold,
       allProducts,
       allVariants,
       activeSettings,
@@ -1061,6 +1197,7 @@ router.get('/overview', async (_req, res, next) => {
             inventoryStatus: string | null;
             paymentStatus: string;
             isTestOrder: boolean;
+            monthKey: string;
           };
           count: number;
           totalPaise: number;
@@ -1088,6 +1225,9 @@ router.get('/overview', async (_req, res, next) => {
                 inventoryStatus: '$inventoryStatus',
                 paymentStatus: '$paymentStatus',
                 isTestOrder: { $eq: [{ $ifNull: ['$isTestOrder', false] }, true] },
+                monthKey: {
+                  $substrBytes: [{ $ifNull: ['$createdAt', ''] }, 0, 7],
+                },
               },
               count: { $sum: 1 },
               totalPaise: { $sum: '$totalPaise' },
@@ -1110,6 +1250,44 @@ router.get('/overview', async (_req, res, next) => {
           { $group: { _id: '$role', count: { $sum: 1 } } },
         ])
         .toArray(),
+      cols.storeVisits
+        .aggregate<{ totalVisitors: number; totalVisits: number }>([
+          {
+            $group: {
+              _id: null,
+              totalVisitors: { $sum: 1 },
+              totalVisits: { $sum: { $ifNull: ['$visitCount', 1] } },
+            },
+          },
+        ])
+        .toArray()
+        .catch(() => []),
+      cols.orders
+        .aggregate<{ unitsSold: number }>([
+          {
+            $match: {
+              isTestOrder: { $ne: true },
+              paymentStatus: { $in: ['Paid', 'Partially Refunded'] },
+            },
+          },
+          {
+            $lookup: {
+              from: 'order_items',
+              localField: 'id',
+              foreignField: 'orderId',
+              as: 'items',
+            },
+          },
+          { $unwind: '$items' },
+          {
+            $group: {
+              _id: null,
+              unitsSold: { $sum: { $max: [0, '$items.quantity'] } },
+            },
+          },
+        ])
+        .toArray()
+        .catch(() => []),
       cols.products
         .find(
           {},
@@ -1149,6 +1327,7 @@ router.get('/overview', async (_req, res, next) => {
       inventoryStatus: row._id.inventoryStatus ?? null,
       paymentStatus: row._id.paymentStatus,
       isTestOrder: Boolean(row._id.isTestOrder),
+      monthKey: row._id.monthKey ?? '',
       count: row.count,
       totalPaise: row.totalPaise,
       refundedPaise: row.refundedPaise,
@@ -1164,6 +1343,10 @@ router.get('/overview', async (_req, res, next) => {
       count: u.count,
     }));
 
+    const totalVisitorsCount = Number(rawVisitStats[0]?.totalVisitors ?? 0);
+    const totalVisitsCount = Number(rawVisitStats[0]?.totalVisits ?? 0);
+    const totalUnitsSold = Number(rawUnitsSold[0]?.unitsSold ?? 0);
+
     const metrics = computeAdminOverviewFromAggregates({
       orderAggregates,
       reviewCounts,
@@ -1171,6 +1354,9 @@ router.get('/overview', async (_req, res, next) => {
       products: allProducts,
       variants: allVariants,
       lowStockThreshold: activeSettings.settings.lowStockThreshold,
+      totalVisitorsCount,
+      totalVisitsCount,
+      totalUnitsSold,
     });
 
     res.json({ metrics });

@@ -31,9 +31,9 @@ afterEach(() => {
 });
 
 describe('MongoDB Atlas Configuration, Collections & Standalone API Separation', () => {
-  it('defines all 21 collections explicitly for Barely Junk commerce & maintenance', () => {
+  it('defines all 22 collections explicitly for Barely Junk commerce & maintenance', () => {
     const names = Object.values(COLLECTION_NAMES);
-    assert.equal(names.length, 21);
+    assert.equal(names.length, 22);
     for (const expected of [
       'users',
       'sessions',
@@ -56,6 +56,7 @@ describe('MongoDB Atlas Configuration, Collections & Standalone API Separation',
       'system_storage_snapshots',
       'system_alerts',
       'backup_records',
+      'store_visits',
     ]) {
       assert.ok(names.includes(expected as never), `Expected collection ${expected}`);
     }

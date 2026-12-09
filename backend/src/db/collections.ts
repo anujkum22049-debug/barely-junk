@@ -22,6 +22,7 @@ export const COLLECTION_NAMES = {
   systemStorageSnapshots: 'system_storage_snapshots',
   systemAlerts: 'system_alerts',
   backupRecords: 'backup_records',
+  storeVisits: 'store_visits',
 } as const;
 
 export interface UserDoc {
@@ -336,6 +337,14 @@ export interface BackupRecordDoc {
   verifiedAt: string | null;
 }
 
+export interface StoreVisitDoc {
+  visitorId: string;
+  firstVisitedAt: string;
+  lastVisitedAt: string;
+  visitCount: number;
+  lastPath: string;
+}
+
 export interface MongoCollections {
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
@@ -358,6 +367,7 @@ export interface MongoCollections {
   systemStorageSnapshots: Collection<SystemStorageSnapshotDoc>;
   systemAlerts: Collection<SystemAlertDoc>;
   backupRecords: Collection<BackupRecordDoc>;
+  storeVisits: Collection<StoreVisitDoc>;
 }
 
 export function getMongoCollections(db: Db): MongoCollections {
@@ -385,5 +395,6 @@ export function getMongoCollections(db: Db): MongoCollections {
     ),
     systemAlerts: db.collection<SystemAlertDoc>(COLLECTION_NAMES.systemAlerts),
     backupRecords: db.collection<BackupRecordDoc>(COLLECTION_NAMES.backupRecords),
+    storeVisits: db.collection<StoreVisitDoc>(COLLECTION_NAMES.storeVisits),
   };
 }

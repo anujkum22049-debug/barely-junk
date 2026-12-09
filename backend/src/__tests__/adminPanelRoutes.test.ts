@@ -9,6 +9,7 @@ import {
   buildCustomerDirectory,
   buildRefundOrderSummaries,
   cancelAdminOrderWithGuard,
+  computeAdminOverviewFromAggregates,
   computeAdminOverviewMetrics,
   createAdminProductSchema,
   deleteAdminProductWithGuard,
@@ -444,6 +445,109 @@ describe('Final Admin Panel — Overview Metrics & Low-Stock Alerts', () => {
       metrics.lowStockAlerts.map((a) => `${a.variantId}:${a.stockCount}`),
       ['v_2:0', 'v_1:5']
     );
+    assert.equal(metrics.pendingOrdersCount, 3);
+    assert.equal(metrics.totalSalesCount, 2);
+  });
+
+  it('computes visitors, sales, pending orders, and 6-month monthlyRevenues excluding test orders', () => {
+    const refDate = new Date('2026-12-09T12:00:00.000Z');
+    const metrics = computeAdminOverviewMetrics({
+      orders: [
+        {
+          id: 'ord_nov',
+          status: 'Completed',
+          paymentMethod: 'Online Payment',
+          paymentStatus: 'Paid',
+          totalPaise: 50000,
+          createdAt: '2026-11-15T10:00:00.000Z',
+        },
+        {
+          id: 'ord_dec_real',
+          status: 'Order Placed',
+          paymentMethod: 'Online Payment',
+          paymentStatus: 'Paid',
+          totalPaise: 37800,
+          createdAt: '2026-12-05T10:00:00.000Z',
+        },
+        {
+          id: 'ord_dec_test',
+          status: 'Completed',
+          paymentMethod: 'Online Payment',
+          paymentStatus: 'NOT CHARGED',
+          isTestOrder: true,
+          totalPaise: 99900,
+          createdAt: '2026-12-09T10:00:00.000Z',
+        },
+      ],
+      payments: [],
+      reviews: [],
+      products: [],
+      variants: [],
+      users: [{ role: 'customer' }],
+      lowStockThreshold: 10,
+      totalVisitorsCount: 42,
+      totalVisitsCount: 68,
+      totalUnitsSold: 5,
+      referenceDate: refDate,
+    });
+
+    assert.equal(metrics.totalVisitorsCount, 42);
+    assert.equal(metrics.totalVisitsCount, 68);
+    assert.equal(metrics.totalSalesCount, 2);
+    assert.equal(metrics.totalUnitsSold, 5);
+    assert.equal(metrics.totalOrdersCount, 3);
+    assert.equal(metrics.pendingOrdersCount, 1);
+    assert.equal(metrics.netRevenueRupees, 878);
+    assert.equal(metrics.monthlyRevenues.length, 6);
+    assert.equal(metrics.monthlyRevenues[0].monthKey, '2026-07');
+    assert.equal(metrics.monthlyRevenues[4].monthKey, '2026-11');
+    assert.equal(metrics.monthlyRevenues[4].revenueRupees, 500);
+    assert.equal(metrics.monthlyRevenues[4].ordersCount, 1);
+    assert.equal(metrics.monthlyRevenues[5].monthKey, '2026-12');
+    assert.equal(metrics.monthlyRevenues[5].revenueRupees, 378);
+    assert.equal(metrics.monthlyRevenues[5].ordersCount, 1);
+
+    const aggMetrics = computeAdminOverviewFromAggregates({
+      orderAggregates: [
+        {
+          status: 'Processing',
+          inventoryStatus: 'reserved',
+          paymentStatus: 'Paid',
+          isTestOrder: false,
+          monthKey: '2026-12',
+          count: 2,
+          totalPaise: 70000,
+          refundedPaise: 10000,
+        },
+        {
+          status: 'Order Placed',
+          inventoryStatus: 'not_deducted',
+          paymentStatus: 'NOT CHARGED',
+          isTestOrder: true,
+          monthKey: '2026-12',
+          count: 1,
+          totalPaise: 37800,
+          refundedPaise: 0,
+        },
+      ],
+      reviewCounts: [],
+      userCounts: [{ role: 'customer', count: 3 }],
+      products: [],
+      variants: [],
+      lowStockThreshold: 10,
+      totalVisitorsCount: 19,
+      totalVisitsCount: 25,
+      totalUnitsSold: 4,
+      referenceDate: refDate,
+    });
+
+    assert.equal(aggMetrics.totalVisitorsCount, 19);
+    assert.equal(aggMetrics.totalSalesCount, 2);
+    assert.equal(aggMetrics.pendingOrdersCount, 3);
+    assert.equal(aggMetrics.monthlyRevenues[5].revenueRupees, 600);
+    assert.equal(aggMetrics.monthlyRevenues[5].grossRupees, 700);
+    assert.equal(aggMetrics.monthlyRevenues[5].refundedRupees, 100);
+    assert.equal(aggMetrics.monthlyRevenues[5].ordersCount, 2);
   });
 });
 

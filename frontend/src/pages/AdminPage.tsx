@@ -1729,117 +1729,349 @@ export const AdminPage: React.FC = () => {
             )}
 
             {/* OVERVIEW MODULE */}
-            {activeTab === 'overview' && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                  <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5">
-                    <p className="text-xs font-semibold text-neutral-500">Net Collected Revenue</p>
-                    <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
-                      ₹{metrics?.netRevenueRupees ?? metrics?.totalRevenueRupees ?? 0}
-                    </p>
-                    <p className="mt-1 text-xs text-neutral-500 tabular-nums">
-                      Gross ₹{metrics?.grossRevenueRupees ?? 0} · Refunded ₹
-                      {metrics?.totalRefundedRupees ?? 0}
-                    </p>
-                  </div>
+            {activeTab === 'overview' && (() => {
+              const placedCount = metrics?.ordersByStatus['Order Placed'] ?? 0;
+              const processingCount = metrics?.ordersByStatus.Processing ?? 0;
+              const dispatchedCount = metrics?.ordersByStatus.Dispatched ?? 0;
+              const completedCount = metrics?.ordersByStatus.Completed ?? 0;
+              const cancelledCount = metrics?.ordersByStatus.Cancelled ?? 0;
+              const pendingOrdersCount =
+                metrics?.pendingOrdersCount ??
+                placedCount + processingCount + dispatchedCount;
+              const monthlyPoints = metrics?.monthlyRevenues ?? [];
+              const maxMonthlyRevenue = Math.max(
+                1,
+                ...monthlyPoints.map((m) => m.revenueRupees)
+              );
+              const currentMonthPoint = monthlyPoints[monthlyPoints.length - 1];
 
-                  <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5">
-                    <p className="text-xs font-semibold text-neutral-500">Settled Paid Orders</p>
-                    <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
-                      {metrics?.paidOrdersCount ?? 0}
-                    </p>
-                    <p className="mt-1 text-xs text-neutral-500 tabular-nums">
-                      {metrics?.shortageOrdersCount ?? 0} stock shortages · Prepaid Razorpay
-                    </p>
-                  </div>
-
-                  <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5">
-                    <p className="text-xs font-semibold text-neutral-500">Total Orders</p>
-                    <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
-                      {metrics?.totalOrdersCount ?? 0}
-                    </p>
-                    <p className="mt-1 text-xs text-neutral-500 tabular-nums leading-relaxed">
-                      {metrics?.ordersByStatus['Order Placed'] ?? 0} placed ·{' '}
-                      {metrics?.ordersByStatus.Processing ?? 0} processing ·{' '}
-                      {metrics?.ordersByStatus.Dispatched ?? 0} dispatched ·{' '}
-                      {metrics?.ordersByStatus.Completed ?? 0} completed ·{' '}
-                      {metrics?.ordersByStatus.Cancelled ?? 0} cancelled
-                    </p>
-                  </div>
-
-                  <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5">
-                    <p className="text-xs font-semibold text-neutral-500">
-                      Customers &amp; Ratings
-                    </p>
-                    <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
-                      {metrics?.totalCustomersCount ?? 0}
-                    </p>
-                    <p className="mt-1 text-xs text-neutral-500 tabular-nums">
-                      {metrics?.approvedReviewsCount ?? 0} live star ratings
-                    </p>
-                  </div>
-                </div>
-
-                {(metrics?.shortageOrdersCount ?? 0) > 0 && (
-                  <div className="rounded-2xl bg-[#FDF5E4] border border-[#EED9AF] p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-start gap-2.5 text-xs sm:text-sm text-[#7A4F0B]">
-                      <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-bold">
-                          {metrics!.shortageOrdersCount} Paid Order
-                          {metrics!.shortageOrdersCount === 1 ? '' : 's'} with Inventory Shortage
-                        </p>
-                        <p className="text-xs mt-0.5">
-                          Late online payment succeeded after stock reservation expired. Allocate stock or refund the customer before dispatch.
-                        </p>
-                      </div>
+              return (
+                <div className="space-y-5">
+                  {/* 5 Core Overview KPIs */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
+                    <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5">
+                      <p className="text-xs font-semibold text-neutral-500">Total Visitors</p>
+                      <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
+                        {(metrics?.totalVisitorsCount ?? 0).toLocaleString('en-IN')}
+                      </p>
+                      <p className="mt-1 text-xs text-neutral-500 tabular-nums">
+                        {(metrics?.totalVisitsCount ?? 0).toLocaleString('en-IN')} storefront visits
+                      </p>
                     </div>
+
+                    <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5">
+                      <p className="text-xs font-semibold text-neutral-500">Total Sales</p>
+                      <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
+                        {(metrics?.totalSalesCount ?? metrics?.paidOrdersCount ?? 0).toLocaleString(
+                          'en-IN'
+                        )}
+                      </p>
+                      <p className="mt-1 text-xs text-neutral-500 tabular-nums">
+                        {(metrics?.totalUnitsSold ?? 0).toLocaleString('en-IN')} units · Settled paid
+                      </p>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5">
+                      <p className="text-xs font-semibold text-neutral-500">Total Orders</p>
+                      <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
+                        {(metrics?.totalOrdersCount ?? 0).toLocaleString('en-IN')}
+                      </p>
+                      <p className="mt-1 text-xs text-neutral-500 tabular-nums">
+                        {completedCount} completed · {cancelledCount} cancelled
+                      </p>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => {
-                        setOrderFilter('Shortages');
+                        setOrderFilter(placedCount > 0 ? 'Order Placed' : 'All');
+                        setOrdersPage(1);
                         setActiveTab('orders');
                       }}
-                      className="px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer"
+                      className="text-left bg-white hover:border-[#3a6b35] rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 transition-colors cursor-pointer"
                     >
-                      Resolve Shortages
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-neutral-500">Pending Orders</p>
+                        <span className="text-[11px] font-semibold text-[#3a6b35]">
+                          View
+                        </span>
+                      </div>
+                      <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
+                        {pendingOrdersCount.toLocaleString('en-IN')}
+                      </p>
+                      <p className="mt-1 text-xs text-neutral-500 tabular-nums">
+                        {placedCount} placed · {processingCount} processing · {dispatchedCount}{' '}
+                        dispatched
+                      </p>
                     </button>
-                  </div>
-                )}
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  {/* Low-Stock & Out-of-Stock Alerts */}
-                  <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h2 className="font-display text-base font-bold text-[#1D3F1E]">
-                          Low &amp; Out-of-Stock Alerts
-                        </h2>
-                        <p className="text-xs text-neutral-500">
-                          {metrics?.outOfStockVariantsCount ?? 0} out of stock ·{' '}
-                          {metrics?.lowStockVariantsCount ?? 0} at or below{' '}
-                          {metrics?.lowStockThreshold ?? lowStockThreshold} units
-                        </p>
+                    <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 sm:col-span-2 lg:col-span-1">
+                      <p className="text-xs font-semibold text-neutral-500">Total Revenue</p>
+                      <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
+                        ₹{(metrics?.netRevenueRupees ?? metrics?.totalRevenueRupees ?? 0).toLocaleString(
+                          'en-IN'
+                        )}
+                      </p>
+                      <p className="mt-1 text-xs text-neutral-500 tabular-nums">
+                        Gross ₹{(metrics?.grossRevenueRupees ?? 0).toLocaleString('en-IN')} · Refunded
+                        ₹{(metrics?.totalRefundedRupees ?? 0).toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                  </div>
+
+                  {(metrics?.shortageOrdersCount ?? 0) > 0 && (
+                    <div className="rounded-2xl bg-[#FDF5E4] border border-[#EED9AF] p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-2.5 text-xs sm:text-sm text-[#7A4F0B]">
+                        <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold">
+                            {metrics!.shortageOrdersCount} Paid Order
+                            {metrics!.shortageOrdersCount === 1 ? '' : 's'} with Inventory Shortage
+                          </p>
+                          <p className="text-xs mt-0.5">
+                            Late online payment succeeded after stock reservation expired. Allocate
+                            stock or refund the customer before dispatch.
+                          </p>
+                        </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => {
-                          setInventoryFilter('LowStock');
-                          setActiveTab('inventory');
+                          setOrderFilter('Shortages');
+                          setOrdersPage(1);
+                          setActiveTab('orders');
                         }}
-                        className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer"
+                        className="px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer"
                       >
-                        Manage Inventory
+                        Resolve Shortages
                       </button>
                     </div>
+                  )}
 
-                    {(metrics?.lowStockAlerts ?? []).length === 0 ? (
-                      <p className="text-xs text-neutral-600 py-3">
-                        All enabled product variants are comfortably stocked.
-                      </p>
-                    ) : (
-                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                        {metrics!.lowStockAlerts.slice(0, 8).map((alert) => (
+                  {/* Monthly Revenues + Recent / Latest Orders */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                    {/* Monthly Revenues */}
+                    <div className="lg:col-span-7 bg-white rounded-2xl border border-[#EAE5D9] p-5 flex flex-col justify-between gap-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h2 className="font-display text-base font-bold text-[#1D3F1E]">
+                            Monthly Revenues
+                          </h2>
+                          <p className="text-xs text-neutral-500">
+                            Net collected revenue for the last 6 months (excludes test orders)
+                          </p>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <p className="text-[11px] font-semibold text-neutral-500">
+                            {currentMonthPoint ? currentMonthPoint.label : 'This Month'}
+                          </p>
+                          <p className="font-display text-base font-extrabold text-[#1D3F1E]">
+                            ₹{(currentMonthPoint?.revenueRupees ?? 0).toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                      </div>
+
+                      {loading && !metrics ? (
+                        <div className="h-44 rounded-xl bg-[#FBF9F4] animate-pulse" />
+                      ) : monthlyPoints.length === 0 ? (
+                        <p className="text-xs text-neutral-500 py-8 text-center">
+                          Monthly revenue breakdown will appear as paid orders settle.
+                        </p>
+                      ) : (
+                        <>
+                          {/* 6-Month Bar Strip */}
+                          <div className="grid grid-cols-6 gap-2 sm:gap-3 items-end pt-3 border-t border-[#EAE6DC]/70">
+                            {monthlyPoints.map((point) => {
+                              const pct =
+                                point.revenueRupees > 0
+                                  ? Math.max(10, Math.round((point.revenueRupees / maxMonthlyRevenue) * 100))
+                                  : 0;
+                              const shortMonth = point.label.split(' ')[0] || point.monthKey;
+                              return (
+                                <div
+                                  key={point.monthKey}
+                                  className="flex flex-col items-center gap-1.5 min-w-0"
+                                >
+                                  <span className="text-[11px] font-bold text-[#1D3F1E] tabular-nums truncate max-w-full">
+                                    ₹{point.revenueRupees.toLocaleString('en-IN')}
+                                  </span>
+                                  <div className="w-full h-28 flex items-end justify-center px-1">
+                                    <div
+                                      className={`w-full max-w-[38px] rounded-t-md transition-all ${
+                                        pct > 0 ? 'bg-[#3a6b35]' : 'bg-[#EAE5D9]'
+                                      }`}
+                                      style={{ height: pct > 0 ? `${pct}%` : '4px' }}
+                                      title={`${point.label}: ₹${point.revenueRupees.toLocaleString('en-IN')} (${point.ordersCount} paid orders)`}
+                                    />
+                                  </div>
+                                  <div className="text-center leading-tight">
+                                    <p className="text-[11px] font-semibold text-neutral-700">
+                                      {shortMonth}
+                                    </p>
+                                    <p className="text-[10px] text-neutral-500 tabular-nums">
+                                      {point.ordersCount} {point.ordersCount === 1 ? 'sale' : 'sales'}
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Compact Monthly Ledger Table */}
+                          <div className="border-t border-[#EAE6DC] pt-3 overflow-x-auto">
+                            <table className="w-full text-xs">
+                              <thead>
+                                <tr className="text-left text-neutral-500 border-b border-[#EAE6DC]/70">
+                                  <th className="py-1.5 font-semibold">Month</th>
+                                  <th className="py-1.5 font-semibold text-right">Sales</th>
+                                  <th className="py-1.5 font-semibold text-right">Gross</th>
+                                  <th className="py-1.5 font-semibold text-right">Refunded</th>
+                                  <th className="py-1.5 font-semibold text-right">Net Revenue</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#EAE6DC]/60 tabular-nums">
+                                {[...monthlyPoints].reverse().map((point) => (
+                                  <tr key={point.monthKey} className="text-neutral-700">
+                                    <td className="py-1.5 font-medium text-[#1D3F1E]">
+                                      {point.label}
+                                    </td>
+                                    <td className="py-1.5 text-right">{point.ordersCount}</td>
+                                    <td className="py-1.5 text-right">
+                                      ₹{point.grossRupees.toLocaleString('en-IN')}
+                                    </td>
+                                    <td className="py-1.5 text-right">
+                                      ₹{point.refundedRupees.toLocaleString('en-IN')}
+                                    </td>
+                                    <td className="py-1.5 text-right font-bold text-[#1D3F1E]">
+                                      ₹{point.revenueRupees.toLocaleString('en-IN')}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Recent / Latest Orders */}
+                    <div className="lg:col-span-5 bg-white rounded-2xl border border-[#EAE5D9] p-5 flex flex-col gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h2 className="font-display text-base font-bold text-[#1D3F1E]">
+                            Recent / Latest Orders
+                          </h2>
+                          <p className="text-xs text-neutral-500">
+                            Latest orders placed across storefront
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOrderFilter('All');
+                            setOrdersPage(1);
+                            setActiveTab('orders');
+                          }}
+                          className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          View All
+                        </button>
+                      </div>
+
+                      {recentOrders.length === 0 ? (
+                        <p className="text-xs text-neutral-600 py-6 text-center">
+                          No orders recorded yet.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-[#EAE6DC]">
+                          {recentOrders.map((order) => {
+                            const sMeta = getOrderStatusMeta(order.status);
+                            const pStatus =
+                              order.payment?.paymentStatus ?? order.paymentStatus ?? 'Pending';
+                            const pMeta = getPaymentStatusMeta(pStatus);
+                            const isTestOrder = Boolean(
+                              order.isTestOrder ||
+                                order.payment?.isTestPayment ||
+                                pStatus === 'NOT CHARGED'
+                            );
+                            return (
+                              <button
+                                key={order.id}
+                                type="button"
+                                onClick={() => {
+                                  setOrderFilter('All');
+                                  setOrdersPage(1);
+                                  setExpandedOrderId(order.id);
+                                  setActiveTab('orders');
+                                }}
+                                className="w-full text-left flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1 hover:bg-[#FBF9F4] rounded-lg px-1.5 -mx-1.5 transition-colors cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-[#1D3F1E] truncate tabular-nums">
+                                    #{order.id} · {order.customerName || order.address.fullName}
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    {isTestOrder && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-bold uppercase tracking-wider">
+                                        TEST ORDER
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${sMeta.badgeClass}`}
+                                    >
+                                      {sMeta.label}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${pMeta.badgeClass}`}
+                                    >
+                                      {pMeta.label}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="text-right tabular-nums shrink-0">
+                                  <p className="text-xs font-extrabold text-[#1D3F1E]">
+                                    ₹{order.total.toLocaleString('en-IN')}
+                                  </p>
+                                  <p className="text-[10px] text-neutral-500">
+                                    {order.placedAt}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Compact Low & Out-of-Stock Alerts */}
+                  {(metrics?.lowStockAlerts ?? []).length > 0 && (
+                    <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h2 className="font-display text-base font-bold text-[#1D3F1E]">
+                            Low &amp; Out-of-Stock Alerts
+                          </h2>
+                          <p className="text-xs text-neutral-500 tabular-nums">
+                            {metrics?.outOfStockVariantsCount ?? 0} out of stock ·{' '}
+                            {metrics?.lowStockVariantsCount ?? 0} at or below{' '}
+                            {metrics?.lowStockThreshold ?? lowStockThreshold} units
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInventoryFilter('LowStock');
+                            setActiveTab('inventory');
+                          }}
+                          className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Manage Inventory
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {metrics!.lowStockAlerts.slice(0, 6).map((alert) => (
                           <div
                             key={alert.variantId}
                             className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-[#FBF9F4] border border-[#EAE6DC]"
@@ -1864,157 +2096,11 @@ export const AdminPage: React.FC = () => {
                           </div>
                         ))}
                       </div>
-                    )}
-                  </div>
-
-                  {/* Recent Orders */}
-                  <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h2 className="font-display text-base font-bold text-[#1D3F1E]">
-                          Recent Orders
-                        </h2>
-                        <p className="text-xs text-neutral-500">
-                          Latest prepaid customer orders
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOrderFilter('All');
-                          setActiveTab('orders');
-                        }}
-                        className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer"
-                      >
-                        View All
-                      </button>
                     </div>
-
-                    {recentOrders.length === 0 ? (
-                      <p className="text-xs text-neutral-600 py-3">
-                        No orders recorded yet.
-                      </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {recentOrders.map((order) => {
-                          const sMeta = getOrderStatusMeta(order.status);
-                          const pStatus =
-                            order.payment?.paymentStatus ?? order.paymentStatus ?? 'Pending';
-                          const pMeta = getPaymentStatusMeta(pStatus);
-                          const isTestOrder = Boolean(
-                            order.isTestOrder ||
-                              order.payment?.isTestPayment ||
-                              pStatus === 'NOT CHARGED'
-                          );
-                          return (
-                            <div
-                              key={order.id}
-                              className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-[#FBF9F4] border border-[#EAE6DC]"
-                            >
-                              <div className="min-w-0">
-                                <p className="text-xs font-bold text-[#1D3F1E] truncate tabular-nums">
-                                  #{order.id} · {order.customerName || order.address.fullName}
-                                </p>
-                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                  {isTestOrder && (
-                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-bold uppercase tracking-wider">
-                                      TEST ORDER
-                                    </span>
-                                  )}
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${sMeta.badgeClass}`}
-                                  >
-                                    {sMeta.label}
-                                  </span>
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${pMeta.badgeClass}`}
-                                  >
-                                    {pMeta.label}
-                                  </span>
-                                </div>
-                              </div>
-                              <div className="text-right tabular-nums shrink-0">
-                                <p className="text-xs font-extrabold text-[#1D3F1E]">
-                                  ₹{order.total}
-                                </p>
-                                <p className="text-[10px] text-neutral-500">
-                                  {isTestOrder ? 'Test Order' : 'Online'}
-                                </p>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
-
-                {/* Quick Operations */}
-                <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5 space-y-3">
-                  <h2 className="font-display text-base font-bold text-[#1D3F1E]">
-                    Quick Operations
-                  </h2>
-                  <div className="flex flex-wrap gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrderFilter('Order Placed');
-                        setOrdersPage(1);
-                        setActiveTab('orders');
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
-                    >
-                      New Orders ({metrics?.ordersByStatus['Order Placed'] ?? 0})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrderFilter('Processing');
-                        setOrdersPage(1);
-                        setActiveTab('orders');
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
-                    >
-                      In Processing ({metrics?.ordersByStatus.Processing ?? 0})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInventoryFilter('OutOfStock');
-                        setActiveTab('inventory');
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
-                    >
-                      Out of Stock Variants ({metrics?.outOfStockVariantsCount ?? 0})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReviewFilter('All');
-                        setActiveTab('reviews');
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
-                    >
-                      Product Ratings ({metrics?.approvedReviewsCount ?? 0})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('refunds')}
-                      className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
-                    >
-                      Process Refunds
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('settings')}
-                      className="px-4 py-2 rounded-xl bg-[#FBF9F4] hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
-                    >
-                      Store Settings
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* ORDERS MODULE */}
             {activeTab === 'orders' && (
