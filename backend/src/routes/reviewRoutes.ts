@@ -10,7 +10,7 @@ import type { MongoCollections } from '../db/collections.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import { createDbRateLimitMiddleware } from '../services/dbRateLimitAndLocks.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
-import { serializeOrder, serializeProduct, serializeReview } from '../services/serializers.ts';
+import { serializeOrder, serializeReview } from '../services/serializers.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
 
 export const createReviewSchema = z
@@ -65,21 +65,16 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
       keyGenerator: (req) => (req as AuthRequest).auth?.user.id || req.ip || 'unknown',
     });
 
-  async function loadAllCatalogProducts() {
+  async function loadLightweightCatalogProducts() {
     const cols = await resolveCols();
-    const [productRows, variantRows] = await Promise.all([
-      cols.products.find({}, { projection: { _id: 0 } }).toArray(),
-      cols.productVariants.find({}, { projection: { _id: 0 } }).toArray(),
-    ]);
-    const variantsByProduct = new Map<string, typeof variantRows>();
-    for (const v of variantRows) {
-      const list = variantsByProduct.get(v.productId) ?? [];
-      list.push(v);
-      variantsByProduct.set(v.productId, list);
-    }
-    return productRows.map((p) =>
-      serializeProduct(p, variantsByProduct.get(p.id) ?? [])
-    );
+    const productRows = await cols.products
+      .find({}, { projection: { _id: 0, id: 1, name: 1, imageKey: 1 } })
+      .toArray();
+    return productRows.map((p) => ({
+      id: p.id,
+      name: p.name,
+      image: p.imageKey,
+    }));
   }
 
   router.get('/my', authGuard, async (req: AuthRequest, res, next) => {
@@ -99,7 +94,7 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
           cols.reviewSnoozes
             .find({ userId: user.id }, { projection: { _id: 0 } })
             .toArray(),
-          loadAllCatalogProducts(),
+          loadLightweightCatalogProducts(),
         ]);
 
       const serializedReviews = userReviewRows.map((rev) =>

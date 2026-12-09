@@ -95,7 +95,7 @@ export function isProductEligibleForReview(
 export function getEligibleProductsForReview(
   orders: Order[],
   customerReviews: ProductReview[],
-  products: Product[],
+  products: Array<Pick<Product, 'id' | 'name' | 'image'>>,
   customerEmail?: string
 ): ReviewEligibilityItem[] {
   const reviewByProductId = new Map<string, ProductReview>();

@@ -8,7 +8,6 @@ import {
   RotateCcw,
   Search,
   ShoppingCart,
-  Star,
   User,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -22,7 +21,6 @@ const ACCOUNT_ROUTES: PageRoute[] = [
   'orders',
   'reorder',
   'addresses',
-  'reviews',
   'support',
   'account',
   'admin',
@@ -124,7 +122,6 @@ export const Navbar: React.FC = () => {
       : []),
     { label: 'My Orders', route: 'orders', icon: <Package className="w-4 h-4" /> },
     { label: 'Reorder', route: 'reorder', icon: <RotateCcw className="w-4 h-4" /> },
-    { label: 'My Ratings', route: 'reviews', icon: <Star className="w-4 h-4" /> },
     {
       label: 'Help & Support',
       route: 'support',
