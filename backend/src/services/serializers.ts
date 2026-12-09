@@ -205,6 +205,7 @@ export function serializeOrder(
     stockShortageJson?: string | null;
     paymentMethod: string;
     paymentStatus: string;
+    isTestOrder?: boolean | null;
     subtotalPaise: number;
     taxPaise?: number | null;
     gstRateBps?: number | null;
@@ -243,6 +244,7 @@ export function serializeOrder(
     paymentChannel: string | null;
     gatewayStatus: string | null;
     paymentStatus: string;
+    isTestPayment?: boolean | null;
     refundStatus: string;
     refundType: string;
     refundedAmountPaise: number;
@@ -301,11 +303,14 @@ export function serializeOrder(
         currency: 'INR',
         createdAt: paymentRow.createdAt,
         updatedAt: paymentRow.updatedAt,
+        ...(paymentRow.isTestPayment ? { isTestPayment: true } : {}),
       }
     : undefined;
 
   const inventoryStatus: InventoryStatus =
-    orderRow.inventoryStatus === 'released' || orderRow.inventoryStatus === 'shortage'
+    orderRow.inventoryStatus === 'released' ||
+    orderRow.inventoryStatus === 'shortage' ||
+    orderRow.inventoryStatus === 'not_deducted'
       ? orderRow.inventoryStatus
       : 'reserved';
   const parsedShortage = safeParseJson<OrderStockShortageItem[] | undefined>(
@@ -352,6 +357,7 @@ export function serializeOrder(
     trackingUrl: orderRow.trackingUrl ?? undefined,
     dispatchedAt: orderRow.dispatchedAt ?? undefined,
     isDemoOrder: false,
+    ...(orderRow.isTestOrder ? { isTestOrder: true } : {}),
   };
 }
 

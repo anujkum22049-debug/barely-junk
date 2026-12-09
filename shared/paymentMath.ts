@@ -64,6 +64,7 @@ const PAYMENT_TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {
   Paid: ['Paid', 'Partially Refunded', 'Refunded'],
   'Partially Refunded': ['Partially Refunded', 'Refunded'],
   Refunded: ['Refunded'],
+  'NOT CHARGED': ['NOT CHARGED'],
 };
 
 export function canTransitionPaymentStatus(

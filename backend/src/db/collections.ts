@@ -121,6 +121,7 @@ export interface OrderDoc {
   stockShortageJson: string | null;
   paymentMethod: string;
   paymentStatus: string;
+  isTestOrder?: boolean;
   subtotalPaise: number;
   deliveryFeePaise: number;
   handlingFeePaise: number;
@@ -165,6 +166,7 @@ export interface PaymentDoc {
   paymentChannel: string | null;
   gatewayStatus: string | null;
   paymentStatus: string;
+  isTestPayment?: boolean;
   refundStatus: string;
   refundType: string;
   refundedAmountPaise: number;

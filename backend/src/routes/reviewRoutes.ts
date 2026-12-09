@@ -89,7 +89,15 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
             .sort({ createdAt: -1 })
             .toArray(),
           cols.orders
-            .find({ userId: user.id, status: 'Completed' }, { projection: { _id: 0 } })
+            .find(
+              {
+                userId: user.id,
+                status: 'Completed',
+                isTestOrder: { $ne: true },
+                paymentStatus: { $ne: 'NOT CHARGED' },
+              },
+              { projection: { _id: 0 } }
+            )
             .toArray(),
           cols.reviewSnoozes
             .find({ userId: user.id }, { projection: { _id: 0 } })
@@ -186,6 +194,14 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
         res.status(403).json({
           code: 'ORDER_NOT_OWNED',
           message: 'You can only rate products from your own completed orders.',
+        });
+        return;
+      }
+
+      if (orderRow.isTestOrder || orderRow.paymentStatus === 'NOT CHARGED') {
+        res.status(403).json({
+          code: 'TEST_ORDER_INELIGIBLE',
+          message: 'Test orders are not eligible for verified customer ratings.',
         });
         return;
       }
@@ -358,10 +374,21 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
 
         const backingOrder = await cols.orders.findOne(
           { id: existing.orderId, userId: user.id },
-          { projection: { _id: 0, id: 1, status: 1, inventoryStatus: 1 } }
+          {
+            projection: {
+              _id: 0,
+              id: 1,
+              status: 1,
+              inventoryStatus: 1,
+              isTestOrder: 1,
+              paymentStatus: 1,
+            },
+          }
         );
         if (
           !backingOrder ||
+          backingOrder.isTestOrder ||
+          backingOrder.paymentStatus === 'NOT CHARGED' ||
           backingOrder.status !== 'Completed' ||
           backingOrder.inventoryStatus === 'released'
         ) {

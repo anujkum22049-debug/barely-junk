@@ -1901,6 +1901,11 @@ export const AdminPage: React.FC = () => {
                           const pStatus =
                             order.payment?.paymentStatus ?? order.paymentStatus ?? 'Pending';
                           const pMeta = getPaymentStatusMeta(pStatus);
+                          const isTestOrder = Boolean(
+                            order.isTestOrder ||
+                              order.payment?.isTestPayment ||
+                              pStatus === 'NOT CHARGED'
+                          );
                           return (
                             <div
                               key={order.id}
@@ -1911,6 +1916,11 @@ export const AdminPage: React.FC = () => {
                                   #{order.id} · {order.customerName || order.address.fullName}
                                 </p>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                  {isTestOrder && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-bold uppercase tracking-wider">
+                                      TEST ORDER
+                                    </span>
+                                  )}
                                   <span
                                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${sMeta.badgeClass}`}
                                   >
@@ -1928,7 +1938,7 @@ export const AdminPage: React.FC = () => {
                                   ₹{order.total}
                                 </p>
                                 <p className="text-[10px] text-neutral-500">
-                                  Online
+                                  {isTestOrder ? 'Test Order' : 'Online'}
                                 </p>
                               </div>
                             </div>
@@ -2069,11 +2079,17 @@ export const AdminPage: React.FC = () => {
                       const isBusy = busyOrderId === order.id;
                       const isExpanded = expandedOrderId === order.id;
                       const isCancelled = order.status === 'Cancelled';
+                      const isTestOrder = Boolean(
+                        order.isTestOrder ||
+                          order.payment?.isTestPayment ||
+                          paymentStatus === 'NOT CHARGED'
+                      );
                       const canFulfill =
                         !isCancelled &&
-                        order.inventoryStatus === 'reserved' &&
-                        (paymentStatus === 'Paid' ||
-                          paymentStatus === 'Partially Refunded');
+                        (isTestOrder ||
+                          (order.inventoryStatus === 'reserved' &&
+                            (paymentStatus === 'Paid' ||
+                              paymentStatus === 'Partially Refunded')));
                       const isCancellingThis = cancelOrderId === order.id;
 
                       return (
@@ -2087,6 +2103,11 @@ export const AdminPage: React.FC = () => {
                                 <span className="font-display text-sm sm:text-base font-extrabold text-[#1D3F1E] tabular-nums">
                                   Order #{order.id}
                                 </span>
+                                {isTestOrder && (
+                                  <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-amber-800 text-[10.5px] font-bold uppercase tracking-wider">
+                                    TEST ORDER
+                                  </span>
+                                )}
                                 <span
                                   className={`px-2 py-0.5 rounded-md text-xs font-semibold ${statusMeta.badgeClass}`}
                                 >
@@ -2102,6 +2123,11 @@ export const AdminPage: React.FC = () => {
                                     Stock Released
                                   </span>
                                 )}
+                                {order.inventoryStatus === 'not_deducted' && (
+                                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-neutral-100 text-neutral-600">
+                                    Stock Not Deducted
+                                  </span>
+                                )}
                               </div>
                               <p className="text-xs text-neutral-600 mt-1">
                                 {order.customerName || order.address.fullName} ·{' '}
@@ -2114,7 +2140,7 @@ export const AdminPage: React.FC = () => {
                                 ₹{order.total}
                               </p>
                               <p className="text-[11px] text-neutral-500">
-                                {order.paymentMethod}
+                                {isTestOrder ? 'Test Checkout (Not Charged)' : order.paymentMethod}
                               </p>
                             </div>
                           </div>
@@ -2194,7 +2220,9 @@ export const AdminPage: React.FC = () => {
                               className="rounded-xl bg-red-50/70 border border-red-200 p-3.5 space-y-2.5"
                             >
                               <p className="text-xs font-bold text-red-800">
-                                Cancel Order #{order.id} &amp; Restore Reserved Inventory
+                                {isTestOrder
+                                  ? `Cancel Test Order #${order.id} (No Inventory Deducted)`
+                                  : `Cancel Order #${order.id} & Restore Reserved Inventory`}
                               </p>
                               <input
                                 type="text"
@@ -2204,7 +2232,8 @@ export const AdminPage: React.FC = () => {
                                 placeholder="Reason for cancellation (required, min 3 chars)..."
                                 className="w-full px-3 py-1.5 text-xs bg-white border border-red-200 rounded-lg focus:outline-none focus:border-red-400"
                               />
-                              {order.paymentMethod === 'Online Payment' &&
+                              {!isTestOrder &&
+                                order.paymentMethod === 'Online Payment' &&
                                 (paymentStatus === 'Paid' ||
                                   paymentStatus === 'Partially Refunded') && (
                                   <label className="inline-flex items-center gap-2 text-xs text-red-900 cursor-pointer">
@@ -2293,6 +2322,11 @@ export const AdminPage: React.FC = () => {
                                 <span>Delivery: ₹{order.deliveryFee}</span>
                                 <span className="font-bold text-[#1D3F1E]">Total: ₹{order.total}</span>
                               </div>
+                              {isTestOrder && (
+                                <p className="text-[11px] font-semibold text-amber-800">
+                                  Test Order (Development Only) · Payment Status: NOT CHARGED · Inventory: Not deducted
+                                </p>
+                              )}
                               {(order.payment?.razorpayOrderId || order.payment?.razorpayPaymentId) && (
                                 <p className="text-[11px] text-neutral-500 tabular-nums">
                                   Razorpay Order: {order.payment?.razorpayOrderId || '—'} · Payment:{' '}
@@ -4302,10 +4336,15 @@ export const AdminPage: React.FC = () => {
                                 </p>
                               ) : (
                                 customerDetail?.orders.map((ord) => {
-                                  const sMeta = getOrderStatusMeta(ord.status);
-                                  const pMeta = getPaymentStatusMeta(
-                                    ord.payment?.paymentStatus ?? ord.paymentStatus ?? 'Pending'
+                                  const pStatus =
+                                    ord.payment?.paymentStatus ?? ord.paymentStatus ?? 'Pending';
+                                  const isTestOrd = Boolean(
+                                    ord.isTestOrder ||
+                                      ord.payment?.isTestPayment ||
+                                      pStatus === 'NOT CHARGED'
                                   );
+                                  const sMeta = getOrderStatusMeta(ord.status);
+                                  const pMeta = getPaymentStatusMeta(pStatus);
                                   return (
                                     <div
                                       key={ord.id}
@@ -4316,6 +4355,11 @@ export const AdminPage: React.FC = () => {
                                           <span className="font-bold text-[#1D3F1E] tabular-nums">
                                             Order #{ord.id}
                                           </span>
+                                          {isTestOrd && (
+                                            <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-bold uppercase tracking-wider">
+                                              TEST ORDER
+                                            </span>
+                                          )}
                                           <span
                                             className={`px-2 py-0.5 rounded text-[10px] font-semibold ${sMeta.badgeClass}`}
                                           >
@@ -4337,7 +4381,7 @@ export const AdminPage: React.FC = () => {
                                       <div className="text-right tabular-nums">
                                         <p className="font-bold text-[#1D3F1E]">₹{ord.total}</p>
                                         <p className="text-[10px] text-neutral-500">
-                                          {ord.paymentMethod}
+                                          {isTestOrd ? 'Test Order (Not Charged)' : ord.paymentMethod}
                                         </p>
                                       </div>
                                     </div>

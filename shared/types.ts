@@ -89,7 +89,7 @@ export type OrderStatus =
   | 'Completed'
   | 'Cancelled';
 
-export type InventoryStatus = 'reserved' | 'released' | 'shortage';
+export type InventoryStatus = 'reserved' | 'released' | 'shortage' | 'not_deducted';
 
 export interface OrderStockShortageItem {
   productId: string;
@@ -106,7 +106,8 @@ export type PaymentStatus =
   | 'Paid'
   | 'Failed'
   | 'Partially Refunded'
-  | 'Refunded';
+  | 'Refunded'
+  | 'NOT CHARGED';
 
 export type RefundStatus =
   | 'None'
@@ -152,6 +153,7 @@ export interface PaymentInfo {
   createdAt: string;
   updatedAt: string;
   isDemoPayment?: boolean;
+  isTestPayment?: boolean;
 }
 
 export interface OrderItemSnapshot {
@@ -198,6 +200,7 @@ export interface Order {
   trackingUrl?: string;
   dispatchedAt?: string;
   isDemoOrder?: boolean;
+  isTestOrder?: boolean;
 }
 
 export type UserRole = 'customer' | 'admin';

@@ -134,6 +134,7 @@ interface StoreContextValue {
   products: Product[];
   storeSettings: StoreSettings;
   razorpayConfigured: boolean;
+  testCheckoutEnabled: boolean;
   isOnline: boolean;
   catalogCachedAt: number | null;
   isCatalogStale: boolean;
@@ -342,6 +343,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [razorpayConfigured, setRazorpayConfigured] = useState<boolean>(
     initialPublicSnapshot?.razorpayConfigured ?? false
   );
+  const [testCheckoutEnabled, setTestCheckoutEnabled] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => isBrowserOnline());
   const [catalogCachedAt, setCatalogCachedAt] = useState<number | null>(
     initialPublicSnapshot?.updatedAt ?? null
@@ -413,6 +415,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const res = await apiRequest<{
           settings: StoreSettings;
           razorpayConfigured?: boolean;
+          testCheckoutEnabled?: boolean;
         }>('/api/store/settings', {
           method: 'GET',
           skipAuthHeader: true,
@@ -423,6 +426,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (typeof res.razorpayConfigured === 'boolean') {
           setRazorpayConfigured(res.razorpayConfigured);
         }
+        setTestCheckoutEnabled(Boolean(res.testCheckoutEnabled));
         const saved = writePublicCatalogCache({
           storeSettings: res.settings,
           razorpayConfigured: res.razorpayConfigured,
@@ -1488,14 +1492,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         throw new Error('Backend payment record is required to confirm order.');
       }
 
+      const isVerifiedTestOrder = Boolean(
+        confirmedOrder.isTestOrder &&
+          confirmedOrder.paymentStatus === 'NOT CHARGED' &&
+          confirmedOrder.payment?.isTestPayment &&
+          confirmedOrder.payment?.paymentStatus === 'NOT CHARGED'
+      );
+
       if (
-        confirmedOrder.paymentMethod !== 'Online Payment' ||
-        !isVerifiedCapturedOnlinePayment({
-          verified: true,
-          paymentStatus: confirmedOrder.payment.paymentStatus,
-          gatewayStatus: confirmedOrder.payment.gatewayStatus,
-          payment: confirmedOrder.payment,
-        })
+        !isVerifiedTestOrder &&
+        (confirmedOrder.paymentMethod !== 'Online Payment' ||
+          !isVerifiedCapturedOnlinePayment({
+            verified: true,
+            paymentStatus: confirmedOrder.payment.paymentStatus,
+            gatewayStatus: confirmedOrder.payment.gatewayStatus,
+            payment: confirmedOrder.payment,
+          }))
       ) {
         throw new Error(
           'Online payment cannot be confirmed until backend verification confirms capture.'
@@ -1817,6 +1829,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       products,
       storeSettings,
       razorpayConfigured,
+      testCheckoutEnabled,
       isOnline,
       catalogCachedAt,
       isCatalogStale,
@@ -1893,6 +1906,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       products,
       storeSettings,
       razorpayConfigured,
+      testCheckoutEnabled,
       isOnline,
       catalogCachedAt,
       isCatalogStale,

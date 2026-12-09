@@ -219,6 +219,7 @@ const PAYMENT_TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {
   Paid: ['Paid', 'Partially Refunded', 'Refunded'],
   'Partially Refunded': ['Partially Refunded', 'Refunded'],
   Refunded: ['Refunded'],
+  'NOT CHARGED': ['NOT CHARGED'],
 };
 
 /**
@@ -483,5 +484,21 @@ export function getPaymentStatus(
       signal,
     }
   );
+}
+
+export interface TestCheckoutResponse {
+  order: Order;
+  testMode: boolean;
+}
+
+export function createTestOrder(
+  payload: CreatePaymentOrderRequest,
+  signal?: AbortSignal
+): Promise<TestCheckoutResponse> {
+  return apiRequest<TestCheckoutResponse>('/api/orders/test-checkout', {
+    method: 'POST',
+    body: payload,
+    signal,
+  });
 }
 

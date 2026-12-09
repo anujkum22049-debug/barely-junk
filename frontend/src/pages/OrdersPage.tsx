@@ -320,6 +320,11 @@ export const OrdersPage: React.FC = () => {
                           <span className="text-xs text-neutral-600 tabular-nums">
                             {order.placedAt}
                           </span>
+                          {(order.isTestOrder || order.paymentStatus === 'NOT CHARGED') && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-amber-800 text-[10.5px] font-bold uppercase tracking-wider">
+                              TEST ORDER · NOT CHARGED
+                            </span>
+                          )}
                         </div>
 
                         <span
@@ -435,6 +440,12 @@ export const OrdersPage: React.FC = () => {
                     {renderStatusIcon(selectedOrder.status)}
                     <span>{selectedOrder.status}</span>
                   </span>
+                  {(selectedOrder.isTestOrder ||
+                    selectedOrder.paymentStatus === 'NOT CHARGED') && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-amber-800 text-[10.5px] font-bold uppercase tracking-wider">
+                      TEST ORDER
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-neutral-500 mt-1 tabular-nums">
                   Placed on {selectedOrder.placedAt}
@@ -574,6 +585,13 @@ export const OrdersPage: React.FC = () => {
                       Payment Information
                     </h3>
                   </div>
+                  {(selectedOrder.isTestOrder ||
+                    selectedOrder.payment?.isTestPayment ||
+                    selectedOrder.paymentStatus === 'NOT CHARGED') && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-[10.5px] font-bold uppercase tracking-wider text-amber-800">
+                      Test Order (Not Charged)
+                    </span>
+                  )}
                   {(selectedOrder.isDemoOrder || selectedOrder.payment?.isDemoPayment) && (
                     <span className="px-2 py-0.5 rounded-md bg-[#F6F3EA] border border-[#EAE5D9] text-[10.5px] font-semibold text-neutral-600">
                       Demo Transaction
@@ -726,7 +744,9 @@ export const OrdersPage: React.FC = () => {
                           Need to cancel this order?
                         </h3>
                         <p className="text-xs text-neutral-600 mt-0.5">
-                          Eligible before dispatch. Full refund is initiated back to your payment source.
+                          {selectedOrder.isTestOrder || selectedOrder.paymentStatus === 'NOT CHARGED'
+                            ? 'Eligible before dispatch. No payment was charged and no stock was deducted.'
+                            : 'Eligible before dispatch. Full refund is initiated back to your payment source.'}
                         </p>
                       </div>
                       <button
@@ -778,7 +798,11 @@ export const OrdersPage: React.FC = () => {
                           disabled={cancellingOrder}
                           className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                         >
-                          {cancellingOrder ? 'Cancelling...' : 'Confirm Cancel & Refund'}
+                          {cancellingOrder
+                            ? 'Cancelling...'
+                            : selectedOrder.isTestOrder || selectedOrder.paymentStatus === 'NOT CHARGED'
+                              ? 'Confirm Cancel Test Order'
+                              : 'Confirm Cancel & Refund'}
                         </button>
                         <button
                           type="button"
@@ -864,6 +888,11 @@ export const OrdersPage: React.FC = () => {
                 <p className="font-bold text-[#1D3F1E] tabular-nums">
                   Invoice #{invoiceOrder.id}
                 </p>
+                {(invoiceOrder.isTestOrder || invoiceOrder.paymentStatus === 'NOT CHARGED') && (
+                  <p className="inline-block px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-bold uppercase tracking-wider">
+                    TEST ORDER · NOT CHARGED
+                  </p>
+                )}
                 <p className="text-neutral-600 tabular-nums">Date: {invoiceOrder.placedAt}</p>
                 <p className="text-neutral-600">
                   Payment: {invoiceOrder.payment?.paymentStatus ?? invoiceOrder.paymentStatus ?? 'Paid'}

@@ -63,6 +63,9 @@ function doesOrderQualifyForReview(order: Order, customerEmail?: string): boolea
   if (order.status !== 'Completed') {
     return false;
   }
+  if (order.isTestOrder || order.paymentStatus === 'NOT CHARGED') {
+    return false;
+  }
 
   const normalizedEmail = customerEmail?.trim().toLowerCase();
   if (

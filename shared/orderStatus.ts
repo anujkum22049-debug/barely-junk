@@ -75,6 +75,10 @@ export const PAYMENT_STATUS_META: Record<PaymentStatus, PaymentStatusMeta> = {
     label: 'Refunded',
     badgeClass: 'bg-neutral-100 text-neutral-700 border border-neutral-300',
   },
+  'NOT CHARGED': {
+    label: 'NOT CHARGED',
+    badgeClass: 'bg-amber-50 text-amber-800 border border-amber-300',
+  },
 };
 
 export function getOrderStatusMeta(status: OrderStatus): OrderStatusMeta {
@@ -167,6 +171,7 @@ function normalizePaymentStatus(
     return 'Partially Refunded';
   }
   if (lower === 'refunded') return 'Refunded';
+  if (lower === 'not charged' || lower === 'not_charged') return 'NOT CHARGED';
   if (lower === 'pending' || lower === 'pay on delivery' || lower === 'authorized') {
     return 'Pending';
   }
@@ -245,6 +250,7 @@ export function normalizeStoredOrder(
         createdAt,
         updatedAt,
         isDemoPayment: raw.isDemoOrder ?? true,
+        ...(raw.isTestOrder ? { isTestPayment: true } : {}),
       };
 
   return {
@@ -265,6 +271,10 @@ export function normalizeStoredOrder(
     stockShortage: raw.stockShortage,
     items: raw.items,
     subtotal: raw.subtotal,
+    ...(raw.tax !== undefined ? { tax: raw.tax } : {}),
+    ...(raw.gstRatePercent !== undefined ? { gstRatePercent: raw.gstRatePercent } : {}),
+    ...(raw.hsnCode !== undefined ? { hsnCode: raw.hsnCode } : {}),
+    ...(raw.gstMode !== undefined ? { gstMode: raw.gstMode } : {}),
     deliveryFee: raw.deliveryFee,
     handlingFee: raw.handlingFee,
     total: raw.total,
@@ -273,6 +283,11 @@ export function normalizeStoredOrder(
     paymentMethod: method,
     paymentStatus,
     payment,
+    ...(raw.trackingCourier !== undefined ? { trackingCourier: raw.trackingCourier } : {}),
+    ...(raw.trackingNumber !== undefined ? { trackingNumber: raw.trackingNumber } : {}),
+    ...(raw.trackingUrl !== undefined ? { trackingUrl: raw.trackingUrl } : {}),
+    ...(raw.dispatchedAt !== undefined ? { dispatchedAt: raw.dispatchedAt } : {}),
     isDemoOrder: raw.isDemoOrder,
+    ...(raw.isTestOrder ? { isTestOrder: true } : {}),
   };
 }

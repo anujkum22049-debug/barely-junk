@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router, type Request, type Response } from 'express';
+import { Router, type Request, type RequestHandler, type Response } from 'express';
 import type { ClientSession } from 'mongodb';
 import { z } from 'zod';
 import { calculateOrderGstBreakdown, checkPincodeServiceability, type GstMode } from '../../../shared/commerceRules.ts';
@@ -16,7 +16,7 @@ import type {
   PaymentStatus,
   RazorpayGatewayStatus,
 } from '../../../shared/types.ts';
-import type { PaymentDoc } from '../db/collections.ts';
+import type { MongoCollections, PaymentDoc } from '../db/collections.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import {
   getRazorpayServerConfig,
@@ -49,7 +49,14 @@ import {
   OrderNotFoundError,
 } from './adminRoutes.ts';
 
-const router = Router();
+export interface OrderRouterDeps {
+  getCols?: () => Promise<MongoCollections>;
+  runMongoTransaction?: typeof runMongoTransaction;
+  requireAuthMiddleware?: RequestHandler;
+  rateLimitMiddleware?: RequestHandler;
+  getActiveStoreSettingsFn?: typeof getActiveStoreSettings;
+  isProductionFn?: () => boolean;
+}
 
 export const ONLINE_CHECKOUT_RESERVATION_TTL_MS = 15 * 60 * 1000;
 export const EXPIRY_SWEEP_COOLDOWN_MS = 30 * 1000;
@@ -108,8 +115,11 @@ const createCheckoutOrderSchema = z.object({
 class CheckoutValidationError extends Error {}
 class ExpiryClaimAbortError extends Error {}
 
-async function generateUniqueOrderId(session?: ClientSession): Promise<string> {
-  const cols = await getCols();
+async function generateUniqueOrderId(
+  session?: ClientSession,
+  colsOverride?: MongoCollections
+): Promise<string> {
+  const cols = colsOverride ?? (await getCols());
   const year = new Date().getFullYear();
   for (let i = 0; i < 8; i++) {
     const candidate = `BJ-${year}-${crypto.randomInt(1000, 9999)}`;
@@ -187,7 +197,8 @@ export function computeOrderPricingBreakdown(
 async function priceAndReserveCartItems(
   session: ClientSession | undefined,
   items: Array<z.infer<typeof checkoutItemSchema>>,
-  options: { reserveStock: boolean; settingsRecord?: StoreSettingsRecord }
+  options: { reserveStock: boolean; settingsRecord?: StoreSettingsRecord },
+  colsOverride?: MongoCollections
 ): Promise<{
   lines: PricedCartLine[];
   subtotalPaise: number;
@@ -199,7 +210,7 @@ async function priceAndReserveCartItems(
   handlingFeePaise: number;
   totalPaise: number;
 }> {
-  const cols = await getCols();
+  const cols = colsOverride ?? (await getCols());
   const merged = new Map<string, z.infer<typeof checkoutItemSchema>>();
   for (const item of items) {
     const key = `${item.productId}::${item.packSize}`;
@@ -624,8 +635,12 @@ export async function waitForActiveOnlineCheckoutExpirySweep(
   ]);
 }
 
-async function hydrateSerializedOrder(orderId: string, session?: ClientSession) {
-  const cols = await getCols();
+async function hydrateSerializedOrder(
+  orderId: string,
+  session?: ClientSession,
+  colsOverride?: MongoCollections
+) {
+  const cols = colsOverride ?? (await getCols());
   const orderRow = await cols.orders.findOne(
     { id: orderId },
     { session, projection: { _id: 0 } }
@@ -644,20 +659,34 @@ async function hydrateSerializedOrder(orderId: string, session?: ClientSession) 
   return serializeOrder(orderRow, itemRows, paymentRow ?? null, ownerRow ?? null);
 }
 
+export function createOrderRouter(deps: OrderRouterDeps = {}): Router {
+  const router = Router();
+  const resolveCols = deps.getCols ?? getCols;
+  const execTransaction = deps.runMongoTransaction ?? runMongoTransaction;
+  const authGuard = deps.requireAuthMiddleware ?? requireAuth;
+  const resolveStoreSettings = deps.getActiveStoreSettingsFn ?? getActiveStoreSettings;
+  const checkIsProduction = deps.isProductionFn ?? isProductionEnv;
+  const orderCheckoutLimiter = deps.rateLimitMiddleware ?? checkoutLimiter;
+
 // ---------------------------------------------------------------------------
 // Authenticated Customer Order Reads (Strictly Owner-Scoped)
 // ---------------------------------------------------------------------------
 
-router.get('/orders', requireAuth, async (req: AuthRequest, res, next) => {
+router.get('/orders', authGuard, async (req: AuthRequest, res, next) => {
   try {
-    const cols = await getCols();
+    const cols = await resolveCols();
     const userId = req.auth!.user.id;
     const orderRows = await cols.orders
       .find(
         {
           userId,
           $or: [
-            { paymentStatus: { $in: ['Paid', 'Partially Refunded', 'Refunded'] } },
+            {
+              paymentStatus: {
+                $in: ['Paid', 'Partially Refunded', 'Refunded', 'NOT CHARGED'],
+              },
+            },
+            { isTestOrder: true },
             { paymentMethod: { $ne: 'Online Payment' } },
           ],
         },
@@ -713,9 +742,9 @@ router.get('/orders', requireAuth, async (req: AuthRequest, res, next) => {
   }
 });
 
-router.get('/orders/:id', requireAuth, async (req: AuthRequest, res, next) => {
+router.get('/orders/:id', authGuard, async (req: AuthRequest, res, next) => {
   try {
-    const cols = await getCols();
+    const cols = await resolveCols();
     const orderId = (req.params.id ?? '').trim();
     const orderRow = await cols.orders.findOne(
       { id: orderId },
@@ -733,7 +762,7 @@ router.get('/orders/:id', requireAuth, async (req: AuthRequest, res, next) => {
       return;
     }
 
-    res.json({ order: await hydrateSerializedOrder(orderRow.id) });
+    res.json({ order: await hydrateSerializedOrder(orderRow.id, undefined, cols) });
   } catch (err) {
     next(err);
   }
@@ -743,9 +772,11 @@ const customerCancelOrderSchema = z.object({
   reason: z.string().trim().min(3).max(300).optional(),
 });
 
-router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, next) => {
+router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next) => {
   const orderId = (req.params.id ?? '').trim();
-  const lock = await acquireOrderOperationLock(orderId, 60_000);
+  const lock = deps.getCols
+    ? { acquired: true, ownerId: 'test-lock' }
+    : await acquireOrderOperationLock(orderId, 60_000);
   if (!lock.acquired) {
     res.status(409).json({
       code: 'ORDER_OPERATION_IN_PROGRESS',
@@ -765,7 +796,7 @@ router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, nex
       return;
     }
 
-    const cols = await getCols();
+    const cols = await resolveCols();
     const userId = req.auth!.user.id;
     const existingOrder = await cols.orders.findOne(
       { id: orderId },
@@ -801,6 +832,7 @@ router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, nex
                 stockShortageJson: 1,
                 paymentMethod: 1,
                 paymentStatus: 1,
+                isTestOrder: 1,
               },
             }
           );
@@ -818,6 +850,7 @@ router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, nex
                 razorpayPaymentId: 1,
                 gatewayStatus: 1,
                 paymentStatus: 1,
+                isTestPayment: 1,
                 amountPaise: 1,
                 refundedAmountPaise: 1,
               },
@@ -839,7 +872,7 @@ router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, nex
           return { refundId: rzpRefund.id };
         },
         async applyCancellationTx({ orderId: targetOrderId, reason: cancelReason, nowIso, refund }) {
-          return runMongoTransaction(async (session) => {
+          return execTransaction(async (session) => {
             const claimedOrder = await cols.orders.findOneAndUpdate(
               {
                 id: targetOrderId,
@@ -914,8 +947,9 @@ router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, nex
             let inventoryTransition = 'unchanged';
 
             if (
-              claimedOrder.inventoryStatus === 'reserved' ||
-              claimedOrder.inventoryStatus === 'shortage'
+              !claimedOrder.isTestOrder &&
+              (claimedOrder.inventoryStatus === 'reserved' ||
+                claimedOrder.inventoryStatus === 'shortage')
             ) {
               const releasedClaim = await cols.orders.findOneAndUpdate(
                 {
@@ -984,14 +1018,14 @@ router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, nex
         reason,
         refundRemaining: true,
         liveGatewayConfigured: rzpConfig.liveConfigured,
-        isProduction: isProductionEnv(),
+        isProduction: checkIsProduction(),
         allowedStatuses: ['Order Placed', 'Processing'],
       }
     );
 
-    const hydrated = (await hydrateSerializedOrder(orderId))!;
+    const hydrated = (await hydrateSerializedOrder(orderId, undefined, cols))!;
 
-    if (hydrated.customerEmail) {
+    if (hydrated.customerEmail && !hydrated.isTestOrder) {
       void getActiveStoreSettings()
         .then((active) =>
           dispatchIdempotentTransactionalEmail({
@@ -1030,15 +1064,235 @@ router.post('/orders/:id/cancel', requireAuth, async (req: AuthRequest, res, nex
     }
     next(err);
   } finally {
-    await releaseOrderOperationLock(orderId, lock.ownerId);
+    if (!deps.getCols) {
+      await releaseOrderOperationLock(orderId, lock.ownerId);
+    }
   }
 });
+
+// ---------------------------------------------------------------------------
+// Development-Only Test Order Checkout (Zero Razorpay Charge & Zero Stock Mutation)
+// ---------------------------------------------------------------------------
+
+router.post(
+  '/orders/test-checkout',
+  authGuard,
+  orderCheckoutLimiter,
+  async (req: AuthRequest, res, next) => {
+    if (checkIsProduction()) {
+      res.status(403).json({
+        code: 'TEST_CHECKOUT_DISABLED_IN_PRODUCTION',
+        message: 'Test order checkout is disabled in production.',
+      });
+      return;
+    }
+
+    try {
+      if (
+        typeof req.body === 'object' &&
+        req.body !== null &&
+        (req.body as Record<string, unknown>).paymentMethod === 'Cash on Delivery'
+      ) {
+        res.status(410).json({
+          code: 'COD_DISCONTINUED',
+          message:
+            'Cash on Delivery has been discontinued. Barely Junk accepts online prepaid orders only.',
+        });
+        return;
+      }
+
+      const parsed = createCheckoutOrderSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          code: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message || 'Invalid test checkout payload.',
+        });
+        return;
+      }
+
+      const cols = await resolveCols();
+      const userId = req.auth!.user.id;
+      const { idempotencyKey, address, items } = parsed.data;
+      const now = new Date();
+      const nowIso = now.toISOString();
+
+      const existingOrder = await cols.orders.findOne(
+        { userId, idempotencyKey },
+        { projection: { _id: 0 } }
+      );
+
+      if (existingOrder) {
+        if (existingOrder.isTestOrder || existingOrder.paymentStatus === 'NOT CHARGED') {
+          const hydratedExisting = await hydrateSerializedOrder(
+            existingOrder.id,
+            undefined,
+            cols
+          );
+          res.status(200).json({ order: hydratedExisting, testMode: true });
+          return;
+        }
+        res.status(409).json({
+          code: 'IDEMPOTENCY_CONFLICT',
+          message: 'This checkout key was already used for a live order.',
+        });
+        return;
+      }
+
+      const activeSettings = await resolveStoreSettings();
+      if (!activeSettings.settings.isStoreOpen) {
+        res.status(503).json({
+          code: 'STORE_PAUSED',
+          message: activeSettings.settings.closureNotice,
+        });
+        return;
+      }
+
+      const pincodeCheck = checkPincodeServiceability(address.pincode, {
+        mode: activeSettings.serviceabilityMode,
+        pincodesText: activeSettings.serviceablePincodesText,
+      });
+      if (!pincodeCheck.serviceable) {
+        res.status(400).json({
+          code: 'PINCODE_NOT_SERVICEABLE',
+          message:
+            pincodeCheck.reason ||
+            `Delivery is currently unavailable for pincode ${address.pincode}.`,
+        });
+        return;
+      }
+
+      const created = await execTransaction(async (session) => {
+        const raceOrder = await cols.orders.findOne(
+          { userId, idempotencyKey },
+          { session, projection: { _id: 0 } }
+        );
+        if (raceOrder) {
+          if (!raceOrder.isTestOrder && raceOrder.paymentStatus !== 'NOT CHARGED') {
+            throw new CheckoutValidationError(
+              'This checkout key was already used for a live order.'
+            );
+          }
+          return { reused: true as const, orderId: raceOrder.id };
+        }
+
+        const pricing = await priceAndReserveCartItems(
+          session,
+          items,
+          {
+            reserveStock: false,
+            settingsRecord: activeSettings,
+          },
+          cols
+        );
+        const orderId = await generateUniqueOrderId(session, cols);
+        const paymentId = `pay_test_${crypto.randomUUID()}`;
+
+        await cols.orders.insertOne(
+          {
+            id: orderId,
+            userId,
+            idempotencyKey,
+            status: 'Order Placed',
+            inventoryStatus: 'not_deducted',
+            reservationExpiresAt: null,
+            stockShortageJson: null,
+            paymentMethod: 'Online Payment',
+            paymentStatus: 'NOT CHARGED',
+            isTestOrder: true,
+            subtotalPaise: pricing.subtotalPaise,
+            taxPaise: pricing.taxPaise,
+            gstRateBps: pricing.gstRateBps,
+            hsnCode: pricing.hsnCode,
+            gstMode: pricing.gstMode,
+            deliveryFeePaise: pricing.deliveryFeePaise,
+            handlingFeePaise: pricing.handlingFeePaise,
+            totalPaise: pricing.totalPaise,
+            currency: 'INR',
+            shippingAddressJson: JSON.stringify(address),
+            trackingCourier: null,
+            trackingNumber: null,
+            trackingUrl: null,
+            dispatchedAt: null,
+            placedAt: formatOrderDate(now),
+            completedAt: null,
+            cancelledAt: null,
+            cancellationReason: null,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          { session }
+        );
+
+        if (pricing.lines.length > 0) {
+          await cols.orderItems.insertMany(
+            pricing.lines.map((line) => ({
+              id: `oi_${crypto.randomUUID()}`,
+              orderId,
+              productId: line.productId,
+              variantId: line.variantId,
+              productNameSnapshot: line.name,
+              productImageSnapshot: line.image,
+              packSize: line.packSize,
+              quantity: line.quantity,
+              unitPricePaise: line.unitPricePaise,
+              lineTotalPaise: line.lineTotalPaise,
+            })),
+            { session }
+          );
+        }
+
+        await cols.payments.insertOne(
+          {
+            id: paymentId,
+            orderId,
+            razorpayOrderId: null,
+            razorpayPaymentId: null,
+            paymentMethod: 'Online Payment',
+            paymentChannel: 'test-checkout',
+            gatewayStatus: null,
+            paymentStatus: 'NOT CHARGED',
+            isTestPayment: true,
+            refundStatus: 'None',
+            refundType: 'None',
+            refundedAmountPaise: 0,
+            lastRefundId: null,
+            lastWebhookEventId: null,
+            lastEventCreatedAt: null,
+            verifiedAt: null,
+            amountPaise: pricing.totalPaise,
+            currency: 'INR',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          { session }
+        );
+
+        return { reused: false as const, orderId };
+      });
+
+      const hydrated = (await hydrateSerializedOrder(created.orderId, undefined, cols))!;
+      res.status(created.reused ? 200 : 201).json({
+        order: hydrated,
+        testMode: true,
+      });
+    } catch (err) {
+      if (err instanceof CheckoutValidationError) {
+        res.status(400).json({
+          code: 'TEST_CHECKOUT_ERROR',
+          message: err.message,
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
 
 // ---------------------------------------------------------------------------
 // Cash on Delivery Discontinued (Prepaid Online Orders Only)
 // ---------------------------------------------------------------------------
 
-router.post('/orders', requireAuth, (_req: AuthRequest, res) => {
+router.post('/orders', authGuard, (_req: AuthRequest, res) => {
   res.status(410).json({
     code: 'COD_DISCONTINUED',
     message:
@@ -1052,8 +1306,8 @@ router.post('/orders', requireAuth, (_req: AuthRequest, res) => {
 
 router.post(
   '/payments/create-order',
-  requireAuth,
-  checkoutLimiter,
+  authGuard,
+  orderCheckoutLimiter,
   async (req: AuthRequest, res, next) => {
     try {
       if (
@@ -1770,6 +2024,9 @@ router.get('/payments/:paymentId/status', requireAuth, async (req: AuthRequest, 
   }
 });
 
+  return router;
+}
+
 // ---------------------------------------------------------------------------
 // Razorpay Webhook Handler (Mounted BEFORE express.json() with express.raw)
 // ---------------------------------------------------------------------------
@@ -2280,4 +2537,4 @@ export async function razorpayWebhookHandler(req: Request, res: Response): Promi
   }
 }
 
-export default router;
+export default createOrderRouter();

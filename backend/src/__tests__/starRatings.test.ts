@@ -33,6 +33,10 @@ function matchesFilter<T extends Record<string, unknown>>(
       if (!list.includes(doc[key])) return false;
       continue;
     }
+    if (expected && typeof expected === 'object' && '$ne' in expected) {
+      if (doc[key] === (expected as { $ne: unknown }).$ne) return false;
+      continue;
+    }
     if (doc[key] !== expected) return false;
   }
   return true;

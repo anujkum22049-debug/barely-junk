@@ -35,18 +35,29 @@ export const OrderSuccessPage: React.FC = () => {
   const paymentStatus = order.payment?.paymentStatus ?? order.paymentStatus ?? 'Pending';
   const paymentMeta = getPaymentStatusMeta(paymentStatus);
   const isDemo = Boolean(order.isDemoOrder || order.payment?.isDemoPayment);
+  const isTestOrder = Boolean(
+    order.isTestOrder ||
+      order.payment?.isTestPayment ||
+      paymentStatus === 'NOT CHARGED'
+  );
   const isPaid = paymentStatus === 'Paid' || paymentStatus === 'Partially Refunded' || paymentStatus === 'Refunded';
 
   const statusIcon =
     paymentStatus === 'Failed' ? (
       <AlertCircle className="w-8 h-8" />
+    ) : isTestOrder ? (
+      <CheckCircle2 className="w-8 h-8" />
     ) : !isPaid ? (
       <Clock className="w-8 h-8" />
     ) : (
       <CheckCircle2 className="w-8 h-8" />
     );
 
-  const totalLabel = isPaid ? 'Total Paid' : 'Order Total';
+  const totalLabel = isTestOrder
+    ? 'Order Total (Not Charged)'
+    : isPaid
+      ? 'Total Paid'
+      : 'Order Total';
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
@@ -56,7 +67,7 @@ export const OrderSuccessPage: React.FC = () => {
             className={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center mb-4 ${
               paymentStatus === 'Failed'
                 ? 'bg-red-50 text-red-600'
-                : !isPaid
+                : isTestOrder || !isPaid
                   ? 'bg-[#FDF5E4] text-[#7A4F0B]'
                   : 'bg-[#e8f0e6] text-[#3a6b35]'
             }`}
@@ -64,24 +75,32 @@ export const OrderSuccessPage: React.FC = () => {
             {statusIcon}
           </div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[#3a6b35]">
-            {isDemo ? 'Demo Order Confirmation' : 'Order Confirmation'}
+            {isTestOrder
+              ? 'Test Order Confirmation'
+              : isDemo
+                ? 'Demo Order Confirmation'
+                : 'Order Confirmation'}
           </p>
           <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
             Order #{order.id}{' '}
-            {paymentStatus === 'Failed'
-              ? 'Payment Failed'
-              : isPaid
-                ? 'Confirmed'
-                : 'Awaiting Payment Verification'}
+            {isTestOrder
+              ? 'Placed (Test Order)'
+              : paymentStatus === 'Failed'
+                ? 'Payment Failed'
+                : isPaid
+                  ? 'Confirmed'
+                  : 'Awaiting Payment Verification'}
           </h1>
           <p className="mt-2 text-sm text-neutral-600 max-w-md mx-auto">
-            {isDemo
-              ? 'Frontend demo confirmation — no real Razorpay payment or bank settlement was processed.'
-              : isPaid
-                ? 'Your Barely Junk snack box is being prepared and your Razorpay payment is verified.'
-                : paymentStatus === 'Failed'
-                  ? 'Online payment could not be verified. Please retry checkout with your saved cart.'
-                  : 'Your checkout session is awaiting final Razorpay payment verification.'}
+            {isTestOrder
+              ? 'Development test order saved to the database with NOT CHARGED payment status. No Razorpay payment was charged and inventory stock was not deducted.'
+              : isDemo
+                ? 'Frontend demo confirmation — no real Razorpay payment or bank settlement was processed.'
+                : isPaid
+                  ? 'Your Barely Junk snack box is being prepared and your Razorpay payment is verified.'
+                  : paymentStatus === 'Failed'
+                    ? 'Online payment could not be verified. Please retry checkout with your saved cart.'
+                    : 'Your checkout session is awaiting final Razorpay payment verification.'}
           </p>
         </div>
 
@@ -89,10 +108,17 @@ export const OrderSuccessPage: React.FC = () => {
         <div className="mt-8 rounded-2xl bg-[#FBF9F4] border border-[#EAE5D9] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600 pb-3 border-b border-[#EAE6DC]">
             <span>Placed on {order.placedAt}</span>
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#2c5228]">
-              <PackageCheck className="w-4 h-4" />
-              {order.status}
-            </span>
+            <div className="inline-flex items-center gap-2">
+              {isTestOrder && (
+                <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-amber-800 text-[10.5px] font-bold uppercase tracking-wider">
+                  TEST ORDER
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#2c5228]">
+                <PackageCheck className="w-4 h-4" />
+                {order.status}
+              </span>
+            </div>
           </div>
 
           <div className="space-y-3">
@@ -130,7 +156,7 @@ export const OrderSuccessPage: React.FC = () => {
             <div className="sm:text-right space-y-1">
               <div className="flex sm:justify-end items-center gap-2 flex-wrap">
                 <span className="font-semibold text-[#1D3F1E]">
-                  {order.paymentMethod}
+                  {isTestOrder ? 'Test Checkout' : order.paymentMethod}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${paymentMeta.badgeClass}`}
@@ -148,7 +174,7 @@ export const OrderSuccessPage: React.FC = () => {
               <p className="font-display text-lg font-extrabold text-[#1D3F1E] tabular-nums">
                 {totalLabel}: ₹{order.total}
               </p>
-              {!isDemo && order.payment?.razorpayPaymentId && (
+              {!isDemo && !isTestOrder && order.payment?.razorpayPaymentId && (
                 <p className="text-[11px] text-neutral-500 tabular-nums">
                   Ref: {order.payment.razorpayPaymentId}
                 </p>

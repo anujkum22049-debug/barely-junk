@@ -131,6 +131,7 @@ export function buildCustomerDirectory(
     paymentStatus: string;
     totalPaise: number;
     createdAt: string;
+    isTestOrder?: boolean;
   }>,
   paymentRows: Array<{
     orderId: string;
@@ -161,16 +162,21 @@ export function buildCustomerDirectory(
       totalRefundedPaise: 0,
     };
 
+    const isTestOrder = Boolean(order.isTestOrder) || order.paymentStatus === 'NOT CHARGED';
     current.orderCount += 1;
     const refundedPaise = Math.min(order.totalPaise, refundedByOrder.get(order.id) ?? 0);
     if (
-      order.paymentStatus === 'Paid' ||
-      order.paymentStatus === 'Partially Refunded' ||
-      order.paymentStatus === 'Refunded'
+      !isTestOrder &&
+      (order.paymentStatus === 'Paid' ||
+        order.paymentStatus === 'Partially Refunded' ||
+        order.paymentStatus === 'Refunded')
     ) {
       current.totalRefundedPaise += refundedPaise;
     }
-    if (order.paymentStatus === 'Paid' || order.paymentStatus === 'Partially Refunded') {
+    if (
+      !isTestOrder &&
+      (order.paymentStatus === 'Paid' || order.paymentStatus === 'Partially Refunded')
+    ) {
       current.paidOrderCount += 1;
       current.totalPaidSpendPaise += Math.max(0, order.totalPaise - refundedPaise);
     }
@@ -211,6 +217,7 @@ export function computeAdminOverviewMetrics(input: {
     paymentMethod: string;
     paymentStatus: string;
     totalPaise: number;
+    isTestOrder?: boolean;
   }>;
   payments: Array<{
     orderId: string;
@@ -265,20 +272,26 @@ export function computeAdminOverviewMetrics(input: {
       ordersByStatus[o.status] += 1;
     }
 
-    if (o.inventoryStatus === 'shortage' && o.status !== 'Cancelled') {
+    const isTestOrder = Boolean(o.isTestOrder) || o.paymentStatus === 'NOT CHARGED';
+
+    if (!isTestOrder && o.inventoryStatus === 'shortage' && o.status !== 'Cancelled') {
       shortageOrdersCount += 1;
     }
 
     const refundedPaise = Math.min(o.totalPaise, refundedByOrder.get(o.id) ?? 0);
     if (
-      o.paymentStatus === 'Paid' ||
-      o.paymentStatus === 'Partially Refunded' ||
-      o.paymentStatus === 'Refunded'
+      !isTestOrder &&
+      (o.paymentStatus === 'Paid' ||
+        o.paymentStatus === 'Partially Refunded' ||
+        o.paymentStatus === 'Refunded')
     ) {
       grossRevenuePaise += Math.max(0, o.totalPaise);
       totalRefundedPaise += refundedPaise;
     }
-    if (o.paymentStatus === 'Paid' || o.paymentStatus === 'Partially Refunded') {
+    if (
+      !isTestOrder &&
+      (o.paymentStatus === 'Paid' || o.paymentStatus === 'Partially Refunded')
+    ) {
       netRevenuePaise += Math.max(0, o.totalPaise - refundedPaise);
       paidOrdersCount += 1;
     }
@@ -396,6 +409,7 @@ export function computeAdminOverviewFromAggregates(input: {
     status: string;
     inventoryStatus: string | null;
     paymentStatus: string;
+    isTestOrder?: boolean;
     count: number;
     totalPaise: number | string;
     refundedPaise: number | string;
@@ -438,6 +452,7 @@ export function computeAdminOverviewFromAggregates(input: {
     const cnt = Math.max(0, Number(row.count || 0));
     const sumTotal = Math.max(0, Number(row.totalPaise || 0));
     const sumRefunded = Math.min(sumTotal, Math.max(0, Number(row.refundedPaise || 0)));
+    const isTestOrder = Boolean(row.isTestOrder) || row.paymentStatus === 'NOT CHARGED';
 
     totalOrdersCount += cnt;
     if (
@@ -450,19 +465,23 @@ export function computeAdminOverviewFromAggregates(input: {
       ordersByStatus[row.status] += cnt;
     }
 
-    if (row.inventoryStatus === 'shortage' && row.status !== 'Cancelled') {
+    if (!isTestOrder && row.inventoryStatus === 'shortage' && row.status !== 'Cancelled') {
       shortageOrdersCount += cnt;
     }
 
     if (
-      row.paymentStatus === 'Paid' ||
-      row.paymentStatus === 'Partially Refunded' ||
-      row.paymentStatus === 'Refunded'
+      !isTestOrder &&
+      (row.paymentStatus === 'Paid' ||
+        row.paymentStatus === 'Partially Refunded' ||
+        row.paymentStatus === 'Refunded')
     ) {
       grossRevenuePaise += sumTotal;
       totalRefundedPaise += sumRefunded;
     }
-    if (row.paymentStatus === 'Paid' || row.paymentStatus === 'Partially Refunded') {
+    if (
+      !isTestOrder &&
+      (row.paymentStatus === 'Paid' || row.paymentStatus === 'Partially Refunded')
+    ) {
       netRevenuePaise += Math.max(0, sumTotal - sumRefunded);
       paidOrdersCount += cnt;
     }
@@ -617,6 +636,7 @@ export interface CancelOrderStore {
     stockShortageJson: string | null;
     paymentMethod: string;
     paymentStatus: string;
+    isTestOrder?: boolean;
   } | null>;
   getPayment(orderId: string): Promise<{
     id: string;
@@ -627,6 +647,7 @@ export interface CancelOrderStore {
     paymentStatus: string;
     amountPaise: number;
     refundedAmountPaise: number;
+    isTestPayment?: boolean;
   } | null>;
   issueGatewayRefund(params: {
     razorpayPaymentId: string;
@@ -720,7 +741,14 @@ export async function cancelAdminOrderWithGuard(
       }
     | undefined;
 
+  const isTestOrder =
+    Boolean(order.isTestOrder) ||
+    Boolean(payment?.isTestPayment) ||
+    order.paymentStatus === 'NOT CHARGED' ||
+    payment?.paymentStatus === 'NOT CHARGED';
+
   if (
+    !isTestOrder &&
     input.refundRemaining &&
     payment &&
     (payment.paymentStatus === 'Paid' || payment.paymentStatus === 'Partially Refunded')
@@ -968,6 +996,8 @@ export function buildRefundOrderSummaries(input: {
   return input.orders
     .filter(
       (o) =>
+        o.isTestOrder !== true &&
+        o.paymentStatus !== 'NOT CHARGED' &&
         o.paymentMethod === 'Online Payment' &&
         (o.paymentStatus === 'Paid' ||
           o.paymentStatus === 'Partially Refunded' ||
@@ -1030,6 +1060,7 @@ router.get('/overview', async (_req, res, next) => {
             status: string;
             inventoryStatus: string | null;
             paymentStatus: string;
+            isTestOrder: boolean;
           };
           count: number;
           totalPaise: number;
@@ -1056,6 +1087,7 @@ router.get('/overview', async (_req, res, next) => {
                 status: '$status',
                 inventoryStatus: '$inventoryStatus',
                 paymentStatus: '$paymentStatus',
+                isTestOrder: { $eq: [{ $ifNull: ['$isTestOrder', false] }, true] },
               },
               count: { $sum: 1 },
               totalPaise: { $sum: '$totalPaise' },
@@ -1116,6 +1148,7 @@ router.get('/overview', async (_req, res, next) => {
       status: row._id.status,
       inventoryStatus: row._id.inventoryStatus ?? null,
       paymentStatus: row._id.paymentStatus,
+      isTestOrder: Boolean(row._id.isTestOrder),
       count: row.count,
       totalPaise: row.totalPaise,
       refundedPaise: row.refundedPaise,
@@ -1338,10 +1371,19 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
 
     const nextStatus = parsed.data.status;
 
+    if (existing.isTestOrder && isProductionEnv()) {
+      res.status(409).json({
+        code: 'TEST_ORDER_NOT_FULFILLABLE_IN_PRODUCTION',
+        message: 'Development test orders cannot be fulfilled in production.',
+      });
+      return;
+    }
+
     if (
-      nextStatus === 'Processing' ||
-      nextStatus === 'Dispatched' ||
-      nextStatus === 'Completed'
+      !existing.isTestOrder &&
+      (nextStatus === 'Processing' ||
+        nextStatus === 'Dispatched' ||
+        nextStatus === 'Completed')
     ) {
       if (existing.inventoryStatus !== 'reserved') {
         res.status(409).json({
@@ -1462,6 +1504,7 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
     );
 
     if (
+      !serializedOrder.isTestOrder &&
       nextStatus === 'Dispatched' &&
       existing.status !== 'Dispatched' &&
       serializedOrder.customerEmail
@@ -1532,6 +1575,7 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
                 stockShortageJson: 1,
                 paymentMethod: 1,
                 paymentStatus: 1,
+                isTestOrder: 1,
               },
             }
           );
@@ -1551,6 +1595,7 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
                 paymentStatus: 1,
                 amountPaise: 1,
                 refundedAmountPaise: 1,
+                isTestPayment: 1,
               },
             }
           );
@@ -1640,8 +1685,9 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
             let inventoryTransition = 'unchanged';
 
             if (
-              claimedOrder.inventoryStatus === 'reserved' ||
-              claimedOrder.inventoryStatus === 'shortage'
+              !claimedOrder.isTestOrder &&
+              (claimedOrder.inventoryStatus === 'reserved' ||
+                claimedOrder.inventoryStatus === 'shortage')
             ) {
               const releasedClaim = await cols.orders.findOneAndUpdate(
                 {
@@ -1754,7 +1800,7 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
       ownerRow ?? null
     );
 
-    if (serializedCancelled.customerEmail) {
+    if (!serializedCancelled.isTestOrder && serializedCancelled.customerEmail) {
       void getActiveStoreSettings()
         .then((active) =>
           dispatchIdempotentTransactionalEmail({
@@ -1820,6 +1866,13 @@ router.post('/orders/:id/resolve-shortage', async (req: AuthRequest, res, next) 
 
     if (!existing) {
       res.status(404).json({ code: 'ORDER_NOT_FOUND', message: 'Order not found.' });
+      return;
+    }
+    if (existing.isTestOrder) {
+      res.status(400).json({
+        code: 'NO_SHORTAGE',
+        message: 'Test orders do not reserve or allocate inventory.',
+      });
       return;
     }
     if (existing.inventoryStatus !== 'shortage') {
@@ -1982,6 +2035,19 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
       res
         .status(404)
         .json({ code: 'ORDER_NOT_FOUND', message: 'Order payment not found.' });
+      return;
+    }
+
+    if (
+      orderRow.isTestOrder ||
+      paymentRow.isTestPayment ||
+      orderRow.paymentStatus === 'NOT CHARGED' ||
+      paymentRow.paymentStatus === 'NOT CHARGED'
+    ) {
+      res.status(400).json({
+        code: 'NOT_REFUNDABLE',
+        message: 'Test orders (NOT CHARGED) cannot be refunded.',
+      });
       return;
     }
 
@@ -3012,6 +3078,7 @@ router.get('/refunds', async (req, res, next) => {
     const baseStages: Record<string, unknown>[] = [
       {
         $match: {
+          isTestOrder: { $ne: true },
           paymentMethod: 'Online Payment',
           paymentStatus: { $in: ['Paid', 'Partially Refunded', 'Refunded'] },
         },
@@ -3223,7 +3290,13 @@ router.get('/customers', async (req, res, next) => {
               $filter: {
                 input: '$userOrders',
                 as: 'o',
-                cond: { $in: ['$$o.paymentStatus', ['Paid', 'Partially Refunded']] },
+                cond: {
+                  $and: [
+                    { $ne: ['$$o.isTestOrder', true] },
+                    { $ne: ['$$o.paymentStatus', 'NOT CHARGED'] },
+                    { $in: ['$$o.paymentStatus', ['Paid', 'Partially Refunded']] },
+                  ],
+                },
               },
             },
           },
@@ -3236,7 +3309,13 @@ router.get('/customers', async (req, res, next) => {
                   '$$value',
                   {
                     $cond: [
-                      { $in: ['$$this.paymentStatus', ['Paid', 'Partially Refunded']] },
+                      {
+                        $and: [
+                          { $ne: ['$$this.isTestOrder', true] },
+                          { $ne: ['$$this.paymentStatus', 'NOT CHARGED'] },
+                          { $in: ['$$this.paymentStatus', ['Paid', 'Partially Refunded']] },
+                        ],
+                      },
                       {
                         $max: [
                           0,
@@ -3270,9 +3349,15 @@ router.get('/customers', async (req, res, next) => {
                   {
                     $cond: [
                       {
-                        $in: [
-                          '$$this.paymentStatus',
-                          ['Paid', 'Partially Refunded', 'Refunded'],
+                        $and: [
+                          { $ne: ['$$this.isTestOrder', true] },
+                          { $ne: ['$$this.paymentStatus', 'NOT CHARGED'] },
+                          {
+                            $in: [
+                              '$$this.paymentStatus',
+                              ['Paid', 'Partially Refunded', 'Refunded'],
+                            ],
+                          },
                         ],
                       },
                       {

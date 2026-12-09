@@ -5,7 +5,7 @@ import { aggregateApprovedReviewStatsByProduct } from '../../../shared/reviewLog
 import type { CartItem, PackSize } from '../../../shared/types.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
-import { getRazorpayServerConfig } from '../services/config.ts';
+import { getRazorpayServerConfig, isProductionEnv } from '../services/config.ts';
 import { createDbRateLimitMiddleware } from '../services/dbRateLimitAndLocks.ts';
 import { logError, logWarn } from '../services/logger.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
@@ -218,6 +218,7 @@ router.get('/store/settings', async (_req, res) => {
     res.json({
       settings: active.settings,
       razorpayConfigured: getRazorpayServerConfig().liveConfigured,
+      testCheckoutEnabled: !isProductionEnv(),
     });
   } catch (error) {
     logError('store.settings_fetch_failed', error);
