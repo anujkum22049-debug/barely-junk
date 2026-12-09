@@ -217,6 +217,7 @@ interface StoreContextValue {
   userReviews: ProductReview[];
   eligibleReviewItems: ReviewEligibilityItem[];
   activeReviewReminder: ReviewEligibilityItem | null;
+  myReviewsLoading: boolean;
   refreshMyReviews: () => Promise<void>;
   syncProductRatingStats: (snapshot: ProductRatingSnapshot) => void;
   getProductReviewSummary: (productId: string) => ProductReviewSummary;
@@ -367,6 +368,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [serverEligibleItems, setServerEligibleItems] = useState<ReviewEligibilityItem[] | null>(
     null
   );
+  const [myReviewsLoading, setMyReviewsLoading] = useState<boolean>(false);
   const [snoozedUntilByProduct, setSnoozedUntilByProduct] = useState<Record<string, number>>({});
   const [reminderDismissedThisSession, setReminderDismissedThisSession] = useState(false);
   const [googleRedirectError, setGoogleRedirectError] = useState<string | null>(null);
@@ -379,6 +381,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const guestTouchedCartRef = useRef(false);
   const serverCartReadyRef = useRef(false);
   const activeSessionUserIdRef = useRef('');
+  const inFlightOrdersRefreshRef = useRef<Promise<void> | null>(null);
+  const inFlightMyReviewsRefreshRef = useRef<Promise<{
+    reviews: ProductReview[];
+    eligibleItems: ReviewEligibilityItem[];
+  } | null> | null>(null);
+  const lastCustomerSyncAtRef = useRef<number>(0);
   const navigateRef = useRef<(page: PageRoute, options?: NavigateOptions) => void>(() => {});
 
   const showToast = useCallback((message: string) => {
@@ -484,45 +492,76 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const refreshOrders = useCallback(async () => {
-    try {
-      const res = await apiRequest<{ orders: Order[] }>('/api/orders', {
-        method: 'GET',
-      });
-      const list = Array.isArray(res.orders)
-        ? res.orders.map((o) => hydrateBackendOrderImages(normalizeStoredOrder(o)))
-        : [];
-      setOrders(list);
-    } catch {
-      // Ignore transient errors
+    if (inFlightOrdersRefreshRef.current) {
+      return inFlightOrdersRefreshRef.current;
     }
+    const task = (async () => {
+      try {
+        const res = await apiRequest<{ orders: Order[] }>('/api/orders', {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        const list = Array.isArray(res.orders)
+          ? res.orders.map((o) => hydrateBackendOrderImages(normalizeStoredOrder(o)))
+          : [];
+        setOrders(list);
+      } catch {
+        // Ignore transient errors
+      } finally {
+        inFlightOrdersRefreshRef.current = null;
+      }
+    })();
+    inFlightOrdersRefreshRef.current = task;
+    return task;
+  }, []);
+
+  const fetchAndSyncMyReviews = useCallback(async (): Promise<{
+    reviews: ProductReview[];
+    eligibleItems: ReviewEligibilityItem[];
+  } | null> => {
+    if (inFlightMyReviewsRefreshRef.current) {
+      return inFlightMyReviewsRefreshRef.current;
+    }
+    setMyReviewsLoading(true);
+    const task = (async () => {
+      try {
+        const res = await apiRequest<{
+          reviews: ProductReview[];
+          eligibleItems: ReviewEligibilityItem[];
+          snoozedUntilByProduct?: Record<string, number>;
+        }>('/api/reviews/my', { method: 'GET', cache: 'no-store' });
+
+        const reviews = Array.isArray(res.reviews) ? res.reviews : [];
+        const eligibleItems = Array.isArray(res.eligibleItems)
+          ? res.eligibleItems.map((item) => ({
+              ...item,
+              productImage:
+                productsRef.current.find((p) => p.id === item.productId)?.image ||
+                item.productImage,
+            }))
+          : [];
+
+        setUserReviews(reviews);
+        setServerEligibleItems(eligibleItems);
+        if (res.snoozedUntilByProduct) {
+          setSnoozedUntilByProduct(res.snoozedUntilByProduct);
+        }
+        lastCustomerSyncAtRef.current = Date.now();
+        return { reviews, eligibleItems };
+      } catch {
+        return null;
+      } finally {
+        inFlightMyReviewsRefreshRef.current = null;
+        setMyReviewsLoading(false);
+      }
+    })();
+    inFlightMyReviewsRefreshRef.current = task;
+    return task;
   }, []);
 
   const refreshMyReviews = useCallback(async () => {
-    try {
-      const res = await apiRequest<{
-        reviews: ProductReview[];
-        eligibleItems: ReviewEligibilityItem[];
-        snoozedUntilByProduct?: Record<string, number>;
-      }>('/api/reviews/my', { method: 'GET', cache: 'no-store' });
-
-      setUserReviews(Array.isArray(res.reviews) ? res.reviews : []);
-      if (Array.isArray(res.eligibleItems)) {
-        setServerEligibleItems(
-          res.eligibleItems.map((item) => ({
-            ...item,
-            productImage:
-              productsRef.current.find((p) => p.id === item.productId)?.image ||
-              item.productImage,
-          }))
-        );
-      }
-      if (res.snoozedUntilByProduct) {
-        setSnoozedUntilByProduct(res.snoozedUntilByProduct);
-      }
-    } catch {
-      // Fallback gracefully
-    }
-  }, []);
+    await fetchAndSyncMyReviews();
+  }, [fetchAndSyncMyReviews]);
 
   const syncProductRatingStats = useCallback((snapshot: ProductRatingSnapshot) => {
     if (!snapshot?.productId) return;
@@ -803,6 +842,39 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
     }
   }, [currentPage, isOnline]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isAuthenticated || !isOnline) return;
+    const isOrderOrRatingRoute =
+      currentPage === 'product' || currentPage === 'orders' || currentPage === 'reviews';
+    if (!isOrderOrRatingRoute) return;
+
+    const syncIfNeeded = (force = false) => {
+      if (!force && Date.now() - lastCustomerSyncAtRef.current < 5_000) return;
+      void Promise.all([refreshOrders(), fetchAndSyncMyReviews()]);
+    };
+
+    syncIfNeeded(serverEligibleItems === null);
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      syncIfNeeded(false);
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [
+    currentPage,
+    fetchAndSyncMyReviews,
+    isAuthenticated,
+    isOnline,
+    refreshOrders,
+    serverEligibleItems,
+  ]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.cart, JSON.stringify(cart));
@@ -1267,6 +1339,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       : Promise.resolve();
     await Promise.allSettled([firebaseLogoutPromise, logoutSession()]);
     activeSessionUserIdRef.current = '';
+    lastCustomerSyncAtRef.current = 0;
+    inFlightOrdersRefreshRef.current = null;
+    inFlightMyReviewsRefreshRef.current = null;
+    setMyReviewsLoading(false);
     serverCartReadyRef.current = false;
     guestTouchedCartRef.current = false;
     setCart([]);
@@ -1467,8 +1543,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const eligibleReviewItems = useMemo(() => {
     if (!isAuthenticated) return [];
-    if (serverEligibleItems) return serverEligibleItems;
-    return getEligibleProductsForReview(orders, userReviews, products, user.email);
+    const fromOrders = getEligibleProductsForReview(
+      orders,
+      userReviews,
+      products,
+      user.email
+    );
+    if (!serverEligibleItems) {
+      return fromOrders;
+    }
+    const mergedByProduct = new Map<string, ReviewEligibilityItem>();
+    for (const item of serverEligibleItems) {
+      mergedByProduct.set(item.productId, item);
+    }
+    for (const fallbackItem of fromOrders) {
+      if (!mergedByProduct.has(fallbackItem.productId)) {
+        mergedByProduct.set(fallbackItem.productId, fallbackItem);
+      }
+    }
+    return Array.from(mergedByProduct.values()).sort((a, b) => {
+      const aTime = Date.parse(a.completedAt) || 0;
+      const bTime = Date.parse(b.completedAt) || 0;
+      return bTime - aTime;
+    });
   }, [isAuthenticated, orders, products, serverEligibleItems, user.email, userReviews]);
 
   const activeReviewReminder = useMemo(() => {
@@ -1506,9 +1603,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return { ok: false, message: 'Please sign in to submit a product rating.' };
       }
 
-      const eligibleItem = eligibleReviewItems.find(
+      const validation = validateReviewInput(input);
+      if (!validation.valid || !validation.sanitized) {
+        return {
+          ok: false,
+          message: validation.errors.rating || 'Please select a star rating from 1 to 5.',
+        };
+      }
+
+      let eligibleItem = eligibleReviewItems.find(
         (item) => item.productId === productId
       );
+      let existingForProduct =
+        eligibleItem?.existingReview ||
+        userReviews.find((rev) => rev.productId === productId);
+
+      if (!eligibleItem && isOnline) {
+        const synced = await fetchAndSyncMyReviews();
+        if (synced) {
+          eligibleItem = synced.eligibleItems.find(
+            (item) => item.productId === productId
+          );
+          existingForProduct =
+            eligibleItem?.existingReview ||
+            synced.reviews.find((rev) => rev.productId === productId);
+        }
+      }
+
       if (!eligibleItem) {
         return {
           ok: false,
@@ -1516,18 +1637,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             'Only customers with a Completed order containing this product can submit a rating.',
         };
       }
-      if (eligibleItem.existingReview) {
+      if (existingForProduct) {
         return {
           ok: false,
           message: 'You have already rated this product. You can update your rating instead.',
-        };
-      }
-
-      const validation = validateReviewInput(input);
-      if (!validation.valid || !validation.sanitized) {
-        return {
-          ok: false,
-          message: validation.errors.rating || 'Please select a star rating from 1 to 5.',
         };
       }
 
@@ -1545,6 +1658,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ...prev.filter((r) => r.id !== response.review.id),
         ]);
         await refreshMyReviews();
+        void refreshOrders();
         void refreshCatalog({ forceDbCheck: true });
         showToast(
           `Thank you! Your ${validation.sanitized.rating}-star rating is now live.`
@@ -1568,11 +1682,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [
       eligibleReviewItems,
+      fetchAndSyncMyReviews,
       isAuthenticated,
+      isOnline,
       refreshCatalog,
       refreshMyReviews,
+      refreshOrders,
       showToast,
       syncProductRatingStats,
+      userReviews,
     ]
   );
 
@@ -1728,6 +1846,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       userReviews,
       eligibleReviewItems,
       activeReviewReminder,
+      myReviewsLoading,
       refreshMyReviews,
       syncProductRatingStats,
       getProductReviewSummary,
@@ -1797,6 +1916,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       userReviews,
       eligibleReviewItems,
       activeReviewReminder,
+      myReviewsLoading,
       refreshMyReviews,
       syncProductRatingStats,
       getProductReviewSummary,

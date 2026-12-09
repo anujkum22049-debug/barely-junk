@@ -16,8 +16,11 @@ import type { AuthRequest } from '../middleware/auth.ts';
 import {
   createReviewRouter,
   createReviewSchema,
+  snoozeSchema,
   updateReviewSchema,
 } from '../routes/reviewRoutes.ts';
+import { moderateReviewSchema } from '../routes/adminRoutes.ts';
+import { serializeReview } from '../services/serializers.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
 
 function matchesFilter<T extends Record<string, unknown>>(
@@ -300,6 +303,42 @@ describe('Star-Only Product Rating System', () => {
       }).success,
       false
     );
+    assert.equal(
+      snoozeSchema.safeParse({
+        productId: 'p1',
+        userId: 'usr_hijack',
+      }).success,
+      false
+    );
+    assert.equal(
+      moderateReviewSchema.safeParse({
+        status: 'Approved',
+        userId: 'usr_hijack',
+      }).success,
+      false
+    );
+
+    const blankAuthorSerialized = serializeReview(
+      {
+        id: 'rev_test',
+        productId: 'p1',
+        userId: 'usr_1',
+        orderId: 'BJ-1',
+        rating: 5,
+        title: null,
+        comment: '',
+        status: 'Approved',
+        verifiedPurchase: true,
+        moderationNote: null,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      { name: '   ', email: 'buyer@example.com' },
+      { includePrivateFields: false }
+    );
+    assert.equal(blankAuthorSerialized.customerName, 'Verified Customer');
+    assert.equal(blankAuthorSerialized.userId, 'verified-customer');
+    assert.equal(blankAuthorSerialized.customerEmail, undefined);
   });
 
   it('determines eligibility strictly from Completed orders without fake defaults', () => {
@@ -652,6 +691,93 @@ describe('Star-Only Product Rating System', () => {
       const emptySummary = calculateProductReviewSummary('unrated-product', []);
       assert.equal(emptySummary.averageRating, 0);
       assert.equal(emptySummary.totalReviews, 0);
+
+      // 13. GET /api/reviews/my returns accurate eligibility & submitted ratings
+      const myBuyer1Res = await fetch(`${baseUrl}/api/reviews/my`, {
+        headers: { 'x-test-user': 'buyer1' },
+      });
+      assert.equal(myBuyer1Res.status, 200);
+      const myBuyer1Body = (await myBuyer1Res.json()) as {
+        reviews: Array<{ productId: string; rating: number }>;
+        eligibleItems: Array<{ productId: string; existingReview?: { rating: number } }>;
+      };
+      assert.equal(myBuyer1Body.reviews.length, 1);
+      assert.equal(myBuyer1Body.eligibleItems.length, 1);
+      assert.equal(myBuyer1Body.eligibleItems[0].existingReview?.rating, 4);
+
+      const myNonBuyerRes = await fetch(`${baseUrl}/api/reviews/my`, {
+        headers: { 'x-test-user': 'nonbuyer' },
+      });
+      assert.equal(myNonBuyerRes.status, 200);
+      const myNonBuyerBody = (await myNonBuyerRes.json()) as {
+        reviews: unknown[];
+        eligibleItems: unknown[];
+      };
+      assert.equal(myNonBuyerBody.reviews.length, 0);
+      assert.equal(myNonBuyerBody.eligibleItems.length, 0);
+
+      // 14. Security hardening: unknown products, NoSQL operator injection, oversized IDs, and snooze guards
+      const noSqlRes = await fetch(`${baseUrl}/api/reviews`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-user': 'buyer1',
+        },
+        body: JSON.stringify({
+          productId: { $ne: '' },
+          orderId: 'BJ-1001',
+          rating: 5,
+        }),
+      });
+      assert.equal(noSqlRes.status, 400);
+
+      const unknownProductSnooze = await fetch(`${baseUrl}/api/reviews/snooze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-user': 'buyer1',
+        },
+        body: JSON.stringify({ productId: 'non-existent-product' }),
+      });
+      assert.equal(unknownProductSnooze.status, 404);
+
+      const validSnooze = await fetch(`${baseUrl}/api/reviews/snooze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-user': 'buyer1',
+        },
+        body: JSON.stringify({ productId: 'makhana-sour-cream-onion' }),
+      });
+      assert.equal(validSnooze.status, 200);
+
+      const oversizedPatch = await fetch(
+        `${baseUrl}/api/reviews/${'a'.repeat(129)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-test-user': 'buyer1',
+          },
+          body: JSON.stringify({ rating: 5 }),
+        }
+      );
+      assert.equal(oversizedPatch.status, 400);
+
+      // 15. Editing a rating linked to a reverted/released order is blocked
+      await fakeCols.orders.findOneAndUpdate(
+        { id: 'BJ-1001' },
+        { $set: { status: 'Processing' } }
+      );
+      const editAfterRevert = await fetch(`${baseUrl}/api/reviews/${createBody1.review.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-user': 'buyer1',
+        },
+        body: JSON.stringify({ rating: 5 }),
+      });
+      assert.equal(editAfterRevert.status, 403);
     } finally {
       await new Promise<void>((resolve, reject) =>
         server.close((err) => (err ? reject(err) : resolve()))

@@ -378,7 +378,7 @@ export function serializeReview(
     productId: row.productId,
     userId: options.includePrivateFields ? row.userId : 'verified-customer',
     customerEmail: options.includePrivateFields ? author.email : undefined,
-    customerName: author.name,
+    customerName: author.name?.trim() || 'Verified Customer',
     orderId: options.includePrivateFields ? row.orderId : '',
     rating: row.rating as ReviewRating,
     title: options.includePrivateFields ? row.title ?? undefined : undefined,

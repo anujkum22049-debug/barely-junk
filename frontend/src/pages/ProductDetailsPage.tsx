@@ -12,7 +12,6 @@ import { checkBackendDatabaseReady } from '../services/apiClient';
 import {
   fetchPublicProductReviews,
   isLiveReviewApiConfigured,
-  isProductEligibleForReview,
 } from '../services/reviewService';
 import { PackSize, ProductReviewSummary } from '../types';
 import {
@@ -29,8 +28,6 @@ export const ProductDetailsPage: React.FC = () => {
     selectedProductId,
     isOnline,
     isAuthenticated,
-    user,
-    orders,
     getProductReviewSummary,
     getCustomerReviewForProduct,
     navigate,
@@ -54,9 +51,6 @@ export const ProductDetailsPage: React.FC = () => {
     setPublicSummary(null);
   }, [product.id, product.defaultSize]);
 
-  const isEligibleForReview =
-    isAuthenticated &&
-    isProductEligibleForReview(orders, product.id, user.email);
   const existingCustomerReview = isAuthenticated
     ? getCustomerReviewForProduct(product.id)
     : undefined;
@@ -400,7 +394,6 @@ export const ProductDetailsPage: React.FC = () => {
         {/* Customer Ratings Section */}
         <ProductReviewsSection
           product={product}
-          isEligibleToReview={isEligibleForReview}
           onSummaryUpdated={setPublicSummary}
         />
       </div>

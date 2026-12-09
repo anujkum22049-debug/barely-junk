@@ -27,9 +27,11 @@ export const updateReviewSchema = z
   })
   .strict();
 
-const snoozeSchema = z.object({
-  productId: z.string().trim().min(1).max(128),
-});
+export const snoozeSchema = z
+  .object({
+    productId: z.string().trim().min(1).max(128),
+  })
+  .strict();
 
 function isMongoDuplicateKeyError(err: unknown): boolean {
   return (
@@ -193,7 +195,7 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
         return;
       }
 
-      if (orderRow.status !== 'Completed') {
+      if (orderRow.status !== 'Completed' || orderRow.inventoryStatus === 'released') {
         res.status(403).json({
           code: 'ORDER_NOT_COMPLETED',
           message: 'Only Completed orders are eligible for product ratings.',
@@ -201,10 +203,24 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
         return;
       }
 
-      const purchasedLine = await cols.orderItems.findOne(
-        { orderId, productId },
-        { projection: { _id: 0 } }
-      );
+      const [productRow, purchasedLine] = await Promise.all([
+        cols.products.findOne(
+          { id: productId },
+          { projection: { _id: 0, id: 1 } }
+        ),
+        cols.orderItems.findOne(
+          { orderId, productId },
+          { projection: { _id: 0 } }
+        ),
+      ]);
+
+      if (!productRow) {
+        res.status(404).json({
+          code: 'PRODUCT_NOT_FOUND',
+          message: 'Product not found.',
+        });
+        return;
+      }
 
       if (!purchasedLine || purchasedLine.quantity <= 0) {
         res.status(403).json({
@@ -295,6 +311,14 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
     async (req: AuthRequest, res, next) => {
       try {
         const reviewId = (req.params.reviewId ?? '').trim();
+        if (!reviewId || reviewId.length > 128) {
+          res.status(400).json({
+            code: 'VALIDATION_ERROR',
+            message: 'Valid rating ID is required.',
+          });
+          return;
+        }
+
         const parsed = updateReviewSchema.safeParse(req.body);
         if (!parsed.success) {
           res.status(400).json({
@@ -333,6 +357,22 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
             code: 'RATING_HIDDEN_BY_ADMIN',
             message:
               'This rating was hidden by store moderation and cannot be modified.',
+          });
+          return;
+        }
+
+        const backingOrder = await cols.orders.findOne(
+          { id: existing.orderId, userId: user.id },
+          { projection: { _id: 0, id: 1, status: 1, inventoryStatus: 1 } }
+        );
+        if (
+          !backingOrder ||
+          backingOrder.status !== 'Completed' ||
+          backingOrder.inventoryStatus === 'released'
+        ) {
+          res.status(403).json({
+            code: 'ORDER_NOT_COMPLETED',
+            message: 'Only ratings linked to Completed orders can be updated.',
           });
           return;
         }
@@ -377,44 +417,62 @@ export function createReviewRouter(deps: ReviewRouterDeps = {}): Router {
     }
   );
 
-  router.post('/snooze', authGuard, async (req: AuthRequest, res, next) => {
-    try {
-      const parsed = snoozeSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          code: 'VALIDATION_ERROR',
-          message: 'Valid productId is required.',
-        });
-        return;
+  router.post(
+    '/snooze',
+    authGuard,
+    mutationLimiter,
+    async (req: AuthRequest, res, next) => {
+      try {
+        const parsed = snoozeSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({
+            code: 'VALIDATION_ERROR',
+            message: 'Valid productId is required.',
+          });
+          return;
+        }
+
+        const userId = req.auth!.user.id;
+        const { productId } = parsed.data;
+        const cols = await resolveCols();
+
+        const productRow = await cols.products.findOne(
+          { id: productId },
+          { projection: { _id: 0, id: 1 } }
+        );
+        if (!productRow) {
+          res.status(404).json({
+            code: 'PRODUCT_NOT_FOUND',
+            message: 'Product not found.',
+          });
+          return;
+        }
+
+        const snoozedUntilMs = computeSnoozeUntil();
+        const nowIso = new Date().toISOString();
+
+        await cols.reviewSnoozes.updateOne(
+          { userId, productId },
+          {
+            $set: {
+              snoozedUntilMs,
+              updatedAt: nowIso,
+            },
+            $setOnInsert: {
+              id: `snz_${crypto.randomUUID()}`,
+              userId,
+              productId,
+            },
+          },
+          { upsert: true }
+        );
+
+        res.json({ ok: true, productId, snoozedUntilMs });
+      } catch (err) {
+        next(err);
       }
-
-      const userId = req.auth!.user.id;
-      const { productId } = parsed.data;
-      const snoozedUntilMs = computeSnoozeUntil();
-      const nowIso = new Date().toISOString();
-      const cols = await resolveCols();
-
-      await cols.reviewSnoozes.updateOne(
-        { userId, productId },
-        {
-          $set: {
-            snoozedUntilMs,
-            updatedAt: nowIso,
-          },
-          $setOnInsert: {
-            id: `snz_${crypto.randomUUID()}`,
-            userId,
-            productId,
-          },
-        },
-        { upsert: true }
-      );
-
-      res.json({ ok: true, productId, snoozedUntilMs });
-    } catch (err) {
-      next(err);
     }
-  });
+  );
 
   return router;
 }

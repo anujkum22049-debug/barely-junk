@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Loader2,
@@ -13,6 +13,7 @@ import {
   fetchPublicProductReviews,
   formatReviewDate,
   isLiveReviewApiConfigured,
+  isProductEligibleForReview,
   validateReviewInput,
 } from '../services/reviewService';
 import { StarRatingDisplay, StarRatingInput } from './StarRating';
@@ -32,14 +33,21 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
 }) => {
   const {
     isOnline,
+    authLoading,
     isAuthenticated,
+    user,
+    orders,
     eligibleReviewItems,
+    myReviewsLoading,
     getProductReviewSummary,
     getCustomerReviewForProduct,
     submitProductReview,
     editProductReview,
     navigate,
   } = useStore();
+
+  const onSummaryUpdatedRef = useRef(onSummaryUpdated);
+  onSummaryUpdatedRef.current = onSummaryUpdated;
 
   const customerReview = isAuthenticated
     ? getCustomerReviewForProduct(product.id)
@@ -87,7 +95,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
               reviews: res.summary.reviews.filter((r) => r.status === 'Approved'),
             };
             setLiveSummary(sanitizedSummary);
-            onSummaryUpdated?.(sanitizedSummary);
+            onSummaryUpdatedRef.current?.(sanitizedSummary);
           }
         })
         .catch(() => {
@@ -110,7 +118,6 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
     customerReview?.status,
     customerReview?.rating,
     customerReview?.updatedAt,
-    onSummaryUpdated,
   ]);
 
   const localSummary = getProductReviewSummary(product.id);
@@ -120,7 +127,18 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
     isEligibleToReview !== undefined
       ? isEligibleToReview
       : isAuthenticated &&
-        eligibleReviewItems.some((item) => item.productId === product.id);
+        (eligibleReviewItems.some((item) => item.productId === product.id) ||
+          isProductEligibleForReview(orders, product.id, user.email));
+
+  const activeOrderForProduct = useMemo(() => {
+    if (!isAuthenticated || hasCompletedPurchase) return undefined;
+    return orders.find(
+      (order) =>
+        order.status !== 'Completed' &&
+        order.status !== 'Cancelled' &&
+        order.items.some((item) => item.productId === product.id && item.quantity > 0)
+    );
+  }, [hasCompletedPurchase, isAuthenticated, orders, product.id]);
 
   const canRateNew = Boolean(hasCompletedPurchase && !customerReview);
   const isHiddenByModeration = customerReview?.status === 'Rejected';
@@ -164,7 +182,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
           reviews: res.summary.reviews.filter((r) => r.status === 'Approved'),
         };
         setLiveSummary(sanitizedSummary);
-        onSummaryUpdated?.(sanitizedSummary);
+        onSummaryUpdatedRef.current?.(sanitizedSummary);
       }
 
       setSubmitSuccess(res.message);
@@ -320,10 +338,43 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
       )}
 
       {isAuthenticated && !hasCompletedPurchase && !customerReview && (
-        <p className="mb-6 text-xs text-neutral-600 bg-white border border-[#EAE5D9] rounded-xl px-4 py-3 inline-block">
-          Ratings unlock once an order containing {product.shortName} is marked{' '}
-          <span className="font-semibold text-[#1D3F1E]">Completed</span>.
-        </p>
+        authLoading || myReviewsLoading ? (
+          <div className="mb-6 inline-flex items-center gap-2 text-xs text-neutral-600 bg-white border border-[#EAE5D9] rounded-xl px-4 py-3">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3a6b35]" />
+            <span>Checking your verified purchase status...</span>
+          </div>
+        ) : (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-600 bg-white border border-[#EAE5D9] rounded-xl px-4 py-3 max-w-2xl">
+            <span>
+              {activeOrderForProduct ? (
+                <>
+                  Order <span className="font-semibold text-[#1D3F1E]">#{activeOrderForProduct.id}</span>{' '}
+                  containing {product.shortName} is currently{' '}
+                  <span className="font-semibold text-[#1D3F1E]">
+                    {activeOrderForProduct.status}
+                  </span>
+                  . Ratings unlock once it is marked{' '}
+                  <span className="font-semibold text-[#1D3F1E]">Completed</span>.
+                </>
+              ) : (
+                <>
+                  Ratings unlock once an order containing {product.shortName} is marked{' '}
+                  <span className="font-semibold text-[#1D3F1E]">Completed</span>.
+                </>
+              )}
+            </span>
+
+            {orders.length > 0 && (
+              <button
+                type="button"
+                onClick={() => navigate('orders')}
+                className="font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 whitespace-nowrap cursor-pointer"
+              >
+                View My Orders
+              </button>
+            )}
+          </div>
+        )
       )}
 
       {loadingLiveRatings && summary.totalReviews === 0 && (

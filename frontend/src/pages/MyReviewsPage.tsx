@@ -14,11 +14,7 @@ import { ProductImage } from '../components/ProductImage';
 import { ReviewModal } from '../components/ReviewForm';
 import { StarRatingDisplay } from '../components/StarRating';
 import { useStore } from '../context/StoreContext';
-import {
-  fetchMyReviews,
-  formatReviewDate,
-  isLiveReviewApiConfigured,
-} from '../services/reviewService';
+import { formatReviewDate } from '../services/reviewService';
 import { ProductReview, ReviewEligibilityItem, ReviewStatus } from '../types';
 import { resolveProductById } from '../utils/catalog';
 
@@ -56,10 +52,13 @@ function renderRatingStatusIcon(status: ReviewStatus): React.ReactNode {
 
 export const MyReviewsPage: React.FC = () => {
   const {
+    isOnline,
     isAuthenticated,
     products,
     userReviews,
     eligibleReviewItems,
+    myReviewsLoading,
+    refreshMyReviews,
     submitProductReview,
     editProductReview,
     navigate,
@@ -69,37 +68,11 @@ export const MyReviewsPage: React.FC = () => {
     null
   );
   const [editTarget, setEditTarget] = useState<ProductReview | null>(null);
-  const [liveReviews, setLiveReviews] = useState<ProductReview[] | null>(null);
-  const [liveEligibleItems, setLiveEligibleItems] = useState<
-    ReviewEligibilityItem[] | null
-  >(null);
-  const [loadingLive, setLoadingLive] = useState(false);
-  const [refreshVersion, setRefreshVersion] = useState(0);
 
   useEffect(() => {
-    if (!isAuthenticated || !isLiveReviewApiConfigured()) return;
-
-    const controller = new AbortController();
-    setLoadingLive(true);
-
-    fetchMyReviews(controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setLiveReviews(res.reviews);
-          setLiveEligibleItems(res.eligibleItems);
-        }
-      })
-      .catch(() => {
-        // Fallback to local ratings state if endpoint is unavailable
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoadingLive(false);
-        }
-      });
-
-    return () => controller.abort();
-  }, [isAuthenticated, refreshVersion]);
+    if (!isAuthenticated || !isOnline) return;
+    void refreshMyReviews();
+  }, [isAuthenticated, isOnline, refreshMyReviews]);
 
   if (!isAuthenticated) {
     return (
@@ -128,8 +101,8 @@ export const MyReviewsPage: React.FC = () => {
     );
   }
 
-  const resolvedReviews = liveReviews ?? userReviews;
-  const resolvedEligibleItems = liveEligibleItems ?? eligibleReviewItems;
+  const resolvedReviews = userReviews;
+  const resolvedEligibleItems = eligibleReviewItems;
   const pendingToRate = resolvedEligibleItems.filter(
     (item) => !item.existingReview
   );
@@ -224,7 +197,7 @@ export const MyReviewsPage: React.FC = () => {
             <h2 className="font-display text-base sm:text-lg font-bold text-[#1D3F1E]">
               Submitted Ratings ({resolvedReviews.length})
             </h2>
-            {loadingLive && (
+            {myReviewsLoading && (
               <span className="inline-flex items-center gap-1.5 text-xs text-neutral-500">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3a6b35]" />
                 <span>Syncing ratings...</span>
@@ -364,9 +337,6 @@ export const MyReviewsPage: React.FC = () => {
             const res = await submitProductReview(writeTarget.productId, input);
             if (res.ok) {
               setWriteTarget(null);
-              setLiveReviews(null);
-              setLiveEligibleItems(null);
-              setRefreshVersion((v) => v + 1);
             }
             return res;
           }}
@@ -387,9 +357,6 @@ export const MyReviewsPage: React.FC = () => {
             const res = await editProductReview(editTarget.id, input);
             if (res.ok) {
               setEditTarget(null);
-              setLiveReviews(null);
-              setLiveEligibleItems(null);
-              setRefreshVersion((v) => v + 1);
             }
             return res;
           }}

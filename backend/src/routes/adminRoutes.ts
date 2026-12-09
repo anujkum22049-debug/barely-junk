@@ -1368,7 +1368,7 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
       }
     }
 
-    if (nextStatus === 'Order Placed' && existing.status === 'Completed') {
+    if (existing.status === 'Completed' && nextStatus !== 'Completed') {
       const existingReview = await cols.reviews.findOne(
         { orderId },
         { projection: { _id: 0, id: 1 } }
@@ -1377,7 +1377,7 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
         res.status(409).json({
           code: 'ORDER_HAS_REVIEWS',
           message:
-            'Cannot revert a Completed order to Order Placed after verified customer reviews exist.',
+            'Cannot revert a Completed order to an earlier fulfillment status after verified customer ratings exist.',
         });
         return;
       }
@@ -2712,15 +2712,25 @@ router.get('/reviews', async (_req, res, next) => {
   }
 });
 
-const moderateReviewSchema = z.object({
-  status: z.enum(['Pending', 'Approved', 'Rejected']),
-  moderationNote: z.string().trim().max(300).optional(),
-});
+export const moderateReviewSchema = z
+  .object({
+    status: z.enum(['Pending', 'Approved', 'Rejected']),
+    moderationNote: z.string().trim().max(300).optional(),
+  })
+  .strict();
 
 router.patch('/reviews/:id', async (req: AuthRequest, res, next) => {
   try {
     const cols = await getCols();
     const reviewId = (req.params.id ?? '').trim();
+    if (!reviewId || reviewId.length > 128) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: 'Valid review ID is required.',
+      });
+      return;
+    }
+
     const parsed = moderateReviewSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -2739,6 +2749,13 @@ router.patch('/reviews/:id', async (req: AuthRequest, res, next) => {
       return;
     }
 
+    const nextModerationNote =
+      parsed.data.moderationNote !== undefined
+        ? parsed.data.moderationNote || null
+        : parsed.data.status === 'Approved'
+          ? null
+          : existing.moderationNote;
+
     const nowIso = new Date().toISOString();
     const updated = await runMongoTransaction(async (session) => {
       const rev = await cols.reviews.findOneAndUpdate(
@@ -2746,7 +2763,7 @@ router.patch('/reviews/:id', async (req: AuthRequest, res, next) => {
         {
           $set: {
             status: parsed.data.status,
-            moderationNote: parsed.data.moderationNote ?? existing.moderationNote,
+            moderationNote: nextModerationNote,
             moderatedByUserId: req.auth!.user.id,
             moderatedAt: nowIso,
             updatedAt: nowIso,
