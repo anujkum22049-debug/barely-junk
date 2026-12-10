@@ -10,7 +10,7 @@ import type {
 } from '../../../shared/types.ts';
 import { getCols, getMongoDatabaseStats, isDatabaseConfigured } from '../db/mongodb.ts';
 import { getConfiguredAdminEmails } from '../db/seed.ts';
-import { isSmtpConfigured } from './config.ts';
+import { escapeEmailHtml, isSmtpConfigured, sanitizeHeaderText } from './config.ts';
 import {
   acquireOperationLockWithStore,
   createMongoOperationLockStore,
@@ -953,14 +953,21 @@ async function sendAdminSystemAlertEmailIfConfigured(params: {
   const recipient = explicitRecipient || adminEmails[0];
   if (!recipient || !isSmtpConfigured()) return;
 
+  const safeTitle = sanitizeHeaderText(params.alert.title);
+  const safeSeverity = sanitizeHeaderText(params.alert.severity.toUpperCase());
+  const safeHtmlTitle = escapeEmailHtml(params.alert.title);
+  const safeHtmlSeverity = escapeEmailHtml(params.alert.severity);
+  const safeHtmlMessage = escapeEmailHtml(params.alert.message);
+  const safeHtmlTime = escapeEmailHtml(params.nowIso);
+
   const outcome = await dispatchIdempotentTransactionalEmail({
     dedupKey: `email:sysalert:${params.alert.id}:${params.alert.severity}`,
     eventName: 'system.alert_email',
     to: recipient,
     content: {
-      subject: `[Barely Junk ${params.alert.severity.toUpperCase()}] ${params.alert.title}`,
+      subject: `[Barely Junk ${safeSeverity}] ${safeTitle}`,
       text: `${params.alert.title}\n\nSeverity: ${params.alert.severity}\nType: ${params.alert.alertType}\n\n${params.alert.message}\n\nTime: ${params.nowIso}`,
-      html: `<div style="font-family:sans-serif;padding:16px;color:#1D3F1E;"><h2>${params.alert.title}</h2><p><strong>Severity:</strong> ${params.alert.severity}</p><p>${params.alert.message}</p><p style="color:#6B7280;font-size:12px;">Detected at ${params.nowIso}</p></div>`,
+      html: `<div style="font-family:sans-serif;padding:16px;color:#1D3F1E;"><h2>${safeHtmlTitle}</h2><p><strong>Severity:</strong> ${safeHtmlSeverity}</p><p>${safeHtmlMessage}</p><p style="color:#6B7280;font-size:12px;">Detected at ${safeHtmlTime}</p></div>`,
     },
   });
   if (outcome.status === 'sent') {

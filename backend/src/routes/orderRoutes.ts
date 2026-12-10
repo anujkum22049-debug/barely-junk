@@ -2040,6 +2040,7 @@ export interface RazorpayWebhookPayload {
         id?: string;
         order_id?: string;
         amount?: number;
+        currency?: string;
         status?: string;
         method?: string;
       };
@@ -2047,6 +2048,9 @@ export interface RazorpayWebhookPayload {
     order?: {
       entity?: {
         id?: string;
+        amount?: number;
+        amount_paid?: number;
+        currency?: string;
       };
     };
     refund?: {
@@ -2255,6 +2259,60 @@ export async function processRazorpayWebhook(
   }
 
   if (eventName === 'payment.captured' || eventName === 'order.paid') {
+    const orderIdFromPayload = paymentEntity?.order_id ?? orderEntity?.id ?? null;
+    if (
+      orderIdFromPayload &&
+      targetPayment.razorpayOrderId &&
+      orderIdFromPayload !== targetPayment.razorpayOrderId
+    ) {
+      logWarn('razorpay.webhook_order_mismatch', {
+        eventId: eventIdHeader,
+        eventName,
+        paymentId: targetPayment.id,
+        expectedOrderId: targetPayment.razorpayOrderId,
+        payloadOrderId: orderIdFromPayload,
+      });
+      return { duplicate: false, ignored: true };
+    }
+
+    const capturedAmountPaise =
+      typeof paymentEntity?.amount === 'number'
+        ? paymentEntity.amount
+        : typeof orderEntity?.amount_paid === 'number'
+          ? orderEntity.amount_paid
+          : typeof orderEntity?.amount === 'number'
+            ? orderEntity.amount
+            : null;
+    if (
+      capturedAmountPaise === null ||
+      !Number.isFinite(capturedAmountPaise) ||
+      capturedAmountPaise !== targetPayment.amountPaise
+    ) {
+      logWarn('razorpay.webhook_amount_mismatch', {
+        eventId: eventIdHeader,
+        eventName,
+        paymentId: targetPayment.id,
+        expectedAmountPaise: targetPayment.amountPaise,
+        capturedAmountPaise,
+      });
+      return { duplicate: false, ignored: true };
+    }
+
+    const expectedCurrency = (targetPayment.currency || 'INR').trim().toUpperCase();
+    const capturedCurrency = (paymentEntity?.currency ?? orderEntity?.currency)
+      ?.trim()
+      .toUpperCase();
+    if (capturedCurrency && capturedCurrency !== expectedCurrency) {
+      logWarn('razorpay.webhook_currency_mismatch', {
+        eventId: eventIdHeader,
+        eventName,
+        paymentId: targetPayment.id,
+        expectedCurrency,
+        capturedCurrency,
+      });
+      return { duplicate: false, ignored: true };
+    }
+
     if (
       !canTransitionPaymentStatus(
         currentStatus,

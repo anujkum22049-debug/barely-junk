@@ -444,5 +444,32 @@ describe('Official Production Launch Hardening & Deployment Config', () => {
       'utf-8'
     );
     assert.match(robotsStatic, /Sitemap:\s*https:\/\/barelyjunk\.tech\/sitemap\.xml/);
+
+    const firestoreRulesText = await fs.readFile(
+      path.join(WORKSPACE_ROOT, 'firestore.rules'),
+      'utf-8'
+    );
+    assert.equal(firestoreRulesText.includes('@gmail.com'), false);
+    assert.match(firestoreRulesText, /exists\(\/databases\/\$\(database\)\/documents\/admins\/\$\(request\.auth\.uid\)\)/);
+  });
+
+  it('rejects untrusted Host headers on /robots.txt and /sitemap.xml when APP_URL is unset', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.SESSION_SECRET = TEST_PROD_SECRET;
+    delete process.env.APP_URL;
+    delete process.env.MONGODB_URI;
+
+    await withProdApp(async (_baseUrl, port) => {
+      const evilHost = 'evil.example.com/path?x=1';
+      const robotsRes = await rawHttpGet(port, '/robots.txt', { Host: evilHost });
+      assert.equal(robotsRes.status, 200);
+      assert.equal(robotsRes.body.includes('evil.example.com'), false);
+      assert.match(robotsRes.body, /Sitemap: https?:\/\/barelyjunk\.tech\/sitemap\.xml/);
+
+      const sitemapRes = await rawHttpGet(port, '/sitemap.xml', { Host: evilHost });
+      assert.equal(sitemapRes.status, 200);
+      assert.equal(sitemapRes.body.includes('evil.example.com'), false);
+      assert.match(sitemapRes.body, /<loc>https?:\/\/barelyjunk\.tech\/<\/loc>/);
+    });
   });
 });

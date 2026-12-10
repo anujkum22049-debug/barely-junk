@@ -34,7 +34,11 @@ import {
 } from './src/services/logger.ts';
 import { getMaintenanceScheduler } from './src/services/maintenance.ts';
 import { hasSessionCookieAttempt } from './src/middleware/auth.ts';
-import { injectSeoIntoHtml, resolveServerRouteSeo } from './src/services/seoHtml.ts';
+import {
+  injectSeoIntoHtml,
+  resolvePublicOrigin,
+  resolveServerRouteSeo,
+} from './src/services/seoHtml.ts';
 import adminRoutes from './src/routes/adminRoutes.ts';
 import authRoutes from './src/routes/authRoutes.ts';
 import orderRoutes, {
@@ -82,14 +86,6 @@ function hasDangerousPrototypeKeys(value: unknown, depth = 0): boolean {
     }
   }
   return false;
-}
-
-function resolvePublicBaseUrl(req: Request): string {
-  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-  const host = (req.get('host') || 'barelyjunk.tech').trim();
-  const protocol = req.protocol === 'https' ? 'https' : 'http';
-  return `${protocol}://${host}`;
 }
 
 function escapeXml(value: string): string {
@@ -376,7 +372,7 @@ export function createApp(options: CreateAppOptions = {}) {
 
   // Dynamic Search Engine Crawling Endpoints (override static fallback with live domain & DB products)
   app.get('/robots.txt', (req, res) => {
-    const baseUrl = resolvePublicBaseUrl(req);
+    const baseUrl = resolvePublicOrigin(req);
     const lines = [
       'User-agent: *',
       'Allow: /',
@@ -401,7 +397,7 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   app.get('/sitemap.xml', async (req, res) => {
-    const baseUrl = resolvePublicBaseUrl(req);
+    const baseUrl = resolvePublicOrigin(req);
     const entries = new Map<string, { loc: string; changefreq: string; priority: string; lastmod?: string }>();
     const addEntry = (routePath: string, changefreq: string, priority: string, lastmod?: string) => {
       const loc = `${baseUrl}${routePath}`;

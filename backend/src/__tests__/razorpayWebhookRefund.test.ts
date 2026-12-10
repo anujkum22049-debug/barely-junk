@@ -337,4 +337,129 @@ describe('Razorpay webhook refund idempotency', () => {
     );
     assert.equal(badSigRes.getStatus(), 401);
   });
+
+  it('ignores payment.captured and order.paid webhooks with mismatched amount, currency, or order ID', async () => {
+    const mismatchedAmountHarness = createInMemoryWebhookStore({
+      payment: makePaidPayment({
+        paymentStatus: 'Pending',
+        gatewayStatus: 'created',
+        amountPaise: 30000,
+        currency: 'INR',
+      }),
+    });
+
+    const lowAmountRes = await processRazorpayWebhook(mismatchedAmountHarness.store, {
+      eventIdHeader: 'evt_capture_low_amount',
+      payload: {
+        event: 'payment.captured',
+        created_at: 2000,
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_rzp_1',
+              order_id: 'order_rzp_1',
+              amount: 100,
+              currency: 'INR',
+              status: 'captured',
+            },
+          },
+        },
+      },
+    });
+    assert.deepEqual(lowAmountRes, { duplicate: false, ignored: true });
+    assert.equal(mismatchedAmountHarness.getPayment().paymentStatus, 'Pending');
+    assert.equal(mismatchedAmountHarness.getOrderPaymentStatus(), 'Pending');
+
+    const badCurrencyHarness = createInMemoryWebhookStore({
+      payment: makePaidPayment({
+        paymentStatus: 'Pending',
+        gatewayStatus: 'created',
+        amountPaise: 30000,
+        currency: 'INR',
+      }),
+    });
+
+    const usdCaptureRes = await processRazorpayWebhook(badCurrencyHarness.store, {
+      eventIdHeader: 'evt_capture_usd',
+      payload: {
+        event: 'payment.captured',
+        created_at: 2001,
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_rzp_1',
+              order_id: 'order_rzp_1',
+              amount: 30000,
+              currency: 'USD',
+              status: 'captured',
+            },
+          },
+        },
+      },
+    });
+    assert.deepEqual(usdCaptureRes, { duplicate: false, ignored: true });
+    assert.equal(badCurrencyHarness.getPayment().paymentStatus, 'Pending');
+
+    const mismatchedOrderHarness = createInMemoryWebhookStore({
+      payment: makePaidPayment({
+        paymentStatus: 'Pending',
+        gatewayStatus: 'created',
+        razorpayOrderId: 'order_rzp_expected',
+        amountPaise: 30000,
+        currency: 'INR',
+      }),
+    });
+
+    const wrongOrderRes = await processRazorpayWebhook(mismatchedOrderHarness.store, {
+      eventIdHeader: 'evt_capture_wrong_order',
+      payload: {
+        event: 'order.paid',
+        created_at: 2002,
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_rzp_1',
+              order_id: 'order_rzp_other',
+              amount: 30000,
+              currency: 'INR',
+              status: 'captured',
+            },
+          },
+        },
+      },
+    });
+    assert.deepEqual(wrongOrderRes, { duplicate: false, ignored: true });
+    assert.equal(mismatchedOrderHarness.getPayment().paymentStatus, 'Pending');
+
+    const validOrderPaidHarness = createInMemoryWebhookStore({
+      payment: makePaidPayment({
+        paymentStatus: 'Pending',
+        gatewayStatus: 'created',
+        razorpayOrderId: 'order_rzp_1',
+        amountPaise: 30000,
+        currency: 'INR',
+      }),
+    });
+
+    const validOrderPaidRes = await processRazorpayWebhook(validOrderPaidHarness.store, {
+      eventIdHeader: 'evt_order_paid_valid',
+      payload: {
+        event: 'order.paid',
+        created_at: 2003,
+        payload: {
+          order: {
+            entity: {
+              id: 'order_rzp_1',
+              amount: 30000,
+              amount_paid: 30000,
+              currency: 'INR',
+            },
+          },
+        },
+      },
+    });
+    assert.deepEqual(validOrderPaidRes, { duplicate: false });
+    assert.equal(validOrderPaidHarness.getPayment().paymentStatus, 'Paid');
+    assert.equal(validOrderPaidHarness.getOrderPaymentStatus(), 'Paid');
+  });
 });
