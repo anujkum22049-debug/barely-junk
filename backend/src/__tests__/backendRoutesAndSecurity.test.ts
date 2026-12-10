@@ -395,6 +395,19 @@ describe('Express App Middleware, Fail-Safe DB Guard & RBAC Boundaries', () => {
       assert.equal(otpRes.status, 503);
       const otpJson = (await otpRes.json()) as { code: string };
       assert.equal(otpJson.code, 'DATABASE_NOT_CONFIGURED');
+
+      const visitRes = await fetch(`${baseUrl}/api/store/visit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'fetch',
+        },
+        body: JSON.stringify({ visitorId: 'visitor_preview_123456', path: '/' }),
+      });
+      assert.equal(visitRes.status, 200);
+      const visitJson = (await visitRes.json()) as { ok: boolean; skipped?: boolean };
+      assert.equal(visitJson.ok, true);
+      assert.equal(visitJson.skipped, true);
     });
   });
 

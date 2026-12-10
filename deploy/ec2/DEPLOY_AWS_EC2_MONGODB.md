@@ -65,11 +65,11 @@ cp .env.example .env
 
 Edit `/var/www/barely-junk/.env` with your production secrets:
 
-- `APP_URL="https://barelyjunk.in"` *(for initial IP-only testing before SSL, set `APP_URL="http://<EC2_PUBLIC_IP>"` so Helmet omits HTTPS upgrade headers and allows plain-HTTP sessions until Certbot runs)*
+- `APP_URL="https://barelyjunk.tech"` *(for initial IP-only testing before SSL, set `APP_URL="http://<EC2_PUBLIC_IP>"` so Helmet omits HTTPS upgrade headers and allows plain-HTTP sessions until Certbot runs)*
 - `MONGODB_URI="mongodb+srv://..."` *(URL-encode special password characters such as `@` as `%40`)*
 - `MONGODB_DB_NAME="barely_junk"`
 - `SESSION_SECRET="<64-hex random string>"` (generate with `openssl rand -hex 32`)
-- `ADMIN_EMAILS="owner@barelyjunk.in"`
+- `ADMIN_EMAILS="owner@barelyjunk.tech"`
 - `TRUST_PROXY="1"` (behind Nginx on EC2)
 - `SERVE_FRONTEND="true"` (Express serves `frontend/dist` with per-route SEO HTML injection, or set `"false"` if serving `frontend/dist` directly from S3/CloudFront/Nginx-only)
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `VITE_RAZORPAY_KEY_ID`
@@ -109,25 +109,24 @@ Configure Nginx and obtain a free Let's Encrypt TLS certificate:
 ```bash
 sudo mkdir -p /var/www/certbot
 sudo cp deploy/ec2/nginx.conf /etc/nginx/sites-available/barelyjunk
-sudo sed -i 's/barelyjunk\.in/your-domain.com/g' /etc/nginx/sites-available/barelyjunk
 sudo ln -sf /etc/nginx/sites-available/barelyjunk /etc/nginx/sites-enabled/barelyjunk
 sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
 
-sudo certbot --nginx -d your-domain.com -d www.your-domain.com
+sudo certbot --nginx -d barelyjunk.tech -d www.barelyjunk.tech
 ```
 
 Verify live endpoints:
 
 ```bash
-curl -sS https://your-domain.com/healthz
-curl -sS https://your-domain.com/api/status
+curl -sS https://barelyjunk.tech/healthz
+curl -sS https://barelyjunk.tech/api/status
 ```
 
 ---
 
 ## 5. External Integrations & Backups Checklist
 
-- **Firebase Authentication**: Add `your-domain.com` under **Firebase Console -> Authentication -> Settings -> Authorized domains**.
-- **Razorpay Webhooks**: Configure webhook URL `https://your-domain.com/api/webhooks/razorpay` for `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`, and `refund.failed` using the exact `RAZORPAY_WEBHOOK_SECRET` in `.env`.
+- **Firebase Authentication**: Add `barelyjunk.tech` under **Firebase Console -> Authentication -> Settings -> Authorized domains**.
+- **Razorpay Webhooks**: Configure webhook URL `https://barelyjunk.tech/api/webhooks/razorpay` for `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`, and `refund.failed` using the exact `RAZORPAY_WEBHOOK_SECRET` in `.env`.
 - **MongoDB Atlas Backups**: Verify automated Cloud Backups in Atlas (or run encrypted `mongodump --uri="$MONGODB_URI" --archive=backup.gz --gzip` on EC2) and log backup checkpoints in **Admin -> System Health**.

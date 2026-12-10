@@ -370,26 +370,34 @@ export function fetchAdminAuditLogs(
 
 export function fetchAdminStoreSettings(
   signal?: AbortSignal
-): Promise<{ settings: StoreSettings; razorpayConfigured?: boolean }> {
-  return apiRequest<{ settings: StoreSettings; razorpayConfigured?: boolean }>(
-    '/api/admin/settings',
-    {
-      method: 'GET',
-      signal,
-    }
-  );
+): Promise<{
+  settings: StoreSettings;
+  razorpayConfigured?: boolean;
+  razorpayMode?: 'live' | 'test' | 'unconfigured';
+}> {
+  return apiRequest<{
+    settings: StoreSettings;
+    razorpayConfigured?: boolean;
+    razorpayMode?: 'live' | 'test' | 'unconfigured';
+  }>('/api/admin/settings', {
+    method: 'GET',
+    signal,
+  });
 }
 
-export function updateAdminStoreSettings(
-  settings: StoreSettings
-): Promise<{ settings: StoreSettings; razorpayConfigured?: boolean }> {
-  return apiRequest<{ settings: StoreSettings; razorpayConfigured?: boolean }>(
-    '/api/admin/settings',
-    {
-      method: 'PATCH',
-      body: settings,
-    }
-  );
+export function updateAdminStoreSettings(settings: StoreSettings): Promise<{
+  settings: StoreSettings;
+  razorpayConfigured?: boolean;
+  razorpayMode?: 'live' | 'test' | 'unconfigured';
+}> {
+  return apiRequest<{
+    settings: StoreSettings;
+    razorpayConfigured?: boolean;
+    razorpayMode?: 'live' | 'test' | 'unconfigured';
+  }>('/api/admin/settings', {
+    method: 'PATCH',
+    body: settings,
+  });
 }
 
 export function fetchAdminSystemHealth(

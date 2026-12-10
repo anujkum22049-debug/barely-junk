@@ -283,6 +283,9 @@ export const AdminPage: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
   const [storeSettingsDraft, setStoreSettingsDraft] = useState<StoreSettings | null>(null);
   const [razorpayConfigured, setRazorpayConfigured] = useState<boolean>(false);
+  const [razorpayMode, setRazorpayMode] = useState<'live' | 'test' | 'unconfigured'>(
+    'unconfigured'
+  );
 
   // Orders filter, search, pagination & cancellation state
   const [orderFilter, setOrderFilter] = useState<'All' | OrderStatus | 'Shortages'>('All');
@@ -591,6 +594,9 @@ export const AdminPage: React.FC = () => {
       setAuditLogs(auditRes.auditLogs);
       setStoreSettingsDraft(settingsRes.settings);
       setRazorpayConfigured(Boolean(settingsRes.razorpayConfigured));
+      setRazorpayMode(
+        settingsRes.razorpayMode ?? (settingsRes.razorpayConfigured ? 'test' : 'unconfigured')
+      );
       setSavedStoreOpenState(settingsRes.settings.isStoreOpen);
       setConfirmPauseStore(false);
       initialLoadDoneRef.current = true;
@@ -1578,6 +1584,9 @@ export const AdminPage: React.FC = () => {
       setStoreSettingsDraft(res.settings);
       if (typeof res.razorpayConfigured === 'boolean') {
         setRazorpayConfigured(res.razorpayConfigured);
+      }
+      if (res.razorpayMode) {
+        setRazorpayMode(res.razorpayMode);
       }
       setSavedStoreOpenState(res.settings.isStoreOpen);
       setConfirmPauseStore(false);
@@ -5043,14 +5052,18 @@ export const AdminPage: React.FC = () => {
                         </h3>
                         <span
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
-                            razorpayConfigured
-                              ? 'bg-[#e8f0e6] text-[#1D3F1E]'
-                              : 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]'
+                            !razorpayConfigured
+                              ? 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]'
+                              : razorpayMode === 'test'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                                : 'bg-[#e8f0e6] text-[#1D3F1E]'
                           }`}
                         >
-                          {razorpayConfigured
-                            ? 'Razorpay Credentials Configured'
-                            : 'Razorpay Not Configured — Payments Blocked'}
+                          {!razorpayConfigured
+                            ? 'Razorpay Not Configured — Payments Blocked'
+                            : razorpayMode === 'test'
+                              ? 'Razorpay Test Mode Active (No Real Charges)'
+                              : 'Razorpay Live Mode Active'}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-6 text-xs font-semibold text-neutral-700">

@@ -994,12 +994,15 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
         nowMs,
       });
 
+      const allowOtpPreview = !isProductionEnv();
       // Strictly uniform HTTP response regardless of whether account exists (anti-enumeration)
       res.json({
         ok: true,
-        deliveredVia: delivery.deliveredVia,
+        deliveredVia: allowOtpPreview ? delivery.deliveredVia : 'smtp',
         expiresInSeconds: Math.round(ttlMs / 1000),
-        ...(delivery.previewCode ? { devOtpPreview: delivery.previewCode } : {}),
+        ...(allowOtpPreview && delivery.previewCode
+          ? { devOtpPreview: delivery.previewCode }
+          : {}),
         message: `Verification code sent to ${normalizedEmail}. Valid for ${ttlMinutes} minutes.`,
       });
     } catch (err) {

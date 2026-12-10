@@ -1,47 +1,67 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://barelyjunk.in/</loc>
-    <changefreq>daily</changefreq>
+    <loc>https://barelyjunk.tech/</loc>
+    <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.in/shop</loc>
+    <loc>https://barelyjunk.tech/shop</loc>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.in/support</loc>
+    <loc>https://barelyjunk.tech/support</loc>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.in/product/makhana-chips-sour-cream-onion</loc>
+    <loc>https://barelyjunk.tech/privacy-policy</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://barelyjunk.tech/terms</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://barelyjunk.tech/refund-policy</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://barelyjunk.tech/shipping-policy</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://barelyjunk.tech/product/makhana-chips-sour-cream-onion</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.in/product/makhana-chips-tangy-masala</loc>
+    <loc>https://barelyjunk.tech/product/makhana-chips-tangy-masala</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.in/product/namkeen-chatpata-mix</loc>
+    <loc>https://barelyjunk.tech/product/namkeen-chatpata-mix</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.in/product/potato-chips-classic-salted</loc>
+    <loc>https://barelyjunk.tech/product/potato-chips-classic-salted</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.in/product/peri-peri-makhana</loc>
+    <loc>https://barelyjunk.tech/product/peri-peri-makhana</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.in/product/namkeen-masala-magic</loc>
+    <loc>https://barelyjunk.tech/product/namkeen-masala-magic</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>

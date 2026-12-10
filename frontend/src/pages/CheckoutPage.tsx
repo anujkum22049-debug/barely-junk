@@ -72,6 +72,7 @@ export const CheckoutPage: React.FC = () => {
     products,
     storeSettings,
     razorpayConfigured,
+    razorpayMode,
     testCheckoutEnabled,
     isOnline,
     cart,
@@ -1228,6 +1229,18 @@ export const CheckoutPage: React.FC = () => {
                 <p className="font-bold">Online Payment Temporarily Disabled</p>
                 <p className="mt-0.5">
                   Store online payments are currently paused by the administrator.
+                </p>
+              </div>
+            )}
+
+            {onlineCheckoutReady && razorpayMode === 'test' && (
+              <div
+                role="status"
+                className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs sm:text-sm text-amber-900"
+              >
+                <p className="font-bold">Razorpay Test Mode Active (Sandbox Checkout)</p>
+                <p className="mt-0.5 leading-relaxed">
+                  Payments currently run through Razorpay Test Mode — no real money will be charged. Use Razorpay test payment credentials to complete checkout verification.
                 </p>
               </div>
             )}

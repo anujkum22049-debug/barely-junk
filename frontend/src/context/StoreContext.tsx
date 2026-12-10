@@ -134,6 +134,7 @@ interface StoreContextValue {
   products: Product[];
   storeSettings: StoreSettings;
   razorpayConfigured: boolean;
+  razorpayMode: 'live' | 'test' | 'unconfigured';
   testCheckoutEnabled: boolean;
   isOnline: boolean;
   catalogCachedAt: number | null;
@@ -343,6 +344,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [razorpayConfigured, setRazorpayConfigured] = useState<boolean>(
     initialPublicSnapshot?.razorpayConfigured ?? false
   );
+  const [razorpayMode, setRazorpayMode] = useState<'live' | 'test' | 'unconfigured'>(
+    'unconfigured'
+  );
   const [testCheckoutEnabled, setTestCheckoutEnabled] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => isBrowserOnline());
   const [catalogCachedAt, setCatalogCachedAt] = useState<number | null>(
@@ -415,6 +419,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const res = await apiRequest<{
           settings: StoreSettings;
           razorpayConfigured?: boolean;
+          razorpayMode?: 'live' | 'test' | 'unconfigured';
           testCheckoutEnabled?: boolean;
         }>('/api/store/settings', {
           method: 'GET',
@@ -425,6 +430,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         if (typeof res.razorpayConfigured === 'boolean') {
           setRazorpayConfigured(res.razorpayConfigured);
+        }
+        if (res.razorpayMode) {
+          setRazorpayMode(res.razorpayMode);
+        } else if (res.razorpayConfigured === false) {
+          setRazorpayMode('unconfigured');
         }
         setTestCheckoutEnabled(Boolean(res.testCheckoutEnabled));
         const saved = writePublicCatalogCache({
@@ -1829,6 +1839,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       products,
       storeSettings,
       razorpayConfigured,
+      razorpayMode,
       testCheckoutEnabled,
       isOnline,
       catalogCachedAt,
@@ -1906,6 +1917,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       products,
       storeSettings,
       razorpayConfigured,
+      razorpayMode,
       testCheckoutEnabled,
       isOnline,
       catalogCachedAt,

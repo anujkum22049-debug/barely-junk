@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { aggregateApprovedReviewStatsByProduct } from '../../../shared/reviewLogic.ts';
 import type { CartItem, PackSize } from '../../../shared/types.ts';
-import { getCols, runMongoTransaction } from '../db/mongodb.ts';
+import { getCols, isDatabaseConfigured, runMongoTransaction } from '../db/mongodb.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
 import { getRazorpayServerConfig, isProductionEnv } from '../services/config.ts';
 import { createDbRateLimitMiddleware } from '../services/dbRateLimitAndLocks.ts';
@@ -94,7 +94,7 @@ export async function reverseGeocodeCoordinates(
       {
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'BarelyJunkStorefront/1.0 (+https://barelyjunk.in)',
+          'User-Agent': 'BarelyJunkStorefront/1.0 (+https://barelyjunk.tech)',
         },
         signal: AbortSignal.timeout(5000),
       }
@@ -231,10 +231,12 @@ export async function reverseGeocodeCoordinates(
 router.get('/store/settings', async (_req, res) => {
   try {
     const active = await getActiveStoreSettings();
+    const rzp = getRazorpayServerConfig();
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
     res.json({
       settings: active.settings,
-      razorpayConfigured: getRazorpayServerConfig().liveConfigured,
+      razorpayConfigured: rzp.liveConfigured,
+      razorpayMode: rzp.mode,
       testCheckoutEnabled: !isProductionEnv(),
     });
   } catch (error) {
@@ -246,7 +248,17 @@ router.get('/store/settings', async (_req, res) => {
   }
 });
 
-router.post('/store/visit', storeVisitLimiter, async (req, res) => {
+router.post(
+  '/store/visit',
+  (_req, res, next) => {
+    if (!isDatabaseConfigured()) {
+      res.status(200).json({ ok: true, skipped: true });
+      return;
+    }
+    next();
+  },
+  storeVisitLimiter,
+  async (req, res) => {
   const parsed = storeVisitSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({

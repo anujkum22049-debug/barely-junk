@@ -22,6 +22,7 @@ import { ProductDetailsPage } from './pages/ProductDetailsPage';
 import { ReorderPage } from './pages/ReorderPage';
 import { ShopPage } from './pages/ShopPage';
 import { SupportPage } from './pages/SupportPage';
+import { buildApiUrl, checkBackendDatabaseReady } from './services/apiClient';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
 const loadAdminPage = () =>
@@ -141,27 +142,52 @@ const AppShell: React.FC = () => {
 
   useEffect(() => {
     if (currentPage === 'admin') return;
-    try {
-      if (window.sessionStorage.getItem('bj_visit_recorded') === '1') return;
-      let visitorId = window.localStorage.getItem('bj_visitor_id') || '';
-      if (!/^[a-zA-Z0-9_-]{12,64}$/.test(visitorId)) {
-        visitorId =
-          typeof window.crypto?.randomUUID === 'function'
-            ? window.crypto.randomUUID()
-            : `bjv_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-        window.localStorage.setItem('bj_visitor_id', visitorId);
+    let active = true;
+    const controller = new AbortController();
+
+    const recordStoreVisit = async () => {
+      try {
+        if (window.sessionStorage.getItem('bj_visit_recorded') === '1') return;
+
+        const dbReady = await checkBackendDatabaseReady();
+        if (!active || !dbReady) return;
+
+        let visitorId = window.localStorage.getItem('bj_visitor_id') || '';
+        if (!/^[a-zA-Z0-9_-]{12,64}$/.test(visitorId)) {
+          visitorId =
+            typeof window.crypto?.randomUUID === 'function'
+              ? window.crypto.randomUUID()
+              : `bjv_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+          window.localStorage.setItem('bj_visitor_id', visitorId);
+        }
+
+        const path = window.location.pathname || '/';
+        const response = await fetch(buildApiUrl('/api/store/visit'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'fetch',
+          },
+          body: JSON.stringify({ visitorId, path }),
+          keepalive: true,
+          signal: controller.signal,
+        });
+
+        if (response.ok) {
+          window.sessionStorage.setItem('bj_visit_recorded', '1');
+        }
+      } catch {
+        // Ignore storage, abort, or telemetry errors cleanly
       }
-      window.sessionStorage.setItem('bj_visit_recorded', '1');
-      const path = window.location.pathname || '/';
-      void fetch('/api/store/visit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visitorId, path }),
-        keepalive: true,
-      }).catch(() => {});
-    } catch {
-      // Ignore storage access errors in restricted privacy contexts
-    }
+    };
+
+    void recordStoreVisit();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [currentPage]);
 
   const renderPage = () => {

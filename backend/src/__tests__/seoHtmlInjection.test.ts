@@ -277,6 +277,6 @@ describe('HTML and JSON-LD XSS escaping & origin hardening', () => {
       protocol: 'https',
       get: () => 'evil.com"><script>alert(1)</script>',
     });
-    assert.equal(origin, 'https://barelyjunk.in');
+    assert.equal(origin, 'https://barelyjunk.tech');
   });
 });

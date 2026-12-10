@@ -3751,9 +3751,11 @@ router.get('/audit-logs', async (_req, res, next) => {
 router.get('/settings', async (_req, res, next) => {
   try {
     const active = await getActiveStoreSettings();
+    const rzp = getRazorpayServerConfig();
     res.json({
       settings: active.settings,
-      razorpayConfigured: getRazorpayServerConfig().liveConfigured,
+      razorpayConfigured: rzp.liveConfigured,
+      razorpayMode: rzp.mode,
     });
   } catch (err) {
     next(err);
@@ -3831,9 +3833,11 @@ router.patch('/settings', requireRecentAdminAuth, async (req: AuthRequest, res, 
       return row!;
     });
 
+    const rzp = getRazorpayServerConfig();
     res.json({
       settings: serializeStoreSettingsRow(updatedRow).settings,
-      razorpayConfigured: getRazorpayServerConfig().liveConfigured,
+      razorpayConfigured: rzp.liveConfigured,
+      razorpayMode: rzp.mode,
     });
   } catch (err) {
     next(err);

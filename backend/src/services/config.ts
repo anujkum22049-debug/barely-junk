@@ -198,7 +198,7 @@ export function resolveSmtpFromAddress(): string {
   if (configuredFrom) return configuredFrom;
   const smtpUser = process.env.SMTP_USER?.trim();
   if (smtpUser) return `Barely Junk <${smtpUser}>`;
-  return 'Barely Junk <no-reply@barelyjunk.in>';
+  return 'Barely Junk <no-reply@barelyjunk.tech>';
 }
 
 export async function verifyCaptchaTokenIfConfigured(
@@ -237,6 +237,17 @@ export async function verifyCaptchaTokenIfConfigured(
 export function logStartupReadinessWarnings(): void {
   if (!isProductionEnv()) return;
 
+  const appUrl = (process.env.APP_URL ?? '').trim();
+  if (!appUrl) {
+    console.warn(
+      '[startup] APP_URL is not configured in production; set APP_URL=https://barelyjunk.tech for canonical URLs and CORS.'
+    );
+  } else if (appUrl.toLowerCase().startsWith('http://')) {
+    console.warn(
+      '[startup] APP_URL starts with http:// in production; HTTPS-only headers (HSTS, Secure cookies) are downgraded. Switch APP_URL to https://barelyjunk.tech.'
+    );
+  }
+
   if (!process.env.TRUST_PROXY?.trim()) {
     console.warn(
       '[startup] TRUST_PROXY is not explicitly set; defaulting to "loopback". Set TRUST_PROXY=1 if behind an external ALB/CloudFront/Nginx proxy.'
@@ -265,7 +276,11 @@ export function logStartupReadinessWarnings(): void {
   const rzp = getRazorpayServerConfig();
   if (!rzp.liveConfigured) {
     console.warn(
-      '[startup] Razorpay live keys are not configured in production; online checkout will return 503.'
+      '[startup] Razorpay keys are not configured in production; online checkout will return 503.'
+    );
+  } else if (rzp.mode === 'test') {
+    console.warn(
+      '[startup] Razorpay is configured in TEST MODE (rzp_test_...). Real customer charges are NOT active until Live keys are configured.'
     );
   }
   if (!rzp.webhookSecret) {
@@ -372,21 +387,34 @@ export async function sendOtpEmail(params: {
   };
 }
 
+export type RazorpayKeyMode = 'live' | 'test' | 'unconfigured';
+
+export function getRazorpayKeyMode(keyId = (process.env.RAZORPAY_KEY_ID ?? '').trim()): RazorpayKeyMode {
+  const normalized = keyId.trim();
+  if (!normalized) return 'unconfigured';
+  if (normalized.startsWith('rzp_live_')) return 'live';
+  return 'test';
+}
+
 export function getRazorpayServerConfig(): {
   keyId: string;
   keySecret: string;
   webhookSecret: string;
   liveConfigured: boolean;
+  mode: RazorpayKeyMode;
 } {
   const keyId = (process.env.RAZORPAY_KEY_ID ?? '').trim();
   const keySecret = (process.env.RAZORPAY_KEY_SECRET ?? '').trim();
   const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET ?? '').trim();
+  const liveConfigured = Boolean(keyId && keySecret);
+  const mode: RazorpayKeyMode = liveConfigured ? getRazorpayKeyMode(keyId) : 'unconfigured';
 
   return {
     keyId,
     keySecret,
     webhookSecret,
-    liveConfigured: Boolean(keyId && keySecret),
+    liveConfigured,
+    mode,
   };
 }
 

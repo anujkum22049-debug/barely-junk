@@ -87,7 +87,7 @@ function hasDangerousPrototypeKeys(value: unknown, depth = 0): boolean {
 function resolvePublicBaseUrl(req: Request): string {
   const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
   if (configured) return configured;
-  const host = (req.get('host') || 'barelyjunk.in').trim();
+  const host = (req.get('host') || 'barelyjunk.tech').trim();
   const protocol = req.protocol === 'https' ? 'https' : 'http';
   return `${protocol}://${host}`;
 }
@@ -102,15 +102,47 @@ function escapeXml(value: string): string {
 }
 
 const STATIC_ASSET_EXTENSION_RE =
-  /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|json|webmanifest|txt|xml|woff2?|ttf|eot)$/i;
+  /\.(?:js|mjs|cjs|ts|tsx|jsx|mts|cts|css|map|png|jpe?g|webp|gif|svg|ico|json|webmanifest|txt|xml|woff2?|ttf|eot|env|pem|key|log|bak|sql|lock|ya?ml|toml|sh)$/i;
+
+const BLOCKED_OR_STATIC_PREFIXES = [
+  '/assets/',
+  '/src/',
+  '/@vite/',
+  '/@fs/',
+  '/@id/',
+  '/node_modules/',
+  '/.git/',
+  '/.env',
+];
+
+const BLOCKED_EXACT_PATHS = new Set([
+  '/assets',
+  '/src',
+  '/@vite',
+  '/@vite/client',
+  '/@react-refresh',
+  '/.git',
+]);
+
+export function isBlockedOrStaticAssetPath(pathname: string): boolean {
+  const normalized = pathname.trim().toLowerCase();
+  if (!normalized) return false;
+  if (STATIC_ASSET_EXTENSION_RE.test(normalized)) return true;
+  if (BLOCKED_EXACT_PATHS.has(normalized)) return true;
+  return BLOCKED_OR_STATIC_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
 
 async function readHtmlTemplate(preferDist: boolean): Promise<string> {
   if (preferDist) {
     const distTemplate = path.join(FRONTEND_DIST_DIR, 'index.html');
     try {
       return await fs.readFile(distTemplate, 'utf-8');
-    } catch {
-      // Fall back to frontend/index.html if frontend/dist/index.html is absent
+    } catch (err) {
+      // Never serve raw /src/main.tsx dev HTML in live production runtime
+      if (process.env.NODE_ENV === 'production' && process.env.NODE_TEST_CONTEXT === undefined) {
+        throw err;
+      }
+      // In unit tests when dist/ has not been compiled yet, allow fallback to source template
     }
   }
   const sourceTemplate = path.join(FRONTEND_DIR, 'index.html');
@@ -123,6 +155,7 @@ async function sendSeoHtmlResponse(
   rawHtml: string
 ): Promise<void> {
   const resolved = await resolveServerRouteSeo(req);
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   if (resolved.descriptor.robots === 'noindex, nofollow') {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   }
@@ -281,6 +314,39 @@ export function createApp(options: CreateAppOptions = {}) {
     );
     next();
   });
+
+  // Canonical host redirect in production (e.g. www.barelyjunk.tech -> https://barelyjunk.tech)
+  if (isProdRuntime && appUrlLower.startsWith('https://')) {
+    try {
+      const canonicalUrl = new URL((process.env.APP_URL ?? '').trim());
+      const canonicalHost = canonicalUrl.hostname.toLowerCase();
+      if (!canonicalHost.startsWith('www.')) {
+        const wwwHost = `www.${canonicalHost}`;
+        app.use((req, res, next) => {
+          if (
+            req.path === '/healthz' ||
+            req.path === '/api/health' ||
+            req.path === '/api/status' ||
+            req.path === '/api/webhooks/razorpay'
+          ) {
+            next();
+            return;
+          }
+          const incomingHost = String(req.get('host') || '')
+            .split(':')[0]
+            .trim()
+            .toLowerCase();
+          if (incomingHost === wwwHost) {
+            res.redirect(301, `${canonicalUrl.origin}${req.originalUrl}`);
+            return;
+          }
+          next();
+        });
+      }
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
 
   const webhookLimiter = createDbRateLimitMiddleware({
     prefix: 'razorpay_webhook',
@@ -564,7 +630,9 @@ export function createApp(options: CreateAppOptions = {}) {
         service: 'barely-junk-api',
         database: dbHealth.dialect,
         databaseConnected: dbHealth.connected,
-        ...(dbHealth.serverVersion ? { serverVersion: dbHealth.serverVersion } : {}),
+        ...(!isProductionEnv() && dbHealth.serverVersion
+          ? { serverVersion: dbHealth.serverVersion }
+          : {}),
       });
     } catch {
       res.status(503).json({
@@ -581,7 +649,8 @@ export function createApp(options: CreateAppOptions = {}) {
     if (
       req.path === '/health' ||
       req.path === '/status' ||
-      req.path === '/geocode/reverse'
+      req.path === '/geocode/reverse' ||
+      req.path === '/store/visit'
     ) {
       next();
       return;
@@ -619,6 +688,7 @@ export function createApp(options: CreateAppOptions = {}) {
             if (
               filePath.endsWith(`${path.sep}sw.js`) ||
               filePath.endsWith(`${path.sep}manifest.webmanifest`) ||
+              filePath.endsWith(`${path.sep}offline.html`) ||
               filePath.endsWith(`${path.sep}index.html`)
             ) {
               res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -631,7 +701,8 @@ export function createApp(options: CreateAppOptions = {}) {
     }
 
     app.get('*', async (req, res, next) => {
-      if (STATIC_ASSET_EXTENSION_RE.test(req.path)) {
+      if (isBlockedOrStaticAssetPath(req.path)) {
+        res.setHeader('Cache-Control', 'no-store');
         res.status(404).end();
         return;
       }
@@ -682,6 +753,17 @@ export async function startServer() {
   }
 
   const isProd = process.env.NODE_ENV === 'production';
+  if (
+    isProd &&
+    process.env.SERVE_FRONTEND !== 'false' &&
+    !existsSync(path.join(FRONTEND_DIST_DIR, 'index.html'))
+  ) {
+    logWarn('frontend.dist_missing_in_production', {
+      message:
+        'frontend/dist/index.html is missing while NODE_ENV=production. Run npm run build before starting the server.',
+    });
+  }
+
   const port = Number(process.env.PORT || '3000');
 
   const app = createApp(
@@ -700,7 +782,8 @@ export async function startServer() {
     app.use(vite.middlewares);
 
     app.get('*', async (req, res, next) => {
-      if (STATIC_ASSET_EXTENSION_RE.test(req.path)) {
+      if (isBlockedOrStaticAssetPath(req.path)) {
+        res.setHeader('Cache-Control', 'no-store');
         res.status(404).end();
         return;
       }

@@ -71,7 +71,7 @@ export function resolvePublicOrigin(req: Pick<SeoRequestContext, 'get' | 'protoc
   const rawHost = stripControlChars(
     Array.isArray(hostHeader) ? hostHeader[0] || '' : hostHeader || ''
   );
-  const safeHost = SAFE_HOST_PATTERN.test(rawHost) ? rawHost : 'barelyjunk.in';
+  const safeHost = SAFE_HOST_PATTERN.test(rawHost) ? rawHost : 'barelyjunk.tech';
   const protocol = req.protocol === 'https' ? 'https' : 'http';
   return `${protocol}://${safeHost}`;
 }
