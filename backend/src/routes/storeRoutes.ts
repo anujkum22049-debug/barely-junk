@@ -5,7 +5,7 @@ import { aggregateApprovedReviewStatsByProduct } from '../../../shared/reviewLog
 import type { CartItem, PackSize } from '../../../shared/types.ts';
 import { getCols, isDatabaseConfigured, runMongoTransaction } from '../db/mongodb.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
-import { getRazorpayServerConfig, isProductionEnv } from '../services/config.ts';
+import { getCashfreeServerConfig } from '../services/config.ts';
 import { createDbRateLimitMiddleware } from '../services/dbRateLimitAndLocks.ts';
 import { logError, logWarn } from '../services/logger.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
@@ -231,13 +231,12 @@ export async function reverseGeocodeCoordinates(
 router.get('/store/settings', async (_req, res) => {
   try {
     const active = await getActiveStoreSettings();
-    const rzp = getRazorpayServerConfig();
+    const cf = getCashfreeServerConfig();
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
     res.json({
       settings: active.settings,
-      razorpayConfigured: rzp.liveConfigured,
-      razorpayMode: rzp.mode,
-      testCheckoutEnabled: !isProductionEnv(),
+      cashfreeConfigured: cf.liveConfigured,
+      cashfreeEnvironment: cf.environment,
     });
   } catch (error) {
     logError('store.settings_fetch_failed', error);

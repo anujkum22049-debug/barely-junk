@@ -336,6 +336,22 @@ export async function ensureMongoIndexes(): Promise<void> {
           { unique: true, name: 'idx_payments_order_id_unique' }
         ),
         cols.payments.createIndex(
+          { cashfreeOrderId: 1 },
+          {
+            unique: true,
+            name: 'idx_payments_cf_order_unique',
+            partialFilterExpression: { cashfreeOrderId: { $type: 'string' } },
+          }
+        ),
+        cols.payments.createIndex(
+          { cashfreePaymentId: 1 },
+          {
+            unique: true,
+            name: 'idx_payments_cf_payment_unique',
+            partialFilterExpression: { cashfreePaymentId: { $type: 'string' } },
+          }
+        ),
+        cols.payments.createIndex(
           { razorpayOrderId: 1 },
           {
             unique: true,

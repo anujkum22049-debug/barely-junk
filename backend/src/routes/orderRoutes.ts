@@ -9,20 +9,21 @@ import {
   deriveRefundState,
   isVerifiedCapturedOnlinePayment,
   paiseToRupees,
+  rupeesToPaise,
 } from '../../../shared/paymentMath.ts';
 import type {
+  GatewayLifecycleStatus,
   OrderStockShortageItem,
   PackSize,
   PaymentStatus,
-  RazorpayGatewayStatus,
 } from '../../../shared/types.ts';
 import type { MongoCollections, PaymentDoc } from '../db/collections.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import {
-  getRazorpayServerConfig,
+  cashfreeApiRequest,
+  getCashfreeServerConfig,
   isProductionEnv,
-  razorpayApiRequest,
-  timingSafeHmacVerify,
+  verifyCashfreeWebhookSignature,
 } from '../services/config.ts';
 import {
   buildOrderCancelledEmail,
@@ -490,12 +491,16 @@ export function createMongoExpiryStore(): OnlineCheckoutExpiryStore {
       const cols = await getCols();
       try {
         return await runMongoTransaction(async (session) => {
-          // 1. Protect authorized/captured/refunded gateway states atomically
+          // 1. Protect settled/captured/refunded/pending-bank gateway states atomically
           const claimedPayment = await cols.payments.findOneAndUpdate(
             {
               orderId,
               paymentStatus: 'Pending',
-              $or: [{ gatewayStatus: null }, { gatewayStatus: 'created' }],
+              $or: [
+                { gatewayStatus: null },
+                { gatewayStatus: 'created' },
+                { gatewayStatus: 'ACTIVE' },
+              ],
             },
             {
               $set: {
@@ -816,7 +821,7 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
 
     const reason =
       parsed.data.reason?.trim() || 'Cancelled by customer before dispatch';
-    const rzpConfig = getRazorpayServerConfig();
+    const cfConfig = getCashfreeServerConfig();
 
     const outcome = await cancelAdminOrderWithGuard(
       {
@@ -846,6 +851,9 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
                 _id: 0,
                 id: 1,
                 orderId: 1,
+                paymentGateway: 1,
+                cashfreeOrderId: 1,
+                cashfreePaymentId: 1,
                 razorpayOrderId: 1,
                 razorpayPaymentId: 1,
                 gatewayStatus: 1,
@@ -858,18 +866,23 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
           );
           return row ?? null;
         },
-        async issueGatewayRefund({ razorpayPaymentId, amountPaise, reason: refundReason }) {
-          const rzpRefund = await razorpayApiRequest<{ id: string }>(
-            `/payments/${encodeURIComponent(razorpayPaymentId)}/refund`,
-            {
-              method: 'POST',
-              body: {
-                amount: amountPaise,
-                notes: { reason: refundReason, source: 'customer_self_cancel' },
-              },
-            }
-          );
-          return { refundId: rzpRefund.id };
+        async issueGatewayRefund({ cashfreeOrderId, amountPaise, reason: refundReason }) {
+          const refundId = `cfref_${crypto.randomBytes(8).toString('hex')}`;
+          const cfRefund = await cashfreeApiRequest<{
+            cf_refund_id?: string | number;
+            refund_id?: string;
+          }>(`/orders/${encodeURIComponent(cashfreeOrderId)}/refunds`, {
+            method: 'POST',
+            idempotencyKey: refundId,
+            body: {
+              refund_amount: paiseToRupees(amountPaise),
+              refund_id: refundId,
+              refund_note: refundReason || 'Customer self-cancellation refund',
+            },
+          });
+          return {
+            refundId: cfRefund.refund_id || String(cfRefund.cf_refund_id || refundId),
+          };
         },
         async applyCancellationTx({ orderId: targetOrderId, reason: cancelReason, nowIso, refund }) {
           return execTransaction(async (session) => {
@@ -933,8 +946,8 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
                     id: `wh_${crypto.randomUUID()}`,
                     eventId: `refund_applied:${refund.refundId}`,
                     eventName: 'refund.customer_cancel_initiated',
-                    razorpayOrderId: refund.razorpayOrderId,
-                    razorpayPaymentId: refund.razorpayPaymentId,
+                    cashfreeOrderId: refund.cashfreeOrderId,
+                    cashfreePaymentId: refund.cashfreePaymentId,
                     eventCreatedAt: Math.floor(Date.now() / 1000),
                     processedAt: nowIso,
                   },
@@ -1017,7 +1030,7 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
         orderId,
         reason,
         refundRemaining: true,
-        liveGatewayConfigured: rzpConfig.liveConfigured,
+        liveGatewayConfigured: cfConfig.liveConfigured,
         isProduction: checkIsProduction(),
         allowedStatuses: ['Order Placed', 'Processing'],
       }
@@ -1071,224 +1084,6 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
 });
 
 // ---------------------------------------------------------------------------
-// Development-Only Test Order Checkout (Zero Razorpay Charge & Zero Stock Mutation)
-// ---------------------------------------------------------------------------
-
-router.post(
-  '/orders/test-checkout',
-  authGuard,
-  orderCheckoutLimiter,
-  async (req: AuthRequest, res, next) => {
-    if (checkIsProduction()) {
-      res.status(403).json({
-        code: 'TEST_CHECKOUT_DISABLED_IN_PRODUCTION',
-        message: 'Test order checkout is disabled in production.',
-      });
-      return;
-    }
-
-    try {
-      if (
-        typeof req.body === 'object' &&
-        req.body !== null &&
-        (req.body as Record<string, unknown>).paymentMethod === 'Cash on Delivery'
-      ) {
-        res.status(410).json({
-          code: 'COD_DISCONTINUED',
-          message:
-            'Cash on Delivery has been discontinued. Barely Junk accepts online prepaid orders only.',
-        });
-        return;
-      }
-
-      const parsed = createCheckoutOrderSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          code: 'VALIDATION_ERROR',
-          message: parsed.error.issues[0]?.message || 'Invalid test checkout payload.',
-        });
-        return;
-      }
-
-      const cols = await resolveCols();
-      const userId = req.auth!.user.id;
-      const { idempotencyKey, address, items } = parsed.data;
-      const now = new Date();
-      const nowIso = now.toISOString();
-
-      const existingOrder = await cols.orders.findOne(
-        { userId, idempotencyKey },
-        { projection: { _id: 0 } }
-      );
-
-      if (existingOrder) {
-        if (existingOrder.isTestOrder || existingOrder.paymentStatus === 'NOT CHARGED') {
-          const hydratedExisting = await hydrateSerializedOrder(
-            existingOrder.id,
-            undefined,
-            cols
-          );
-          res.status(200).json({ order: hydratedExisting, testMode: true });
-          return;
-        }
-        res.status(409).json({
-          code: 'IDEMPOTENCY_CONFLICT',
-          message: 'This checkout key was already used for a live order.',
-        });
-        return;
-      }
-
-      const activeSettings = await resolveStoreSettings();
-      if (!activeSettings.settings.isStoreOpen) {
-        res.status(503).json({
-          code: 'STORE_PAUSED',
-          message: activeSettings.settings.closureNotice,
-        });
-        return;
-      }
-
-      const pincodeCheck = checkPincodeServiceability(address.pincode, {
-        mode: activeSettings.serviceabilityMode,
-        pincodesText: activeSettings.serviceablePincodesText,
-      });
-      if (!pincodeCheck.serviceable) {
-        res.status(400).json({
-          code: 'PINCODE_NOT_SERVICEABLE',
-          message:
-            pincodeCheck.reason ||
-            `Delivery is currently unavailable for pincode ${address.pincode}.`,
-        });
-        return;
-      }
-
-      const created = await execTransaction(async (session) => {
-        const raceOrder = await cols.orders.findOne(
-          { userId, idempotencyKey },
-          { session, projection: { _id: 0 } }
-        );
-        if (raceOrder) {
-          if (!raceOrder.isTestOrder && raceOrder.paymentStatus !== 'NOT CHARGED') {
-            throw new CheckoutValidationError(
-              'This checkout key was already used for a live order.'
-            );
-          }
-          return { reused: true as const, orderId: raceOrder.id };
-        }
-
-        const pricing = await priceAndReserveCartItems(
-          session,
-          items,
-          {
-            reserveStock: false,
-            settingsRecord: activeSettings,
-          },
-          cols
-        );
-        const orderId = await generateUniqueOrderId(session, cols);
-        const paymentId = `pay_test_${crypto.randomUUID()}`;
-
-        await cols.orders.insertOne(
-          {
-            id: orderId,
-            userId,
-            idempotencyKey,
-            status: 'Order Placed',
-            inventoryStatus: 'not_deducted',
-            reservationExpiresAt: null,
-            stockShortageJson: null,
-            paymentMethod: 'Online Payment',
-            paymentStatus: 'NOT CHARGED',
-            isTestOrder: true,
-            subtotalPaise: pricing.subtotalPaise,
-            taxPaise: pricing.taxPaise,
-            gstRateBps: pricing.gstRateBps,
-            hsnCode: pricing.hsnCode,
-            gstMode: pricing.gstMode,
-            deliveryFeePaise: pricing.deliveryFeePaise,
-            handlingFeePaise: pricing.handlingFeePaise,
-            totalPaise: pricing.totalPaise,
-            currency: 'INR',
-            shippingAddressJson: JSON.stringify(address),
-            trackingCourier: null,
-            trackingNumber: null,
-            trackingUrl: null,
-            dispatchedAt: null,
-            placedAt: formatOrderDate(now),
-            completedAt: null,
-            cancelledAt: null,
-            cancellationReason: null,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          },
-          { session }
-        );
-
-        if (pricing.lines.length > 0) {
-          await cols.orderItems.insertMany(
-            pricing.lines.map((line) => ({
-              id: `oi_${crypto.randomUUID()}`,
-              orderId,
-              productId: line.productId,
-              variantId: line.variantId,
-              productNameSnapshot: line.name,
-              productImageSnapshot: line.image,
-              packSize: line.packSize,
-              quantity: line.quantity,
-              unitPricePaise: line.unitPricePaise,
-              lineTotalPaise: line.lineTotalPaise,
-            })),
-            { session }
-          );
-        }
-
-        await cols.payments.insertOne(
-          {
-            id: paymentId,
-            orderId,
-            razorpayOrderId: null,
-            razorpayPaymentId: null,
-            paymentMethod: 'Online Payment',
-            paymentChannel: 'test-checkout',
-            gatewayStatus: null,
-            paymentStatus: 'NOT CHARGED',
-            isTestPayment: true,
-            refundStatus: 'None',
-            refundType: 'None',
-            refundedAmountPaise: 0,
-            lastRefundId: null,
-            lastWebhookEventId: null,
-            lastEventCreatedAt: null,
-            verifiedAt: null,
-            amountPaise: pricing.totalPaise,
-            currency: 'INR',
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          },
-          { session }
-        );
-
-        return { reused: false as const, orderId };
-      });
-
-      const hydrated = (await hydrateSerializedOrder(created.orderId, undefined, cols))!;
-      res.status(created.reused ? 200 : 201).json({
-        order: hydrated,
-        testMode: true,
-      });
-    } catch (err) {
-      if (err instanceof CheckoutValidationError) {
-        res.status(400).json({
-          code: 'TEST_CHECKOUT_ERROR',
-          message: err.message,
-        });
-        return;
-      }
-      next(err);
-    }
-  }
-);
-
-// ---------------------------------------------------------------------------
 // Cash on Delivery Discontinued (Prepaid Online Orders Only)
 // ---------------------------------------------------------------------------
 
@@ -1301,8 +1096,52 @@ router.post('/orders', authGuard, (_req: AuthRequest, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Razorpay Online Checkout: Reserve Stock First, Create Gateway Order, Verify Capture
+// Cashfree Production Checkout: Reserve Stock First, Create Order Session, Verify
 // ---------------------------------------------------------------------------
+
+interface CashfreeOrderApiResponse {
+  cf_order_id?: string | number;
+  order_id?: string;
+  order_amount?: number;
+  order_currency?: string;
+  order_status?: string;
+  payment_session_id?: string;
+}
+
+interface CashfreePaymentEntry {
+  cf_payment_id?: string | number;
+  order_id?: string;
+  payment_amount?: number;
+  payment_currency?: string;
+  payment_status?: string;
+  payment_group?: string;
+  payment_time?: string;
+}
+
+function resolveCheckoutOrigin(req: Request): string {
+  const configured = (process.env.APP_URL ?? '').trim().replace(/\/+$/, '');
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // Fall back to request host
+    }
+  }
+  const host = (req.get('host') || 'barelyjunk.tech').trim();
+  const proto = req.protocol === 'https' ? 'https' : 'https';
+  return `${proto}://${host}`;
+}
+
+function formatCashfreePhone(rawPhone: string): string {
+  const digits = rawPhone.replace(/\D/g, '');
+  if (digits.length >= 10) return digits.slice(-10);
+  return '9999999999';
+}
+
+function formatCashfreeCustomerId(userId: string): string {
+  const cleaned = userId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+  return cleaned || 'cust_barelyjunk';
+}
 
 router.post(
   '/payments/create-order',
@@ -1332,18 +1171,20 @@ router.post(
         return;
       }
 
-      const rzpConfig = getRazorpayServerConfig();
-      if (!rzpConfig.liveConfigured) {
+      const cfConfig = getCashfreeServerConfig();
+      if (!cfConfig.liveConfigured) {
         res.status(503).json({
-          code: 'RAZORPAY_NOT_CONFIGURED',
-          message: 'Online payment gateway (Razorpay) is not configured on the server yet.',
+          code: 'CASHFREE_NOT_CONFIGURED',
+          message: cfConfig.sandboxRejected
+            ? 'Cashfree Sandbox mode is disabled; configure Cashfree Production credentials only.'
+            : 'Online payment gateway (Cashfree Production) is not configured on the server yet.',
         });
         return;
       }
 
       await runThrottledOnlineCheckoutExpirySweep();
 
-      const cols = await getCols();
+      const cols = await resolveCols();
       const userId = req.auth!.user.id;
       const { idempotencyKey, address, items } = parsed.data;
       const now = new Date();
@@ -1386,7 +1227,9 @@ router.post(
         if (
           existingOrder.reservationExpiresAt &&
           existingOrder.reservationExpiresAt <= nowIso &&
-          (!existingPayment?.gatewayStatus || existingPayment.gatewayStatus === 'created')
+          (!existingPayment?.gatewayStatus ||
+            existingPayment.gatewayStatus === 'created' ||
+            existingPayment.gatewayStatus === 'ACTIVE')
         ) {
           await createMongoExpiryStore().expireOrderTransaction(existingOrder.id, nowIso);
           res.status(409).json({
@@ -1396,25 +1239,24 @@ router.post(
           return;
         }
 
-        if (existingPayment?.razorpayOrderId) {
-          res.json({
-            orderId: existingOrder.id,
-            paymentId: existingPayment.id,
-            razorpayOrderId: existingPayment.razorpayOrderId,
-            amount: existingPayment.amountPaise,
-            currency: 'INR',
-            keyId: rzpConfig.keyId,
-            reservationExpiresAt: existingOrder.reservationExpiresAt ?? undefined,
-            customer: {
-              name: address.fullName,
-              email: req.auth!.user.email,
-              contact: address.phone,
-            },
-            notes: {
+        if (existingPayment?.cashfreeOrderId) {
+          const cfExisting = await cashfreeApiRequest<CashfreeOrderApiResponse>(
+            `/orders/${encodeURIComponent(existingPayment.cashfreeOrderId)}`
+          );
+          if (cfExisting.payment_session_id) {
+            res.json({
               orderId: existingOrder.id,
-            },
-          });
-          return;
+              paymentId: existingPayment.id,
+              cashfreeOrderId: existingPayment.cashfreeOrderId,
+              cfOrderId: existingPayment.cfOrderId ?? String(cfExisting.cf_order_id ?? ''),
+              paymentSessionId: cfExisting.payment_session_id,
+              amount: existingPayment.amountPaise,
+              currency: 'INR',
+              environment: 'production',
+              reservationExpiresAt: existingOrder.reservationExpiresAt ?? undefined,
+            });
+            return;
+          }
         }
 
         res.status(409).json({
@@ -1424,7 +1266,7 @@ router.post(
         return;
       }
 
-      const activeSettings = await getActiveStoreSettings();
+      const activeSettings = await resolveStoreSettings();
       if (!activeSettings.settings.isStoreOpen) {
         res.status(503).json({
           code: 'STORE_PAUSED',
@@ -1461,7 +1303,7 @@ router.post(
       ).toISOString();
 
       // Step 1: Reserve inventory atomically in MongoDB FIRST (zero external I/O inside tx)
-      const reserved = await runMongoTransaction(async (session) => {
+      const reserved = await execTransaction(async (session) => {
         const raceOrder = await cols.orders.findOne(
           { userId, idempotencyKey },
           { session, projection: { _id: 0 } }
@@ -1479,11 +1321,16 @@ router.post(
           };
         }
 
-        const pricing = await priceAndReserveCartItems(session, items, {
-          reserveStock: true,
-          settingsRecord: activeSettings,
-        });
-        const orderId = await generateUniqueOrderId(session);
+        const pricing = await priceAndReserveCartItems(
+          session,
+          items,
+          {
+            reserveStock: true,
+            settingsRecord: activeSettings,
+          },
+          cols
+        );
+        const orderId = await generateUniqueOrderId(session, cols);
         const paymentId = `pay_${crypto.randomUUID()}`;
 
         await cols.orders.insertOne(
@@ -1543,6 +1390,10 @@ router.post(
           {
             id: paymentId,
             orderId,
+            paymentGateway: 'cashfree',
+            cashfreeOrderId: null,
+            cfOrderId: null,
+            cashfreePaymentId: null,
             razorpayOrderId: null,
             razorpayPaymentId: null,
             paymentMethod: 'Online Payment',
@@ -1594,25 +1445,25 @@ router.post(
           });
           return;
         }
-        if (reserved.payment?.razorpayOrderId) {
-          res.json({
-            orderId: reserved.order.id,
-            paymentId: reserved.payment.id,
-            razorpayOrderId: reserved.payment.razorpayOrderId,
-            amount: reserved.payment.amountPaise,
-            currency: 'INR',
-            keyId: rzpConfig.keyId,
-            reservationExpiresAt: reserved.order.reservationExpiresAt ?? undefined,
-            customer: {
-              name: address.fullName,
-              email: req.auth!.user.email,
-              contact: address.phone,
-            },
-            notes: {
+        if (reserved.payment?.cashfreeOrderId) {
+          const cfExisting = await cashfreeApiRequest<CashfreeOrderApiResponse>(
+            `/orders/${encodeURIComponent(reserved.payment.cashfreeOrderId)}`
+          );
+          if (cfExisting.payment_session_id) {
+            res.json({
               orderId: reserved.order.id,
-            },
-          });
-          return;
+              paymentId: reserved.payment.id,
+              cashfreeOrderId: reserved.payment.cashfreeOrderId,
+              cfOrderId:
+                reserved.payment.cfOrderId ?? String(cfExisting.cf_order_id ?? ''),
+              paymentSessionId: cfExisting.payment_session_id,
+              amount: reserved.payment.amountPaise,
+              currency: 'INR',
+              environment: 'production',
+              reservationExpiresAt: reserved.order.reservationExpiresAt ?? undefined,
+            });
+            return;
+          }
         }
         res.status(409).json({
           code: 'PAYMENT_ORDER_IN_PROGRESS',
@@ -1621,55 +1472,78 @@ router.post(
         return;
       }
 
-      // Step 2: Create Razorpay Order outside DB transaction; compensate if gateway fails
-      let razorpayOrderId: string;
+      // Step 2: Create Cashfree Production Order outside DB tx; compensate if gateway fails
+      const returnOrigin = resolveCheckoutOrigin(req);
+      let cashfreeOrderId: string;
+      let cfOrderId: string;
+      let paymentSessionId: string;
+
       try {
-        const rzpOrder = await razorpayApiRequest<{ id: string }>('/orders', {
+        const cfOrder = await cashfreeApiRequest<CashfreeOrderApiResponse>('/orders', {
           method: 'POST',
+          idempotencyKey: reserved.orderId,
           body: {
-            amount: reserved.amountPaise,
-            currency: 'INR',
-            receipt: reserved.orderId,
-            notes: {
-              orderId: reserved.orderId,
-              userId,
+            order_id: reserved.orderId,
+            order_amount: paiseToRupees(reserved.amountPaise),
+            order_currency: 'INR',
+            customer_details: {
+              customer_id: formatCashfreeCustomerId(userId),
+              customer_name: address.fullName,
+              customer_email: req.auth!.user.email,
+              customer_phone: formatCashfreePhone(address.phone),
             },
+            order_meta: {
+              return_url: `${returnOrigin}/checkout?cf_order_id={order_id}`,
+              ...(returnOrigin.startsWith('https://')
+                ? { notify_url: `${returnOrigin}/api/webhooks/cashfree` }
+                : {}),
+            },
+            order_expiry_time: reservationExpiresAt,
+            order_note: `Barely Junk Order ${reserved.orderId}`,
           },
         });
-        razorpayOrderId = rzpOrder.id;
-      } catch (rzpErr) {
+
+        cashfreeOrderId = (cfOrder.order_id || reserved.orderId).trim();
+        cfOrderId = String(cfOrder.cf_order_id ?? '').trim();
+        paymentSessionId = (cfOrder.payment_session_id ?? '').trim();
+        if (!paymentSessionId) {
+          throw new Error('Cashfree did not return a payment session ID.');
+        }
+      } catch (cfErr) {
         await compensateFailedGatewayOrderCreation(reserved.orderId, reserved.paymentId);
         res.status(502).json({
-          code: 'RAZORPAY_ORDER_FAILED',
+          code: 'CASHFREE_ORDER_FAILED',
           message:
-            rzpErr instanceof Error
-              ? rzpErr.message
-              : 'Unable to initialize Razorpay payment order.',
+            cfErr instanceof Error
+              ? cfErr.message
+              : 'Unable to initialize Cashfree payment order.',
         });
         return;
       }
 
       await cols.payments.updateOne(
         { id: reserved.paymentId },
-        { $set: { razorpayOrderId, updatedAt: new Date().toISOString() } }
+        {
+          $set: {
+            paymentGateway: 'cashfree',
+            cashfreeOrderId,
+            cfOrderId: cfOrderId || null,
+            gatewayStatus: 'ACTIVE',
+            updatedAt: new Date().toISOString(),
+          },
+        }
       );
 
       res.status(201).json({
         orderId: reserved.orderId,
         paymentId: reserved.paymentId,
-        razorpayOrderId,
+        cashfreeOrderId,
+        cfOrderId,
+        paymentSessionId,
         amount: reserved.amountPaise,
         currency: 'INR',
-        keyId: rzpConfig.keyId,
+        environment: 'production',
         reservationExpiresAt,
-        customer: {
-          name: address.fullName,
-          email: req.auth!.user.email,
-          contact: address.phone,
-        },
-        notes: {
-          orderId: reserved.orderId,
-        },
       });
     } catch (err) {
       if (err instanceof CheckoutValidationError) {
@@ -1685,16 +1559,14 @@ router.post(
 );
 
 const verifyPaymentSchema = z.object({
-  orderId: z.string().trim().min(1).max(128),
-  paymentId: z.string().trim().min(1).max(128),
-  razorpayOrderId: z.string().trim().min(1).max(128),
-  razorpayPaymentId: z.string().trim().min(1).max(128),
-  razorpaySignature: z.string().trim().min(1).max(256),
+  orderId: z.string().trim().min(1).max(128).optional(),
+  paymentId: z.string().trim().min(1).max(128).optional(),
+  cashfreeOrderId: z.string().trim().min(1).max(128),
 });
 
 router.post(
   '/payments/verify',
-  requireAuth,
+  authGuard,
   paymentVerifyLimiter,
   async (req: AuthRequest, res, next) => {
     try {
@@ -1702,14 +1574,44 @@ router.post(
       if (!parsed.success) {
         res.status(400).json({
           code: 'VALIDATION_ERROR',
-          message: 'Missing required Razorpay verification parameters.',
+          message: 'Missing required Cashfree order verification parameters.',
         });
         return;
       }
 
-      const cols = await getCols();
-      const { orderId, paymentId, razorpayOrderId, razorpayPaymentId, razorpaySignature } =
+      const cols = await resolveCols();
+      const { orderId: requestedOrderId, paymentId: requestedPaymentId, cashfreeOrderId } =
         parsed.data;
+
+      const paymentRow = requestedPaymentId
+        ? await cols.payments.findOne(
+            { id: requestedPaymentId },
+            { projection: { _id: 0 } }
+          )
+        : await cols.payments.findOne(
+            { cashfreeOrderId },
+            { projection: { _id: 0 } }
+          );
+
+      if (
+        !paymentRow ||
+        paymentRow.cashfreeOrderId !== cashfreeOrderId ||
+        (requestedOrderId && paymentRow.orderId !== requestedOrderId)
+      ) {
+        logSecurityEvent('security.payment_verify_mismatch', req, {
+          orderId: requestedOrderId,
+          paymentId: requestedPaymentId,
+          cashfreeOrderId,
+        });
+        res.status(400).json({
+          code: 'PAYMENT_MISMATCH',
+          message: 'Cashfree order mismatch.',
+        });
+        return;
+      }
+
+      const orderId = paymentRow.orderId;
+      const paymentId = paymentRow.id;
 
       const orderRow = await cols.orders.findOne(
         { id: orderId },
@@ -1720,35 +1622,18 @@ router.post(
         return;
       }
 
-      const paymentRow = await cols.payments.findOne(
-        { id: paymentId, orderId },
-        { projection: { _id: 0 } }
-      );
-
-      if (!paymentRow || paymentRow.razorpayOrderId !== razorpayOrderId) {
-        logSecurityEvent('security.payment_verify_mismatch', req, {
-          orderId,
-          paymentId,
-        });
-        res.status(400).json({
-          code: 'PAYMENT_MISMATCH',
-          message: 'Razorpay order mismatch.',
-        });
-        return;
-      }
-
-      const rzpConfig = getRazorpayServerConfig();
+      const cfConfig = getCashfreeServerConfig();
 
       if (
         paymentRow.paymentStatus === 'Paid' &&
-        paymentRow.gatewayStatus === 'captured' &&
-        paymentRow.razorpayPaymentId
+        (paymentRow.gatewayStatus === 'SUCCESS' || paymentRow.gatewayStatus === 'PAID') &&
+        paymentRow.cashfreePaymentId
       ) {
-        const existingOrder = (await hydrateSerializedOrder(orderId))!;
+        const existingOrder = (await hydrateSerializedOrder(orderId, undefined, cols))!;
         res.json({
           verified: true,
           captured: true,
-          gatewayStatus: 'captured',
+          gatewayStatus: paymentRow.gatewayStatus,
           paymentStatus: 'Paid',
           order: existingOrder,
           payment: existingOrder.payment,
@@ -1756,84 +1641,146 @@ router.post(
         return;
       }
 
-      if (!rzpConfig.liveConfigured) {
+      if (!cfConfig.liveConfigured) {
         res.status(503).json({
-          code: 'RAZORPAY_NOT_CONFIGURED',
-          message: 'Razorpay payment gateway credentials are required to verify payments.',
+          code: 'CASHFREE_NOT_CONFIGURED',
+          message: 'Cashfree Production credentials are required to verify payments.',
         });
         return;
       }
 
-      const signatureOk = timingSafeHmacVerify(
-        `${razorpayOrderId}|${razorpayPaymentId}`,
-        razorpaySignature,
-        rzpConfig.keySecret
-      );
-      if (!signatureOk) {
-        logSecurityEvent('security.payment_invalid_signature', req, {
-          orderId,
-          paymentId,
-        });
-        res.status(400).json({
-          code: 'INVALID_SIGNATURE',
-          message: 'Razorpay payment signature verification failed.',
-        });
-        return;
-      }
-
-      let gatewayStatus: RazorpayGatewayStatus = 'authorized';
+      let gatewayStatus: GatewayLifecycleStatus = 'ACTIVE';
       let channel: string | undefined;
+      let cashfreePaymentId: string | null = paymentRow.cashfreePaymentId ?? null;
+      let cfOrderStatus = 'ACTIVE';
 
       try {
-        const rzpPay = await razorpayApiRequest<{
-          id: string;
-          order_id: string;
-          amount: number;
-          status: string;
-          method?: string;
-        }>(`/payments/${encodeURIComponent(razorpayPaymentId)}`);
+        const [cfOrder, cfPayments] = await Promise.all([
+          cashfreeApiRequest<CashfreeOrderApiResponse>(
+            `/orders/${encodeURIComponent(cashfreeOrderId)}`
+          ),
+          cashfreeApiRequest<CashfreePaymentEntry[]>(
+            `/orders/${encodeURIComponent(cashfreeOrderId)}/payments`
+          ),
+        ]);
 
-        if (rzpPay.order_id !== razorpayOrderId || rzpPay.amount !== paymentRow.amountPaise) {
+        const orderCurrency = (cfOrder.order_currency ?? '').trim().toUpperCase();
+        const orderAmountPaise =
+          typeof cfOrder.order_amount === 'number'
+            ? rupeesToPaise(cfOrder.order_amount)
+            : 0;
+
+        if (
+          cfOrder.order_id !== cashfreeOrderId ||
+          orderCurrency !== 'INR' ||
+          orderAmountPaise !== paymentRow.amountPaise
+        ) {
           logSecurityEvent('security.payment_amount_or_order_mismatch', req, {
             orderId,
             paymentId,
             expectedAmountPaise: paymentRow.amountPaise,
-            gatewayAmountPaise: rzpPay.amount,
+            gatewayAmountPaise: orderAmountPaise,
+            gatewayCurrency: orderCurrency,
           });
           res.status(400).json({
             code: 'AMOUNT_OR_ORDER_MISMATCH',
-            message: 'Payment amount or order ID does not match order total.',
+            message: 'Payment amount, currency, or order ID does not match order total.',
           });
           return;
         }
 
-        gatewayStatus = (
-          ['created', 'authorized', 'captured', 'failed', 'refunded'].includes(rzpPay.status)
-            ? rzpPay.status
-            : 'authorized'
-        ) as RazorpayGatewayStatus;
-        channel = rzpPay.method;
+        cfOrderStatus = (cfOrder.order_status ?? 'ACTIVE').trim().toUpperCase();
+        const paymentList = Array.isArray(cfPayments) ? cfPayments : [];
+
+        const successPayment = paymentList.find(
+          (entry) => (entry.payment_status ?? '').trim().toUpperCase() === 'SUCCESS'
+        );
+
+        if (successPayment) {
+          const entryCurrency = (successPayment.payment_currency ?? 'INR')
+            .trim()
+            .toUpperCase();
+          const entryAmountPaise =
+            typeof successPayment.payment_amount === 'number'
+              ? rupeesToPaise(successPayment.payment_amount)
+              : orderAmountPaise;
+          if (entryCurrency !== 'INR' || entryAmountPaise !== paymentRow.amountPaise) {
+            logSecurityEvent('security.payment_amount_or_order_mismatch', req, {
+              orderId,
+              paymentId,
+              expectedAmountPaise: paymentRow.amountPaise,
+              gatewayAmountPaise: entryAmountPaise,
+              gatewayCurrency: entryCurrency,
+            });
+            res.status(400).json({
+              code: 'AMOUNT_OR_ORDER_MISMATCH',
+              message: 'Captured payment amount or currency does not match order total.',
+            });
+            return;
+          }
+
+          if (!successPayment.cf_payment_id) {
+            res.status(502).json({
+              code: 'CASHFREE_VERIFY_INCOMPLETE',
+              message: 'Cashfree did not return a payment reference ID.',
+            });
+            return;
+          }
+
+          cashfreePaymentId = String(successPayment.cf_payment_id);
+          gatewayStatus = 'SUCCESS';
+          channel = successPayment.payment_group;
+        } else {
+          const pendingPayment = paymentList.find(
+            (entry) => (entry.payment_status ?? '').trim().toUpperCase() === 'PENDING'
+          );
+          if (pendingPayment) {
+            cashfreePaymentId = pendingPayment.cf_payment_id
+              ? String(pendingPayment.cf_payment_id)
+              : cashfreePaymentId;
+            gatewayStatus = 'PENDING';
+            channel = pendingPayment.payment_group;
+          } else if (paymentList.length > 0) {
+            const latest = paymentList[paymentList.length - 1];
+            const rawStatus = (latest?.payment_status ?? 'FAILED').trim().toUpperCase();
+            cashfreePaymentId = latest?.cf_payment_id
+              ? String(latest.cf_payment_id)
+              : cashfreePaymentId;
+            channel = latest?.payment_group;
+            gatewayStatus =
+              rawStatus === 'USER_DROPPED'
+                ? 'USER_DROPPED'
+                : rawStatus === 'CANCELLED'
+                  ? 'CANCELLED'
+                  : 'FAILED';
+          } else if (cfOrderStatus === 'EXPIRED' || cfOrderStatus === 'TERMINATED') {
+            gatewayStatus = 'CANCELLED';
+          } else {
+            gatewayStatus = 'ACTIVE';
+          }
+        }
       } catch (err) {
         res.status(502).json({
-          code: 'RAZORPAY_FETCH_FAILED',
+          code: 'CASHFREE_FETCH_FAILED',
           message:
             err instanceof Error
               ? err.message
-              : 'Unable to verify capture state with Razorpay.',
+              : 'Unable to verify payment status with Cashfree.',
         });
         return;
       }
 
-      // CRITICAL SECURITY RULE: payment.authorized alone NEVER becomes Paid
       const nextPaymentStatus: PaymentStatus =
-        gatewayStatus === 'captured'
+        gatewayStatus === 'SUCCESS'
           ? 'Paid'
-          : gatewayStatus === 'failed'
+          : gatewayStatus === 'FAILED' ||
+              gatewayStatus === 'USER_DROPPED' ||
+              gatewayStatus === 'CANCELLED'
             ? 'Failed'
             : 'Pending';
 
       const nowIso = new Date().toISOString();
-      const txOutcome = await runMongoTransaction(async (session) => {
+      const txOutcome = await execTransaction(async (session) => {
         const freshOrder = await cols.orders.findOne(
           { id: orderId },
           { session, projection: { _id: 0 } }
@@ -1860,12 +1807,13 @@ router.post(
           { id: paymentId },
           {
             $set: {
-              razorpayPaymentId,
+              paymentGateway: 'cashfree',
+              cashfreePaymentId,
               gatewayStatus,
               paymentStatus: nextPaymentStatus,
               paymentChannel: channel ?? freshPayment.paymentChannel,
               verifiedAt:
-                gatewayStatus === 'captured' ? freshPayment.verifiedAt ?? nowIso : null,
+                nextPaymentStatus === 'Paid' ? freshPayment.verifiedAt ?? nowIso : null,
               updatedAt: nowIso,
             },
           },
@@ -1921,17 +1869,20 @@ router.post(
         return { transitionAllowed: true as const };
       });
 
-      const updatedOrder = (await hydrateSerializedOrder(orderId))!;
+      const updatedOrder = (await hydrateSerializedOrder(orderId, undefined, cols))!;
       if (!txOutcome.transitionAllowed) {
-        res.json({
-          verified: isVerifiedCapturedOnlinePayment({
+        const isCapturedNow =
+          updatedOrder.paymentStatus === 'Paid' &&
+          isVerifiedCapturedOnlinePayment({
             verified: true,
-            captured: updatedOrder.payment?.gatewayStatus === 'captured',
+            captured: true,
             gatewayStatus: updatedOrder.payment?.gatewayStatus,
             paymentStatus: updatedOrder.paymentStatus ?? 'Pending',
             payment: updatedOrder.payment,
-          }),
-          captured: updatedOrder.payment?.gatewayStatus === 'captured',
+          });
+        res.json({
+          verified: isCapturedNow,
+          captured: isCapturedNow,
           gatewayStatus: updatedOrder.payment?.gatewayStatus,
           paymentStatus: updatedOrder.paymentStatus ?? 'Pending',
           order: updatedOrder,
@@ -1940,7 +1891,7 @@ router.post(
         return;
       }
 
-      const captured = gatewayStatus === 'captured' && nextPaymentStatus === 'Paid';
+      const captured = gatewayStatus === 'SUCCESS' && nextPaymentStatus === 'Paid';
 
       if (captured && updatedOrder.customerEmail) {
         void getActiveStoreSettings()
@@ -1967,8 +1918,12 @@ router.post(
         order: updatedOrder,
         payment: updatedOrder.payment,
         message: captured
-          ? 'Payment verified and captured.'
-          : 'Payment is authorized and awaiting capture confirmation.',
+          ? 'Payment verified and confirmed via Cashfree.'
+          : gatewayStatus === 'PENDING'
+            ? 'Payment confirmation is pending from your bank or UPI app.'
+            : gatewayStatus === 'ACTIVE'
+              ? 'Payment was not completed yet. Your stock reservation remains active for retry.'
+              : 'Payment was cancelled or failed.',
       });
     } catch (err) {
       next(err);
@@ -1976,9 +1931,9 @@ router.post(
   }
 );
 
-router.get('/payments/:paymentId/status', requireAuth, async (req: AuthRequest, res, next) => {
+router.get('/payments/:paymentId/status', authGuard, async (req: AuthRequest, res, next) => {
   try {
-    const cols = await getCols();
+    const cols = await resolveCols();
     const paymentId = (req.params.paymentId ?? '').trim();
     const paymentRow = await cols.payments.findOne(
       { id: paymentId },
@@ -2002,13 +1957,22 @@ router.get('/payments/:paymentId/status', requireAuth, async (req: AuthRequest, 
       return;
     }
 
-    const hydrated = (await hydrateSerializedOrder(orderRow.id))!;
+    const hydrated = (await hydrateSerializedOrder(orderRow.id, undefined, cols))!;
+    const captured =
+      paymentRow.paymentStatus === 'Paid' ||
+      paymentRow.paymentStatus === 'Partially Refunded' ||
+      paymentRow.paymentStatus === 'Refunded' ||
+      paymentRow.gatewayStatus === 'SUCCESS' ||
+      paymentRow.gatewayStatus === 'PAID' ||
+      paymentRow.gatewayStatus === 'captured';
+
     res.json({
       paymentId: paymentRow.id,
       orderId: paymentRow.orderId,
-      razorpayOrderId: paymentRow.razorpayOrderId,
-      razorpayPaymentId: paymentRow.razorpayPaymentId,
-      captured: paymentRow.gatewayStatus === 'captured',
+      cashfreeOrderId: paymentRow.cashfreeOrderId ?? null,
+      cfOrderId: paymentRow.cfOrderId ?? null,
+      cashfreePaymentId: paymentRow.cashfreePaymentId ?? null,
+      captured,
       gatewayStatus: paymentRow.gatewayStatus,
       paymentStatus: paymentRow.paymentStatus,
       refundStatus: paymentRow.refundStatus,
@@ -2028,38 +1992,36 @@ router.get('/payments/:paymentId/status', requireAuth, async (req: AuthRequest, 
 }
 
 // ---------------------------------------------------------------------------
-// Razorpay Webhook Handler (Mounted BEFORE express.json() with express.raw)
+// Cashfree Production Webhook Handler (Mounted BEFORE express.json() with express.raw)
 // ---------------------------------------------------------------------------
 
-export interface RazorpayWebhookPayload {
-  event?: string;
-  created_at?: number;
-  payload?: {
-    payment?: {
-      entity?: {
-        id?: string;
-        order_id?: string;
-        amount?: number;
-        currency?: string;
-        status?: string;
-        method?: string;
-      };
-    };
+export interface CashfreeWebhookPayload {
+  type?: string;
+  event_time?: string;
+  data?: {
     order?: {
-      entity?: {
-        id?: string;
-        amount?: number;
-        amount_paid?: number;
-        currency?: string;
-      };
+      order_id?: string;
+      order_amount?: number;
+      order_currency?: string;
+      cf_order_id?: string | number;
+    };
+    payment?: {
+      cf_payment_id?: string | number;
+      payment_status?: string;
+      payment_amount?: number;
+      payment_currency?: string;
+      payment_group?: string;
+      payment_time?: string;
     };
     refund?: {
-      entity?: {
-        id?: string;
-        payment_id?: string;
-        amount?: number;
-        status?: string;
-      };
+      cf_refund_id?: string | number;
+      refund_id?: string;
+      cf_payment_id?: string | number;
+      order_id?: string;
+      refund_amount?: number;
+      refund_currency?: string;
+      refund_status?: string;
+      refund_arn?: string;
     };
   };
 }
@@ -2071,14 +2033,14 @@ export interface WebhookTxStore {
   claimWebhookEvent(record: {
     eventId: string;
     eventName: string;
-    razorpayOrderId: string | null;
-    razorpayPaymentId: string | null;
+    cashfreeOrderId: string | null;
+    cashfreePaymentId: string | null;
     eventCreatedAt: number;
     processedAt: string;
   }): Promise<boolean>;
   findTargetPayment(
-    rzpPaymentId: string | null,
-    rzpOrderId: string | null
+    cfPaymentId: string | null,
+    cfOrderId: string | null
   ): Promise<WebhookPaymentRecord | null>;
   updatePayment(
     paymentId: string,
@@ -2121,21 +2083,21 @@ async function createMongoWebhookStore(
       );
       return (res.upsertedCount ?? 0) > 0;
     },
-    async findTargetPayment(rzpPaymentId, rzpOrderId) {
-      if (rzpPaymentId) {
-        const byRzpPay = await cols.payments.findOne(
-          { razorpayPaymentId: rzpPaymentId },
+    async findTargetPayment(cfPaymentId, cfOrderId) {
+      if (cfOrderId) {
+        const byOrder = await cols.payments.findOne(
+          { cashfreeOrderId: cfOrderId },
           { session, projection: { _id: 0 } }
         );
-        if (byRzpPay) return byRzpPay;
+        if (byOrder) return byOrder;
       }
 
-      if (rzpOrderId) {
-        const byRzpOrder = await cols.payments.findOne(
-          { razorpayOrderId: rzpOrderId },
+      if (cfPaymentId) {
+        const byPay = await cols.payments.findOne(
+          { cashfreePaymentId: cfPaymentId },
           { session, projection: { _id: 0 } }
         );
-        return byRzpOrder ?? null;
+        return byPay ?? null;
       }
       return null;
     },
@@ -2180,28 +2142,40 @@ async function createMongoWebhookStore(
   };
 }
 
-export async function processRazorpayWebhook(
+function parseWebhookEventEpochSeconds(eventTime?: string): number {
+  if (eventTime) {
+    const ms = Date.parse(eventTime);
+    if (Number.isFinite(ms) && ms > 0) {
+      return Math.floor(ms / 1000);
+    }
+  }
+  return Math.floor(Date.now() / 1000);
+}
+
+export async function processCashfreeWebhook(
   store: WebhookTxStore,
   params: {
     eventIdHeader: string;
-    payload: RazorpayWebhookPayload;
+    payload: CashfreeWebhookPayload;
     nowIso?: string;
   }
 ): Promise<{ duplicate: boolean; ignored?: boolean }> {
   const { eventIdHeader, payload } = params;
   const nowIso = params.nowIso ?? new Date().toISOString();
 
-  const eventName = payload.event ?? '';
-  const incomingCreatedAt =
-    typeof payload.created_at === 'number'
-      ? payload.created_at
-      : Math.floor(Date.now() / 1000);
-  const paymentEntity = payload.payload?.payment?.entity;
-  const orderEntity = payload.payload?.order?.entity;
-  const refundEntity = payload.payload?.refund?.entity;
+  const eventName = (payload.type ?? '').trim();
+  const incomingCreatedAt = parseWebhookEventEpochSeconds(payload.event_time);
+  const orderEntity = payload.data?.order;
+  const paymentEntity = payload.data?.payment;
+  const refundEntity = payload.data?.refund;
 
-  const rzpOrderId = paymentEntity?.order_id || orderEntity?.id || null;
-  const rzpPaymentId = paymentEntity?.id || refundEntity?.payment_id || null;
+  const cfOrderId =
+    orderEntity?.order_id?.trim() || refundEntity?.order_id?.trim() || null;
+  const cfPaymentId = paymentEntity?.cf_payment_id
+    ? String(paymentEntity.cf_payment_id).trim()
+    : refundEntity?.cf_payment_id
+      ? String(refundEntity.cf_payment_id).trim()
+      : null;
 
   // Idempotency deduplication via UNIQUE(event_id)
   if (await store.hasWebhookEvent(eventIdHeader)) {
@@ -2211,8 +2185,8 @@ export async function processRazorpayWebhook(
   const claimed = await store.claimWebhookEvent({
     eventId: eventIdHeader,
     eventName,
-    razorpayOrderId: rzpOrderId,
-    razorpayPaymentId: rzpPaymentId,
+    cashfreeOrderId: cfOrderId,
+    cashfreePaymentId: cfPaymentId,
     eventCreatedAt: incomingCreatedAt,
     processedAt: nowIso,
   });
@@ -2220,7 +2194,7 @@ export async function processRazorpayWebhook(
     return { duplicate: true };
   }
 
-  const targetPayment = await store.findTargetPayment(rzpPaymentId, rzpOrderId);
+  const targetPayment = await store.findTargetPayment(cfPaymentId, cfOrderId);
   if (!targetPayment) {
     return { duplicate: false, ignored: true };
   }
@@ -2236,59 +2210,39 @@ export async function processRazorpayWebhook(
 
   const currentStatus = targetPayment.paymentStatus as PaymentStatus;
 
-  if (eventName === 'payment.authorized') {
+  if (eventName === 'PAYMENT_SUCCESS_WEBHOOK') {
     if (
-      !canTransitionPaymentStatus(
-        currentStatus,
-        'Pending',
-        targetPayment.lastEventCreatedAt ?? undefined,
-        incomingCreatedAt
-      )
+      cfOrderId &&
+      targetPayment.cashfreeOrderId &&
+      cfOrderId !== targetPayment.cashfreeOrderId
     ) {
-      return { duplicate: false, ignored: true };
-    }
-    await store.updatePayment(targetPayment.id, {
-      razorpayPaymentId: rzpPaymentId ?? targetPayment.razorpayPaymentId,
-      gatewayStatus: 'authorized',
-      paymentStatus: 'Pending',
-      lastWebhookEventId: eventIdHeader,
-      lastEventCreatedAt: incomingCreatedAt,
-      updatedAt: nowIso,
-    });
-    return { duplicate: false };
-  }
-
-  if (eventName === 'payment.captured' || eventName === 'order.paid') {
-    const orderIdFromPayload = paymentEntity?.order_id ?? orderEntity?.id ?? null;
-    if (
-      orderIdFromPayload &&
-      targetPayment.razorpayOrderId &&
-      orderIdFromPayload !== targetPayment.razorpayOrderId
-    ) {
-      logWarn('razorpay.webhook_order_mismatch', {
+      logWarn('cashfree.webhook_order_mismatch', {
         eventId: eventIdHeader,
         eventName,
         paymentId: targetPayment.id,
-        expectedOrderId: targetPayment.razorpayOrderId,
-        payloadOrderId: orderIdFromPayload,
+        expectedOrderId: targetPayment.cashfreeOrderId,
+        payloadOrderId: cfOrderId,
       });
       return { duplicate: false, ignored: true };
     }
 
+    const capturedAmountRupees =
+      typeof paymentEntity?.payment_amount === 'number'
+        ? paymentEntity.payment_amount
+        : typeof orderEntity?.order_amount === 'number'
+          ? orderEntity.order_amount
+          : null;
     const capturedAmountPaise =
-      typeof paymentEntity?.amount === 'number'
-        ? paymentEntity.amount
-        : typeof orderEntity?.amount_paid === 'number'
-          ? orderEntity.amount_paid
-          : typeof orderEntity?.amount === 'number'
-            ? orderEntity.amount
-            : null;
+      capturedAmountRupees !== null && Number.isFinite(capturedAmountRupees)
+        ? rupeesToPaise(capturedAmountRupees)
+        : null;
+
     if (
       capturedAmountPaise === null ||
-      !Number.isFinite(capturedAmountPaise) ||
+      capturedAmountPaise <= 0 ||
       capturedAmountPaise !== targetPayment.amountPaise
     ) {
-      logWarn('razorpay.webhook_amount_mismatch', {
+      logWarn('cashfree.webhook_amount_mismatch', {
         eventId: eventIdHeader,
         eventName,
         paymentId: targetPayment.id,
@@ -2299,11 +2253,13 @@ export async function processRazorpayWebhook(
     }
 
     const expectedCurrency = (targetPayment.currency || 'INR').trim().toUpperCase();
-    const capturedCurrency = (paymentEntity?.currency ?? orderEntity?.currency)
+    const capturedCurrency = (
+      paymentEntity?.payment_currency ?? orderEntity?.order_currency
+    )
       ?.trim()
       .toUpperCase();
     if (capturedCurrency && capturedCurrency !== expectedCurrency) {
-      logWarn('razorpay.webhook_currency_mismatch', {
+      logWarn('cashfree.webhook_currency_mismatch', {
         eventId: eventIdHeader,
         eventName,
         paymentId: targetPayment.id,
@@ -2323,11 +2279,13 @@ export async function processRazorpayWebhook(
     ) {
       return { duplicate: false, ignored: true };
     }
+
     await store.updatePayment(targetPayment.id, {
-      razorpayPaymentId: rzpPaymentId ?? targetPayment.razorpayPaymentId,
-      gatewayStatus: 'captured',
+      paymentGateway: 'cashfree',
+      cashfreePaymentId: cfPaymentId ?? targetPayment.cashfreePaymentId,
+      gatewayStatus: 'SUCCESS',
       paymentStatus: 'Paid',
-      paymentChannel: paymentEntity?.method ?? targetPayment.paymentChannel,
+      paymentChannel: paymentEntity?.payment_group ?? targetPayment.paymentChannel,
       verifiedAt: targetPayment.verifiedAt ?? nowIso,
       lastWebhookEventId: eventIdHeader,
       lastEventCreatedAt: incomingCreatedAt,
@@ -2348,7 +2306,10 @@ export async function processRazorpayWebhook(
     return { duplicate: false };
   }
 
-  if (eventName === 'payment.failed') {
+  if (
+    eventName === 'PAYMENT_FAILED_WEBHOOK' ||
+    eventName === 'PAYMENT_USER_DROPPED_WEBHOOK'
+  ) {
     if (
       !canTransitionPaymentStatus(
         currentStatus,
@@ -2359,10 +2320,15 @@ export async function processRazorpayWebhook(
     ) {
       return { duplicate: false, ignored: true };
     }
+
+    const nextGatewayStatus: GatewayLifecycleStatus =
+      eventName === 'PAYMENT_USER_DROPPED_WEBHOOK' ? 'USER_DROPPED' : 'FAILED';
+
     await store.updatePayment(targetPayment.id, {
-      razorpayPaymentId: rzpPaymentId ?? targetPayment.razorpayPaymentId,
-      gatewayStatus: 'failed',
+      cashfreePaymentId: cfPaymentId ?? targetPayment.cashfreePaymentId,
+      gatewayStatus: nextGatewayStatus,
       paymentStatus: 'Failed',
+      paymentChannel: paymentEntity?.payment_group ?? targetPayment.paymentChannel,
       lastWebhookEventId: eventIdHeader,
       lastEventCreatedAt: incomingCreatedAt,
       updatedAt: nowIso,
@@ -2384,15 +2350,29 @@ export async function processRazorpayWebhook(
     return { duplicate: false };
   }
 
-  if (eventName === 'refund.created' || eventName === 'refund.processed') {
-    const refundId = (refundEntity?.id ?? '').trim();
-    const refundAmount = Math.max(0, Math.round(refundEntity?.amount ?? 0));
-
-    if (refundAmount <= 0) {
+  if (eventName === 'REFUND_STATUS_WEBHOOK') {
+    const rawRefundStatus = (refundEntity?.refund_status ?? 'SUCCESS')
+      .trim()
+      .toUpperCase();
+    if (rawRefundStatus === 'CANCELLED' || rawRefundStatus === 'FAILED') {
       return { duplicate: false, ignored: true };
     }
 
-    // Refund-level idempotency across admin-initiated refunds, refund.created, and refund.processed
+    const refundId = (
+      refundEntity?.refund_id ||
+      (refundEntity?.cf_refund_id ? String(refundEntity.cf_refund_id) : '')
+    ).trim();
+    const refundAmountPaise =
+      typeof refundEntity?.refund_amount === 'number' &&
+      Number.isFinite(refundEntity.refund_amount)
+        ? rupeesToPaise(refundEntity.refund_amount)
+        : 0;
+
+    if (refundAmountPaise <= 0) {
+      return { duplicate: false, ignored: true };
+    }
+
+    // Refund-level idempotency across admin-initiated refunds and Cashfree refund webhooks
     if (refundId) {
       const alreadyLastRefund = targetPayment.lastRefundId === refundId;
       const claimedRefund =
@@ -2400,8 +2380,8 @@ export async function processRazorpayWebhook(
         (await store.claimWebhookEvent({
           eventId: `refund_applied:${refundId}`,
           eventName: `${eventName}:refund`,
-          razorpayOrderId: rzpOrderId,
-          razorpayPaymentId: rzpPaymentId,
+          cashfreeOrderId: cfOrderId,
+          cashfreePaymentId: cfPaymentId,
           eventCreatedAt: incomingCreatedAt,
           processedAt: nowIso,
         }));
@@ -2418,12 +2398,12 @@ export async function processRazorpayWebhook(
 
     const nextRefundedTotal = Math.min(
       targetPayment.amountPaise,
-      targetPayment.refundedAmountPaise + refundAmount
+      targetPayment.refundedAmountPaise + refundAmountPaise
     );
     const refundState = deriveRefundState(
       targetPayment.amountPaise,
       nextRefundedTotal,
-      eventName === 'refund.created'
+      rawRefundStatus === 'PENDING' || rawRefundStatus === 'ONHOLD'
     );
 
     if (
@@ -2464,32 +2444,41 @@ export async function processRazorpayWebhook(
   return { duplicate: false };
 }
 
-export async function razorpayWebhookHandler(req: Request, res: Response): Promise<void> {
-  const { webhookSecret } = getRazorpayServerConfig();
+export async function cashfreeWebhookHandler(req: Request, res: Response): Promise<void> {
+  const { webhookSecret } = getCashfreeServerConfig();
   if (!webhookSecret) {
     res.status(503).json({
       code: 'WEBHOOK_NOT_CONFIGURED',
-      message: 'RAZORPAY_WEBHOOK_SECRET is not configured.',
+      message: 'CASHFREE_WEBHOOK_SECRET or CASHFREE_SECRET_KEY is not configured.',
     });
     return;
   }
 
   const signatureHeader =
-    (req.headers['x-razorpay-signature'] as string | undefined) ?? '';
+    (req.headers['x-webhook-signature'] as string | undefined) ?? '';
+  const timestampHeader =
+    (req.headers['x-webhook-timestamp'] as string | undefined) ?? '';
   const rawBody = Buffer.isBuffer(req.body)
     ? req.body
     : Buffer.from(typeof req.body === 'string' ? req.body : '', 'utf8');
 
-  if (!timingSafeHmacVerify(rawBody, signatureHeader, webhookSecret)) {
+  if (
+    !verifyCashfreeWebhookSignature({
+      rawBody,
+      timestamp: timestampHeader,
+      signature: signatureHeader,
+      secret: webhookSecret,
+    })
+  ) {
     logSecurityEvent('security.webhook_invalid_signature', req);
     res.status(401).json({
       code: 'INVALID_WEBHOOK_SIGNATURE',
-      message: 'Invalid Razorpay webhook signature.',
+      message: 'Invalid Cashfree webhook signature.',
     });
     return;
   }
 
-  let payload: RazorpayWebhookPayload;
+  let payload: CashfreeWebhookPayload;
 
   try {
     payload = JSON.parse(rawBody.toString('utf8'));
@@ -2498,47 +2487,51 @@ export async function razorpayWebhookHandler(req: Request, res: Response): Promi
     return;
   }
 
-  const eventName = payload.event ?? '';
-  const incomingCreatedAt =
-    typeof payload.created_at === 'number'
-      ? payload.created_at
-      : Math.floor(Date.now() / 1000);
-  const paymentEntity = payload.payload?.payment?.entity;
-  const orderEntity = payload.payload?.order?.entity;
-  const refundEntity = payload.payload?.refund?.entity;
+  const eventName = (payload.type ?? '').trim();
+  const orderEntity = payload.data?.order;
+  const paymentEntity = payload.data?.payment;
+  const refundEntity = payload.data?.refund;
 
+  const cfOrderId =
+    orderEntity?.order_id?.trim() || refundEntity?.order_id?.trim() || null;
+  const cfPaymentId = paymentEntity?.cf_payment_id
+    ? String(paymentEntity.cf_payment_id).trim()
+    : refundEntity?.cf_payment_id
+      ? String(refundEntity.cf_payment_id).trim()
+      : null;
+  const refundId = (
+    refundEntity?.refund_id ||
+    (refundEntity?.cf_refund_id ? String(refundEntity.cf_refund_id) : '')
+  ).trim();
+
+  const incomingCreatedAt = parseWebhookEventEpochSeconds(payload.event_time);
   const eventIdHeader =
-    (req.headers['x-razorpay-event-id'] as string | undefined)?.trim() ||
-    `${eventName}:${paymentEntity?.id || refundEntity?.id || orderEntity?.id || 'unknown'}:${incomingCreatedAt}`;
+    (req.headers['x-idempotency-key'] as string | undefined)?.trim() ||
+    `${eventName}:${cfPaymentId || refundId || cfOrderId || 'unknown'}:${refundEntity?.refund_status || ''}:${incomingCreatedAt}`;
 
   try {
     const outcome = await runMongoTransaction(async (session) =>
-      processRazorpayWebhook(await createMongoWebhookStore(session), {
+      processCashfreeWebhook(await createMongoWebhookStore(session), {
         eventIdHeader,
         payload,
       })
     );
 
     if (!outcome.duplicate && !outcome.ignored) {
-      const rzpOrderId = paymentEntity?.order_id || orderEntity?.id || null;
-      const rzpPaymentId = paymentEntity?.id || refundEntity?.payment_id || null;
-
       if (
-        eventName === 'payment.captured' ||
-        eventName === 'order.paid' ||
-        eventName === 'refund.created' ||
-        eventName === 'refund.processed'
+        eventName === 'PAYMENT_SUCCESS_WEBHOOK' ||
+        eventName === 'REFUND_STATUS_WEBHOOK'
       ) {
         void (async () => {
           const cols = await getCols();
-          const payRow = rzpPaymentId
+          const payRow = cfOrderId
             ? await cols.payments.findOne(
-                { razorpayPaymentId: rzpPaymentId },
+                { cashfreeOrderId: cfOrderId },
                 { projection: { _id: 0, orderId: 1 } }
               )
-            : rzpOrderId
+            : cfPaymentId
               ? await cols.payments.findOne(
-                  { razorpayOrderId: rzpOrderId },
+                  { cashfreePaymentId: cfPaymentId },
                   { projection: { _id: 0, orderId: 1 } }
                 )
               : null;
@@ -2550,7 +2543,7 @@ export async function razorpayWebhookHandler(req: Request, res: Response): Promi
           ]);
           if (!hydrated || !hydrated.customerEmail) return;
 
-          if (eventName === 'payment.captured' || eventName === 'order.paid') {
+          if (eventName === 'PAYMENT_SUCCESS_WEBHOOK') {
             await dispatchIdempotentTransactionalEmail({
               dedupKey: `email:order_confirmed:${hydrated.id}`,
               eventName: 'email.order_confirmed',
@@ -2561,23 +2554,28 @@ export async function razorpayWebhookHandler(req: Request, res: Response): Promi
                 supportEmail: active.settings.supportEmail,
               }),
             });
-          } else if (refundEntity?.id && (refundEntity.amount ?? 0) > 0) {
-            const refundId = refundEntity.id.trim();
-            const amountRupees = Math.round(refundEntity.amount ?? 0) / 100;
-            const statusText = eventName === 'refund.processed' ? 'Processed' : 'Initiated';
-            await dispatchIdempotentTransactionalEmail({
-              dedupKey: `email:refund:${hydrated.id}:${refundId}:${statusText.toLowerCase()}`,
-              eventName: `email.refund_${statusText.toLowerCase()}`,
-              to: hydrated.customerEmail,
-              content: buildRefundUpdateEmail({
-                order: hydrated,
-                refundId,
-                amountRupees,
-                refundStatus: statusText,
-                storeName: active.settings.storeName,
-                supportEmail: active.settings.supportEmail,
-              }),
-            });
+          } else if (
+            refundId &&
+            typeof refundEntity?.refund_amount === 'number' &&
+            refundEntity.refund_amount > 0
+          ) {
+            const rawStatus = (refundEntity.refund_status ?? 'SUCCESS').trim().toUpperCase();
+            if (rawStatus !== 'CANCELLED' && rawStatus !== 'FAILED') {
+              const statusText = rawStatus === 'SUCCESS' ? 'Processed' : 'Initiated';
+              await dispatchIdempotentTransactionalEmail({
+                dedupKey: `email:refund:${hydrated.id}:${refundId}:${statusText.toLowerCase()}`,
+                eventName: `email.refund_${statusText.toLowerCase()}`,
+                to: hydrated.customerEmail,
+                content: buildRefundUpdateEmail({
+                  order: hydrated,
+                  refundId,
+                  amountRupees: refundEntity.refund_amount,
+                  refundStatus: statusText,
+                  storeName: active.settings.storeName,
+                  supportEmail: active.settings.supportEmail,
+                }),
+              });
+            }
           }
         })().catch(() => {});
       }
@@ -2585,7 +2583,7 @@ export async function razorpayWebhookHandler(req: Request, res: Response): Promi
 
     res.status(200).json({ ok: true, ...outcome });
   } catch (err) {
-    logError('razorpay.webhook_processing_error', err, {
+    logError('cashfree.webhook_processing_error', err, {
       eventName,
       eventId: eventIdHeader,
     });

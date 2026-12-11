@@ -118,32 +118,46 @@ export type RefundStatus =
 
 export type RefundType = 'None' | 'Partial' | 'Full';
 
-export type RazorpayGatewayStatus =
+export type GatewayLifecycleStatus =
   | 'created'
+  | 'ACTIVE'
+  | 'PAID'
+  | 'SUCCESS'
+  | 'PENDING'
+  | 'FAILED'
+  | 'USER_DROPPED'
+  | 'CANCELLED'
   | 'authorized'
   | 'captured'
   | 'failed'
   | 'refunded';
+
+export type PaymentGatewayProvider = 'cashfree' | 'razorpay';
 
 export type PaymentCurrency = 'INR';
 
 export interface PaymentInfo {
   paymentId: string;
   orderId: string;
-  razorpayOrderId: string | null;
-  razorpayPaymentId: string | null;
+  paymentGateway?: PaymentGatewayProvider;
+  cashfreeOrderId?: string | null;
+  cfOrderId?: string | null;
+  cashfreePaymentId?: string | null;
+  /** Historical read-only fields retained only for legacy pre-migration orders */
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
   paymentMethod: OrderPaymentMethod;
-  /** Optional channel reported by Razorpay / backend (e.g. upi, card, netbanking) */
+  /** Optional channel reported by Cashfree / backend (e.g. upi, card, netbanking) */
   paymentChannel?: string;
-  /** Gateway lifecycle state reported by backend; Paid requires 'captured' */
-  gatewayStatus?: RazorpayGatewayStatus;
+  /** Gateway lifecycle state reported by backend; Paid requires verified capture */
+  gatewayStatus?: GatewayLifecycleStatus;
   paymentStatus: PaymentStatus;
   refundStatus?: RefundStatus;
   refundType?: RefundType;
   /** Cumulative refunded amount stored in integer paise */
   refundedAmount?: number;
   lastRefundId?: string | null;
-  /** Last processed Razorpay webhook event ID & epoch timestamp (seconds) for monotonic safety */
+  /** Last processed webhook idempotency/event ID & epoch timestamp (seconds) for monotonic safety */
   lastWebhookEventId?: string;
   lastEventCreatedAt?: number;
   verifiedAt?: string;
@@ -153,6 +167,7 @@ export interface PaymentInfo {
   createdAt: string;
   updatedAt: string;
   isDemoPayment?: boolean;
+  /** Historical read-only flag retained for legacy test orders */
   isTestPayment?: boolean;
 }
 

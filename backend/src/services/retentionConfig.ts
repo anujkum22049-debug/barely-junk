@@ -95,7 +95,7 @@ export const PROTECTED_BUSINESS_DATA_CATEGORIES: ProtectedDataCategory[] = [
   },
   {
     tableOrAsset: 'payments & refunds',
-    description: 'Razorpay payment records, gateway states & refund audit balances',
+    description: 'Cashfree & historical payment records, gateway states & refund audit balances',
     policy: 'Never auto-deleted; required for financial reconciliation and dispute defense.',
   },
   {

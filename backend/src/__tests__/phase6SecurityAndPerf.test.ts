@@ -61,7 +61,8 @@ describe('Phase 6: Security headers, pagination, geocode proxy, logging redactio
 
       const csp = res.headers.get('content-security-policy') || '';
       assert.match(csp, /default-src 'self'/);
-      assert.match(csp, /checkout\.razorpay\.com/);
+      assert.match(csp, /sdk\.cashfree\.com/);
+      assert.equal(csp.includes('razorpay'), false);
       assert.match(csp, /apis\.google\.com/);
       assert.match(csp, /object-src 'none'/);
     });
@@ -248,7 +249,7 @@ describe('Phase 6: Security headers, pagination, geocode proxy, logging redactio
     const redacted = redactSensitiveObject({
       email: 'ops@barelyjunk.in',
       password: 'super-secret-password',
-      razorpaySignature: 'sig_123',
+      cashfreeSignature: 'sig_123',
       otpCode: '482910',
       headers: {
         authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig',
@@ -259,7 +260,7 @@ describe('Phase 6: Security headers, pagination, geocode proxy, logging redactio
 
     assert.equal(redacted.email, 'ops@barelyjunk.in');
     assert.equal(redacted.password, '[REDACTED]');
-    assert.equal(redacted.razorpaySignature, '[REDACTED]');
+    assert.equal(redacted.cashfreeSignature, '[REDACTED]');
     assert.equal(redacted.otpCode, '[REDACTED]');
     assert.deepEqual(redacted.headers, {
       authorization: '[REDACTED]',

@@ -161,8 +161,12 @@ export interface OrderItemDoc {
 export interface PaymentDoc {
   id: string;
   orderId: string;
-  razorpayOrderId: string | null;
-  razorpayPaymentId: string | null;
+  paymentGateway?: string;
+  cashfreeOrderId?: string | null;
+  cfOrderId?: string | null;
+  cashfreePaymentId?: string | null;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
   paymentMethod: string;
   paymentChannel: string | null;
   gatewayStatus: string | null;
@@ -185,8 +189,10 @@ export interface WebhookEventDoc {
   id: string;
   eventId: string;
   eventName: string;
-  razorpayOrderId: string | null;
-  razorpayPaymentId: string | null;
+  cashfreeOrderId?: string | null;
+  cashfreePaymentId?: string | null;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
   eventCreatedAt: number | null;
   processedAt: string;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ONLINE_CHECKOUT_RESERVATION_TTL_MS,
-  processRazorpayWebhook,
+  processCashfreeWebhook,
   releaseExpiredOnlineCheckouts,
   waitForActiveOnlineCheckoutExpirySweep,
   type OnlineCheckoutExpiryStore,
@@ -16,7 +16,7 @@ interface SimOrder {
   paymentMethod: 'Online Payment' | 'Cash on Delivery';
   paymentStatus: 'Pending' | 'Paid' | 'Failed' | 'Partially Refunded' | 'Refunded';
   inventoryStatus: 'reserved' | 'released' | 'shortage';
-  gatewayStatus: 'created' | 'authorized' | 'captured' | 'failed' | 'refunded' | null;
+  gatewayStatus: 'ACTIVE' | 'PENDING' | 'SUCCESS' | 'FAILED' | 'refunded' | null;
   reservationExpiresAt: string | null;
   stockShortageJson: string | null;
   items: Array<{ variantId: string; quantity: number }>;
@@ -65,7 +65,7 @@ function createExpirySimulationHarness(
 
       if (
         order.paymentStatus !== 'Pending' ||
-        (order.gatewayStatus !== null && order.gatewayStatus !== 'created')
+        (order.gatewayStatus !== null && order.gatewayStatus !== 'ACTIVE')
       ) {
         return false;
       }
@@ -80,7 +80,7 @@ function createExpirySimulationHarness(
         return false;
       }
 
-      order.gatewayStatus = 'failed';
+      order.gatewayStatus = 'FAILED';
       order.paymentStatus = 'Failed';
       order.inventoryStatus = 'released';
 
@@ -108,11 +108,13 @@ function makeWebhookPayment(
   return {
     id: 'pay_p1_1',
     orderId: 'BJ-2026-2001',
-    razorpayOrderId: 'order_rzp_p1',
-    razorpayPaymentId: 'pay_rzp_p1',
+    paymentGateway: 'cashfree',
+    cashfreeOrderId: 'cf_order_p1',
+    cfOrderId: '1009911',
+    cashfreePaymentId: '5011223344',
     paymentMethod: 'Online Payment',
     paymentChannel: 'upi',
-    gatewayStatus: 'created',
+    gatewayStatus: 'ACTIVE',
     paymentStatus: 'Pending',
     refundStatus: 'None',
     refundType: 'None',
@@ -156,9 +158,9 @@ function createP1WebhookHarness(initial: {
       recordedEvents.add(record.eventId);
       return true;
     },
-    async findTargetPayment(rzpPaymentId, rzpOrderId) {
-      if (rzpPaymentId && payment.razorpayPaymentId === rzpPaymentId) return { ...payment };
-      if (rzpOrderId && payment.razorpayOrderId === rzpOrderId) return { ...payment };
+    async findTargetPayment(cfPaymentId, cfOrderId) {
+      if (cfOrderId && payment.cashfreeOrderId === cfOrderId) return { ...payment };
+      if (cfPaymentId && payment.cashfreePaymentId === cfPaymentId) return { ...payment };
       return null;
     },
     async updatePayment(_paymentId, patch) {
@@ -214,7 +216,7 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
           paymentMethod: 'Online Payment',
           paymentStatus: 'Pending',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'created',
+          gatewayStatus: 'ACTIVE',
           reservationExpiresAt: expiryIso,
           stockShortageJson: null,
           items: [
@@ -241,7 +243,7 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
     assert.equal(harness.getStock('var_100g'), 6);
   });
 
-  it('never expires Paid, Partially Refunded, Refunded, Cash on Delivery, or gateway-authorized orders', async () => {
+  it('never expires Paid, Partially Refunded, Refunded, Cash on Delivery, or bank-pending orders', async () => {
     const pastIso = new Date(Date.now() - 60_000).toISOString();
     const futureIso = new Date(Date.now() + 300_000).toISOString();
     const harness = createExpirySimulationHarness(
@@ -252,7 +254,7 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
           paymentMethod: 'Online Payment',
           paymentStatus: 'Paid',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'captured',
+          gatewayStatus: 'SUCCESS',
           reservationExpiresAt: pastIso,
           stockShortageJson: null,
           items: [{ variantId: 'var_1', quantity: 2 }],
@@ -263,7 +265,7 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
           paymentMethod: 'Online Payment',
           paymentStatus: 'Partially Refunded',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'captured',
+          gatewayStatus: 'SUCCESS',
           reservationExpiresAt: pastIso,
           stockShortageJson: null,
           items: [{ variantId: 'var_1', quantity: 2 }],
@@ -285,18 +287,18 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
           paymentMethod: 'Cash on Delivery',
           paymentStatus: 'Pending',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'created',
+          gatewayStatus: 'ACTIVE',
           reservationExpiresAt: pastIso,
           stockShortageJson: null,
           items: [{ variantId: 'var_1', quantity: 2 }],
         },
         {
-          orderId: 'BJ-AUTHORIZED',
+          orderId: 'BJ-BANK-PENDING',
           userId: 'usr_1',
           paymentMethod: 'Online Payment',
           paymentStatus: 'Pending',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'authorized',
+          gatewayStatus: 'PENDING',
           reservationExpiresAt: pastIso,
           stockShortageJson: null,
           items: [{ variantId: 'var_1', quantity: 2 }],
@@ -307,7 +309,7 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
           paymentMethod: 'Online Payment',
           paymentStatus: 'Pending',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'created',
+          gatewayStatus: 'ACTIVE',
           reservationExpiresAt: futureIso,
           stockShortageJson: null,
           items: [{ variantId: 'var_1', quantity: 2 }],
@@ -319,8 +321,8 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
     const outcome = await releaseExpiredOnlineCheckouts(harness.store, Date.now());
     assert.equal(outcome.released, 0);
     assert.equal(harness.getStock('var_1'), 5);
-    assert.equal(harness.getOrder('BJ-AUTHORIZED')?.paymentStatus, 'Pending');
-    assert.equal(harness.getOrder('BJ-AUTHORIZED')?.inventoryStatus, 'reserved');
+    assert.equal(harness.getOrder('BJ-BANK-PENDING')?.paymentStatus, 'Pending');
+    assert.equal(harness.getOrder('BJ-BANK-PENDING')?.inventoryStatus, 'reserved');
     assert.equal(harness.getOrder('BJ-COD')?.paymentStatus, 'Pending');
     assert.equal(harness.getOrder('BJ-PAID')?.paymentStatus, 'Paid');
   });
@@ -335,7 +337,7 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
           paymentMethod: 'Online Payment',
           paymentStatus: 'Pending',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'created',
+          gatewayStatus: 'ACTIVE',
           reservationExpiresAt: pastIso,
           stockShortageJson: null,
           items: [{ variantId: 'var_race', quantity: 5 }],
@@ -364,7 +366,7 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
           paymentMethod: 'Online Payment',
           paymentStatus: 'Pending',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'created',
+          gatewayStatus: 'ACTIVE',
           reservationExpiresAt: pastIso,
           stockShortageJson: null,
           items: [{ variantId: 'var_broken', quantity: 2 }],
@@ -375,7 +377,7 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
           paymentMethod: 'Online Payment',
           paymentStatus: 'Pending',
           inventoryStatus: 'reserved',
-          gatewayStatus: 'created',
+          gatewayStatus: 'ACTIVE',
           reservationExpiresAt: pastIso,
           stockShortageJson: null,
           items: [{ variantId: 'var_healthy', quantity: 4 }],
@@ -392,30 +394,29 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
     assert.equal(harness.getOrder('BJ-HEALTHY')?.inventoryStatus, 'released');
   });
 
-  it('handles late payment.captured webhook after expiry by preserving Paid status and reallocating inventory cleanly', async () => {
+  it('handles late PAYMENT_SUCCESS_WEBHOOK after expiry by preserving Paid status and reallocating inventory cleanly', async () => {
     const harness = createP1WebhookHarness({
       payment: makeWebhookPayment({
-        gatewayStatus: 'failed',
+        gatewayStatus: 'FAILED',
         paymentStatus: 'Failed',
-        lastEventCreatedAt: 1000,
+        lastEventCreatedAt: Math.floor(Date.parse('2026-11-17T10:00:00.000Z') / 1000),
       }),
       inventoryStatus: 'released',
     });
 
-    const outcome = await processRazorpayWebhook(harness.store, {
+    const outcome = await processCashfreeWebhook(harness.store, {
       eventIdHeader: 'evt_late_capture_1',
       payload: {
-        event: 'payment.captured',
-        created_at: 2000,
-        payload: {
+        type: 'PAYMENT_SUCCESS_WEBHOOK',
+        event_time: '2026-11-17T10:20:00.000Z',
+        data: {
+          order: { order_id: 'cf_order_p1', order_amount: 300, order_currency: 'INR' },
           payment: {
-            entity: {
-              id: 'pay_rzp_p1',
-              order_id: 'order_rzp_p1',
-              amount: 30000,
-              status: 'captured',
-              method: 'upi',
-            },
+            cf_payment_id: '5011223344',
+            payment_amount: 300,
+            payment_currency: 'INR',
+            payment_status: 'SUCCESS',
+            payment_group: 'upi',
           },
         },
       },
@@ -424,35 +425,33 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
     assert.deepEqual(outcome, { duplicate: false });
     const state = harness.getState();
     assert.equal(state.payment.paymentStatus, 'Paid');
-    assert.equal(state.payment.gatewayStatus, 'captured');
+    assert.equal(state.payment.gatewayStatus, 'SUCCESS');
     assert.equal(state.orderPaymentStatus, 'Paid');
     assert.equal(state.reallocateCount, 1);
     assert.equal(state.inventoryStatus, 'shortage');
     assert.equal(state.reservationExpiresAt, null);
   });
 
-  it('does not double-restore stock when payment.failed webhook arrives after expiry already released inventory', async () => {
+  it('does not double-restore stock when PAYMENT_FAILED_WEBHOOK arrives after expiry already released inventory', async () => {
     const harness = createP1WebhookHarness({
       payment: makeWebhookPayment({
-        gatewayStatus: 'created',
+        gatewayStatus: 'ACTIVE',
         paymentStatus: 'Pending',
-        lastEventCreatedAt: 1000,
+        lastEventCreatedAt: Math.floor(Date.parse('2026-11-17T10:00:00.000Z') / 1000),
       }),
       inventoryStatus: 'released',
     });
 
-    const outcome = await processRazorpayWebhook(harness.store, {
+    const outcome = await processCashfreeWebhook(harness.store, {
       eventIdHeader: 'evt_late_failed_1',
       payload: {
-        event: 'payment.failed',
-        created_at: 1500,
-        payload: {
+        type: 'PAYMENT_FAILED_WEBHOOK',
+        event_time: '2026-11-17T10:18:00.000Z',
+        data: {
+          order: { order_id: 'cf_order_p1' },
           payment: {
-            entity: {
-              id: 'pay_rzp_p1',
-              order_id: 'order_rzp_p1',
-              status: 'failed',
-            },
+            cf_payment_id: '5011223344',
+            payment_status: 'FAILED',
           },
         },
       },
@@ -464,29 +463,27 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
     assert.equal(state.restoreCount, 0);
   });
 
-  it('never releases stock if payment.failed arrives out of order after Paid', async () => {
+  it('never releases stock if PAYMENT_FAILED_WEBHOOK arrives out of order after Paid', async () => {
     const harness = createP1WebhookHarness({
       payment: makeWebhookPayment({
-        gatewayStatus: 'captured',
+        gatewayStatus: 'SUCCESS',
         paymentStatus: 'Paid',
-        lastEventCreatedAt: 2000,
+        lastEventCreatedAt: Math.floor(Date.parse('2026-11-17T10:20:00.000Z') / 1000),
       }),
       inventoryStatus: 'reserved',
       reservationExpiresAt: null,
     });
 
-    const outcome = await processRazorpayWebhook(harness.store, {
+    const outcome = await processCashfreeWebhook(harness.store, {
       eventIdHeader: 'evt_stale_fail_after_paid',
       payload: {
-        event: 'payment.failed',
-        created_at: 2100,
-        payload: {
+        type: 'PAYMENT_FAILED_WEBHOOK',
+        event_time: '2026-11-17T10:22:00.000Z',
+        data: {
+          order: { order_id: 'cf_order_p1' },
           payment: {
-            entity: {
-              id: 'pay_rzp_p1',
-              order_id: 'order_rzp_p1',
-              status: 'failed',
-            },
+            cf_payment_id: '5011223344',
+            payment_status: 'FAILED',
           },
         },
       },

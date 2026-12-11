@@ -93,14 +93,14 @@ export const OrderSuccessPage: React.FC = () => {
           </h1>
           <p className="mt-2 text-sm text-neutral-600 max-w-md mx-auto">
             {isTestOrder
-              ? 'Development test order saved to the database with NOT CHARGED payment status. No Razorpay payment was charged and inventory stock was not deducted.'
+              ? 'Historical record — NOT CHARGED payment status. No online payment was charged.'
               : isDemo
-                ? 'Frontend demo confirmation — no real Razorpay payment or bank settlement was processed.'
+                ? 'Historical demo confirmation — no bank settlement was processed.'
                 : isPaid
-                  ? 'Your Barely Junk snack box is being prepared and your Razorpay payment is verified.'
+                  ? 'Your Barely Junk snack box is being prepared and your Cashfree payment is verified.'
                   : paymentStatus === 'Failed'
                     ? 'Online payment could not be verified. Please retry checkout with your saved cart.'
-                    : 'Your checkout session is awaiting final Razorpay payment verification.'}
+                    : 'Your checkout session is awaiting final Cashfree payment verification.'}
           </p>
         </div>
 
@@ -174,11 +174,13 @@ export const OrderSuccessPage: React.FC = () => {
               <p className="font-display text-lg font-extrabold text-[#1D3F1E] tabular-nums">
                 {totalLabel}: ₹{order.total}
               </p>
-              {!isDemo && !isTestOrder && order.payment?.razorpayPaymentId && (
-                <p className="text-[11px] text-neutral-500 tabular-nums">
-                  Ref: {order.payment.razorpayPaymentId}
-                </p>
-              )}
+              {!isDemo &&
+                !isTestOrder &&
+                (order.payment?.cashfreePaymentId || order.payment?.razorpayPaymentId) && (
+                  <p className="text-[11px] text-neutral-500 tabular-nums">
+                    Ref: {order.payment.cashfreePaymentId || order.payment.razorpayPaymentId}
+                  </p>
+                )}
             </div>
           </div>
         </div>

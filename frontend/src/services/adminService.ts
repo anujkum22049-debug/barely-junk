@@ -372,13 +372,13 @@ export function fetchAdminStoreSettings(
   signal?: AbortSignal
 ): Promise<{
   settings: StoreSettings;
-  razorpayConfigured?: boolean;
-  razorpayMode?: 'live' | 'test' | 'unconfigured';
+  cashfreeConfigured?: boolean;
+  cashfreeEnvironment?: 'production' | 'unconfigured';
 }> {
   return apiRequest<{
     settings: StoreSettings;
-    razorpayConfigured?: boolean;
-    razorpayMode?: 'live' | 'test' | 'unconfigured';
+    cashfreeConfigured?: boolean;
+    cashfreeEnvironment?: 'production' | 'unconfigured';
   }>('/api/admin/settings', {
     method: 'GET',
     signal,
@@ -387,13 +387,13 @@ export function fetchAdminStoreSettings(
 
 export function updateAdminStoreSettings(settings: StoreSettings): Promise<{
   settings: StoreSettings;
-  razorpayConfigured?: boolean;
-  razorpayMode?: 'live' | 'test' | 'unconfigured';
+  cashfreeConfigured?: boolean;
+  cashfreeEnvironment?: 'production' | 'unconfigured';
 }> {
   return apiRequest<{
     settings: StoreSettings;
-    razorpayConfigured?: boolean;
-    razorpayMode?: 'live' | 'test' | 'unconfigured';
+    cashfreeConfigured?: boolean;
+    cashfreeEnvironment?: 'production' | 'unconfigured';
   }>('/api/admin/settings', {
     method: 'PATCH',
     body: settings,

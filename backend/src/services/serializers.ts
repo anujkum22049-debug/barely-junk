@@ -3,6 +3,7 @@ import type {
   Address,
   AuthProviderType,
   DietaryTag,
+  GatewayLifecycleStatus,
   InventoryStatus,
   NutritionRow,
   Order,
@@ -10,12 +11,12 @@ import type {
   OrderStatus,
   OrderStockShortageItem,
   PackSize,
+  PaymentGatewayProvider,
   PaymentInfo,
   PaymentMethod,
   PaymentStatus,
   Product,
   ProductReview,
-  RazorpayGatewayStatus,
   RefundStatus,
   RefundType,
   ReviewRating,
@@ -238,8 +239,12 @@ export function serializeOrder(
   paymentRow: {
     id: string;
     orderId: string;
-    razorpayOrderId: string | null;
-    razorpayPaymentId: string | null;
+    paymentGateway?: string;
+    cashfreeOrderId?: string | null;
+    cfOrderId?: string | null;
+    cashfreePaymentId?: string | null;
+    razorpayOrderId?: string | null;
+    razorpayPaymentId?: string | null;
     paymentMethod: string;
     paymentChannel: string | null;
     gatewayStatus: string | null;
@@ -280,16 +285,29 @@ export function serializeOrder(
     unitPrice: paiseToRupees(item.unitPricePaise),
   }));
 
+  const resolvedGateway: PaymentGatewayProvider | undefined =
+    paymentRow?.paymentGateway === 'cashfree' || paymentRow?.paymentGateway === 'razorpay'
+      ? paymentRow.paymentGateway
+      : paymentRow?.cashfreeOrderId || paymentRow?.cashfreePaymentId
+        ? 'cashfree'
+        : paymentRow?.razorpayOrderId || paymentRow?.razorpayPaymentId
+          ? 'razorpay'
+          : undefined;
+
   const payment: PaymentInfo | undefined = paymentRow
     ? {
         paymentId: paymentRow.id,
         orderId: paymentRow.orderId,
-        razorpayOrderId: paymentRow.razorpayOrderId,
-        razorpayPaymentId: paymentRow.razorpayPaymentId,
+        ...(resolvedGateway ? { paymentGateway: resolvedGateway } : {}),
+        cashfreeOrderId: paymentRow.cashfreeOrderId ?? null,
+        cfOrderId: paymentRow.cfOrderId ?? null,
+        cashfreePaymentId: paymentRow.cashfreePaymentId ?? null,
+        razorpayOrderId: paymentRow.razorpayOrderId ?? null,
+        razorpayPaymentId: paymentRow.razorpayPaymentId ?? null,
         paymentMethod: paymentRow.paymentMethod as PaymentMethod,
         paymentChannel: paymentRow.paymentChannel ?? undefined,
         gatewayStatus: (paymentRow.gatewayStatus ?? undefined) as
-          | RazorpayGatewayStatus
+          | GatewayLifecycleStatus
           | undefined,
         paymentStatus: paymentRow.paymentStatus as PaymentStatus,
         refundStatus: paymentRow.refundStatus as RefundStatus,

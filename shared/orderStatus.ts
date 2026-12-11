@@ -161,18 +161,23 @@ function normalizePaymentStatus(
   rawStatus?: string,
   gatewayStatus?: PaymentInfo['gatewayStatus']
 ): PaymentStatus {
-  if (gatewayStatus === 'authorized' || gatewayStatus === 'created') {
+  if (
+    gatewayStatus === 'ACTIVE' ||
+    gatewayStatus === 'PENDING' ||
+    gatewayStatus === 'authorized' ||
+    gatewayStatus === 'created'
+  ) {
     return 'Pending';
   }
   const lower = (rawStatus ?? '').trim().toLowerCase();
-  if (lower === 'paid' || lower === 'captured') return 'Paid';
-  if (lower === 'failed') return 'Failed';
+  if (lower === 'paid' || lower === 'captured' || lower === 'success') return 'Paid';
+  if (lower === 'failed' || lower === 'user_dropped' || lower === 'cancelled') return 'Failed';
   if (lower === 'partially refunded' || lower === 'partially_refunded') {
     return 'Partially Refunded';
   }
   if (lower === 'refunded') return 'Refunded';
   if (lower === 'not charged' || lower === 'not_charged') return 'NOT CHARGED';
-  if (lower === 'pending' || lower === 'pay on delivery' || lower === 'authorized') {
+  if (lower === 'pending' || lower === 'pay on delivery' || lower === 'authorized' || lower === 'active') {
     return 'Pending';
   }
   return 'Pending';
@@ -237,6 +242,8 @@ export function normalizeStoredOrder(
     : {
         paymentId: `pay_legacy_${raw.id}`,
         orderId: raw.id,
+        cashfreeOrderId: null,
+        cashfreePaymentId: null,
         razorpayOrderId: null,
         razorpayPaymentId: null,
         paymentMethod: method,

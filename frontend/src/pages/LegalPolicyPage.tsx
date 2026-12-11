@@ -54,7 +54,7 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
               heading: '1. Information We Collect',
               paragraphs: [
                 `When you browse, create an account, or place a prepaid order with ${storeName}, we collect only the details required to fulfill your order and maintain your account: your name, email address, phone number, delivery addresses, and order history.`,
-                'Online payments are processed directly through Razorpay. We never store your full debit/credit card numbers, CVV, UPI PIN, or net-banking credentials on our servers.',
+                'Online payments are processed directly through Cashfree Payments. We never store your full debit/credit card numbers, CVV, UPI PIN, or net-banking credentials on our servers.',
               ],
             },
             {
@@ -73,7 +73,7 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
             {
               heading: '4. Data Sharing & Retention',
               paragraphs: [
-                'We share necessary shipping information (recipient name, phone, and delivery address) only with our logistics partners and payment verification references with Razorpay. We do not sell customer data to third parties.',
+                'We share necessary shipping information (recipient name, phone, and delivery address) only with our logistics partners and payment verification references with Cashfree Payments. We do not sell customer data to third parties.',
                 `To request account deletion, correction of personal details, or privacy assistance, email ${grievanceEmail}.`,
               ],
             },
@@ -102,7 +102,7 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
             {
               heading: '3. Prepaid Orders & Payment Verification',
               paragraphs: [
-                `${storeName} accepts online prepaid orders only via Razorpay (UPI, cards, net banking, and supported wallets). Orders are confirmed only after Razorpay payment capture is verified by our backend.`,
+                `${storeName} accepts online prepaid orders only via Cashfree Payments (UPI, cards, net banking, and supported wallets). Orders are confirmed only after Cashfree payment success is verified by our backend.`,
                 `Unpaid checkout reservations automatically release reserved stock after ${storeSettings.onlineReservationTtlMinutes} minutes.`,
               ],
             },
@@ -125,7 +125,7 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
               heading: '1. Order Cancellation Before Dispatch',
               paragraphs: [
                 'You can cancel a paid order directly from the My Orders page at any time before it moves to Dispatched or Completed status.',
-                'When an order is cancelled prior to dispatch, reserved inventory is released immediately and a full refund of the paid order amount is initiated back to your original Razorpay payment method.',
+                'When an order is cancelled prior to dispatch, reserved inventory is released immediately and a full refund of the paid order amount is initiated back to your original Cashfree payment method.',
               ],
             },
             {
@@ -138,7 +138,7 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
             {
               heading: '3. Refund Processing Timelines',
               paragraphs: [
-                'Once initiated by us or triggered via eligible self-cancellation, refunds are processed through Razorpay and typically reflect in your UPI account, card statement, or bank account within 5–7 business days depending on your issuing bank.',
+                'Once initiated by us or triggered via eligible self-cancellation, refunds are processed through Cashfree Payments and typically reflect in your UPI account, card statement, or bank account within 5–7 business days depending on your issuing bank.',
               ],
             },
           ],

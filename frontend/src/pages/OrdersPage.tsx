@@ -624,9 +624,25 @@ export const OrdersPage: React.FC = () => {
                           {paymentMeta.label}
                         </span>
                       </div>
+                      {paymentInfo?.cashfreePaymentId && (
+                        <div className="flex items-center justify-between gap-3 text-neutral-700">
+                          <span>Cashfree Payment ID</span>
+                          <span className="font-mono text-xs font-semibold text-neutral-950 truncate">
+                            {paymentInfo.cashfreePaymentId}
+                          </span>
+                        </div>
+                      )}
+                      {paymentInfo?.cashfreeOrderId && (
+                        <div className="flex items-center justify-between gap-3 text-neutral-700">
+                          <span>Cashfree Order ID</span>
+                          <span className="font-mono text-xs font-semibold text-neutral-950 truncate">
+                            {paymentInfo.cashfreeOrderId}
+                          </span>
+                        </div>
+                      )}
                       {paymentInfo?.razorpayPaymentId && (
                         <div className="flex items-center justify-between gap-3 text-neutral-700">
-                          <span>Razorpay Payment ID</span>
+                          <span>Legacy Payment ID</span>
                           <span className="font-mono text-xs font-semibold text-neutral-950 truncate">
                             {paymentInfo.razorpayPaymentId}
                           </span>
@@ -634,7 +650,7 @@ export const OrdersPage: React.FC = () => {
                       )}
                       {paymentInfo?.razorpayOrderId && (
                         <div className="flex items-center justify-between gap-3 text-neutral-700">
-                          <span>Razorpay Order ID</span>
+                          <span>Legacy Gateway Order ID</span>
                           <span className="font-mono text-xs font-semibold text-neutral-950 truncate">
                             {paymentInfo.razorpayOrderId}
                           </span>
@@ -922,9 +938,11 @@ export const OrdersPage: React.FC = () => {
                 <p className="font-semibold text-neutral-900 mt-1">
                   {invoiceOrder.paymentMethod}
                 </p>
-                {invoiceOrder.payment?.razorpayPaymentId && (
+                {(invoiceOrder.payment?.cashfreePaymentId ||
+                  invoiceOrder.payment?.razorpayPaymentId) && (
                   <p className="font-mono text-[11px] text-neutral-600 mt-0.5 break-all">
-                    {invoiceOrder.payment.razorpayPaymentId}
+                    {invoiceOrder.payment.cashfreePaymentId ||
+                      invoiceOrder.payment.razorpayPaymentId}
                   </p>
                 )}
                 {storeSettings.supportEmail && (

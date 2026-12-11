@@ -26,10 +26,9 @@ import { ApiError } from '../services/apiClient';
 import {
   createIdempotencyKey,
   createPaymentOrder,
-  createTestOrder,
   getPaymentStatus,
   isVerifiedCapturedOnlinePayment,
-  openRazorpayCheckout,
+  openCashfreeCheckout,
   verifyPayment,
 } from '../services/paymentService';
 import { Address, PaymentMethod } from '../types';
@@ -54,7 +53,7 @@ const PAYMENT_OPTIONS: {
 }[] = [
   {
     id: 'Online Payment',
-    label: 'Online Payment (Razorpay)',
+    label: 'Online Payment (Cashfree)',
     subtitle: 'UPI, Debit & Credit Cards, Net Banking · Prepaid orders only',
     badge: (
       <span className="inline-flex items-center gap-1.5 text-[10px] font-bold">
@@ -71,9 +70,7 @@ export const CheckoutPage: React.FC = () => {
   const {
     products,
     storeSettings,
-    razorpayConfigured,
-    razorpayMode,
-    testCheckoutEnabled,
+    cashfreeConfigured,
     isOnline,
     cart,
     itemCount,
@@ -99,7 +96,6 @@ export const CheckoutPage: React.FC = () => {
 
   const [step, setStep] = useState<CheckoutStep>('address');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Online Payment');
-  const [checkoutMode, setCheckoutMode] = useState<'online' | 'test'>('online');
   const [formMode, setFormMode] = useState<'none' | 'add' | 'edit'>('none');
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const [gpsPrefill, setGpsPrefill] = useState<Partial<Address> | null>(null);
@@ -114,6 +110,7 @@ export const CheckoutPage: React.FC = () => {
 
   const submitLockRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const returnVerifyHandledRef = useRef<string | null>(null);
 
   const selectedAddress = useMemo(
     () => addresses.find((a) => a.id === selectedAddressId),
@@ -138,8 +135,8 @@ export const CheckoutPage: React.FC = () => {
           selectedAddress.pincode,
         ].join('~')
       : 'none';
-    return `${cartSig}::${addrSig}::${paymentMethod}::${checkoutMode}::${total}`;
-  }, [cart, selectedAddress, paymentMethod, checkoutMode, total]);
+    return `${cartSig}::${addrSig}::${paymentMethod}::${total}`;
+  }, [cart, selectedAddress, paymentMethod, total]);
 
   const lastSignatureRef = useRef<string>(checkoutRequestSignature);
 
@@ -162,18 +159,88 @@ export const CheckoutPage: React.FC = () => {
   }, [enabledPaymentOptions, paymentMethod]);
 
   useEffect(() => {
-    if (!testCheckoutEnabled) {
-      setCheckoutMode('online');
-    } else if (!razorpayConfigured || !storeSettings.enableOnlinePayment) {
-      setCheckoutMode('test');
-    }
-  }, [testCheckoutEnabled, razorpayConfigured, storeSettings.enableOnlinePayment]);
-
-  useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
     };
   }, []);
+
+  // Verify returned Cashfree redirect checkout (?cf_order_id=...) automatically on mount/auth
+  useEffect(() => {
+    if (!isAuthenticated || !isOnline || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const cfOrderId = params.get('cf_order_id')?.trim();
+    if (!cfOrderId || returnVerifyHandledRef.current === cfOrderId) return;
+    returnVerifyHandledRef.current = cfOrderId;
+
+    params.delete('cf_order_id');
+    const remaining = params.toString();
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${remaining ? `?${remaining}` : ''}`
+    );
+
+    setStep('payment');
+    submitLockRef.current = true;
+    setIsSubmittingPayment(true);
+    setSubmittingLabel('Verifying Cashfree Payment...');
+
+    void verifyPayment({ cashfreeOrderId: cfOrderId })
+      .then((verification) => {
+        if (
+          isVerifiedCapturedOnlinePayment({
+            verified: verification.verified,
+            captured: verification.captured,
+            gatewayStatus: verification.gatewayStatus,
+            paymentStatus: verification.paymentStatus,
+            payment: verification.payment,
+          })
+        ) {
+          recordOrderSuccess({
+            ...verification.order,
+            payment: verification.payment,
+            paymentStatus: verification.paymentStatus,
+          });
+          void refreshOrders();
+          navigate('order-success');
+          return;
+        }
+        if (
+          verification.paymentStatus === 'Pending' ||
+          verification.gatewayStatus === 'PENDING' ||
+          verification.gatewayStatus === 'ACTIVE'
+        ) {
+          setPaymentFeedback({
+            kind: 'pending',
+            message:
+              verification.message ||
+              'Payment is awaiting final confirmation from Cashfree. Check status below before retrying.',
+            pendingPaymentId: verification.payment?.paymentId,
+          });
+          return;
+        }
+        setIdempotencyKey(createIdempotencyKey());
+        setPaymentFeedback({
+          kind: 'failed',
+          message:
+            verification.message ||
+            'Payment could not be completed. Your cart and delivery address remain saved.',
+        });
+      })
+      .catch((err) => {
+        setPaymentFeedback({
+          kind: 'pending',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to verify returned payment immediately. Please retry or check status.',
+        });
+      })
+      .finally(() => {
+        submitLockRef.current = false;
+        setIsSubmittingPayment(false);
+      });
+  }, [isAuthenticated, isOnline, navigate, recordOrderSuccess, refreshOrders]);
 
   const pincodeStatus = useMemo(() => {
     if (!selectedAddress || !hasValidSelectedAddress) {
@@ -193,14 +260,13 @@ export const CheckoutPage: React.FC = () => {
   const isBelowMinOrder =
     storeSettings.minOrderValueRupees > 0 &&
     subtotal < storeSettings.minOrderValueRupees;
-  const usingTestCheckout = checkoutMode === 'test' && testCheckoutEnabled;
   const onlineCheckoutReady =
-    storeSettings.enableOnlinePayment && razorpayConfigured;
+    storeSettings.enableOnlinePayment && cashfreeConfigured;
   const checkoutBlockedByStore =
     !isOnline ||
     !storeSettings.isStoreOpen ||
     isBelowMinOrder ||
-    (!usingTestCheckout && !onlineCheckoutReady) ||
+    !onlineCheckoutReady ||
     !pincodeStatus.serviceable;
 
   if (cart.length === 0) {
@@ -365,7 +431,7 @@ export const CheckoutPage: React.FC = () => {
       setPaymentFeedback({
         kind: 'failed',
         message:
-          'You are currently offline. Please reconnect to the internet to complete Razorpay checkout.',
+          'You are currently offline. Please reconnect to the internet to complete Cashfree checkout.',
       });
       return;
     }
@@ -384,46 +450,7 @@ export const CheckoutPage: React.FC = () => {
       quantity: item.quantity,
     }));
 
-    if (usingTestCheckout) {
-      submitLockRef.current = true;
-      setIsSubmittingPayment(true);
-      setSubmittingLabel('Placing Test Order...');
-      abortControllerRef.current?.abort();
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-
-      try {
-        const testRes = await createTestOrder(
-          {
-            items: checkoutItems,
-            addressId: selectedAddress.id,
-            address: selectedAddress,
-            currency: 'INR',
-            idempotencyKey,
-          },
-          controller.signal
-        );
-        recordOrderSuccess(testRes.order);
-        void refreshOrders();
-        navigate('order-success');
-        return;
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setPaymentFeedback({
-          kind: 'failed',
-          message:
-            err instanceof Error
-              ? err.message
-              : 'Unable to place test order. Your cart and delivery address are preserved.',
-        });
-        return;
-      } finally {
-        submitLockRef.current = false;
-        setIsSubmittingPayment(false);
-      }
-    }
-
-    // Live Backend + Razorpay Standard Checkout Flow
+    // Live Backend + Cashfree Production Checkout Flow
     submitLockRef.current = true;
     setIsSubmittingPayment(true);
     abortControllerRef.current?.abort();
@@ -443,21 +470,16 @@ export const CheckoutPage: React.FC = () => {
         controller.signal
       );
 
-      setSubmittingLabel('Opening Razorpay Checkout...');
-      const checkoutOutcome = await openRazorpayCheckout(orderSession);
+      setSubmittingLabel('Opening Cashfree Checkout...');
+      const checkoutOutcome = await openCashfreeCheckout(orderSession);
+
+      if (checkoutOutcome.status === 'redirecting') {
+        return;
+      }
 
       if (checkoutOutcome.status === 'cancelled') {
         setPaymentFeedback({
           kind: 'cancelled',
-          message: checkoutOutcome.message,
-        });
-        return;
-      }
-
-      if (checkoutOutcome.status === 'failed') {
-        setIdempotencyKey(createIdempotencyKey());
-        setPaymentFeedback({
-          kind: 'failed',
           message: checkoutOutcome.message,
         });
         return;
@@ -469,9 +491,7 @@ export const CheckoutPage: React.FC = () => {
           {
             orderId: orderSession.orderId,
             paymentId: orderSession.paymentId,
-            razorpayOrderId: checkoutOutcome.payload.razorpay_order_id,
-            razorpayPaymentId: checkoutOutcome.payload.razorpay_payment_id,
-            razorpaySignature: checkoutOutcome.payload.razorpay_signature,
+            cashfreeOrderId: orderSession.cashfreeOrderId,
           },
           controller.signal
         );
@@ -497,21 +517,24 @@ export const CheckoutPage: React.FC = () => {
 
         if (
           verification.paymentStatus === 'Pending' ||
-          verification.gatewayStatus === 'authorized'
+          verification.gatewayStatus === 'PENDING' ||
+          verification.gatewayStatus === 'ACTIVE'
         ) {
           setPaymentFeedback({
             kind: 'pending',
             message:
               verification.message ||
-              'Payment is authorized and awaiting final capture confirmation from Razorpay. Check status below before retrying.',
+              'Payment is awaiting final confirmation from Cashfree. Check status below before retrying.',
             pendingPaymentId: orderSession.paymentId,
           });
           return;
         }
 
+        setIdempotencyKey(createIdempotencyKey());
         setPaymentFeedback({
           kind: 'failed',
           message:
+            (checkoutOutcome.status === 'failed' ? checkoutOutcome.message : '') ||
             verification.message ||
             'Payment verification failed on the server. No order was confirmed; please retry online payment.',
         });
@@ -566,8 +589,8 @@ export const CheckoutPage: React.FC = () => {
           gatewayStatus: statusRes.gatewayStatus,
           paymentStatus: statusRes.paymentStatus,
           payment: statusRes.order.payment,
-          razorpayOrderId: statusRes.razorpayOrderId,
-          razorpayPaymentId: statusRes.razorpayPaymentId,
+          cashfreeOrderId: statusRes.cashfreeOrderId,
+          cashfreePaymentId: statusRes.cashfreePaymentId,
         })
       ) {
         recordOrderSuccess(statusRes.order);
@@ -579,14 +602,14 @@ export const CheckoutPage: React.FC = () => {
         setPaymentFeedback({
           kind: 'failed',
           message:
-            'Payment failed at Razorpay. Your cart and delivery address are still saved — you can retry payment.',
+            'Payment failed at Cashfree. Your cart and delivery address are still saved — you can retry payment.',
         });
         return;
       }
       setPaymentFeedback({
         kind: 'pending',
         message:
-          'Payment is still awaiting final webhook confirmation from Razorpay. Please check again shortly.',
+          'Payment is still awaiting final webhook confirmation from Cashfree. Please check again shortly.',
         pendingPaymentId: paymentId,
       });
     } catch (err) {
@@ -615,7 +638,7 @@ export const CheckoutPage: React.FC = () => {
         >
           <WifiOff className="w-4 h-4 shrink-0 mt-0.5" />
           <span>
-            <strong>Internet connection required:</strong> Checkout, address updates, and Razorpay payments require an active connection. Your cart items remain safely saved until you reconnect.
+            <strong>Internet connection required:</strong> Checkout, address updates, and Cashfree payments require an active connection. Your cart items remain safely saved until you reconnect.
           </span>
         </div>
       )}
@@ -1156,7 +1179,7 @@ export const CheckoutPage: React.FC = () => {
                   Payment
                 </h1>
                 <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
-                  Prepaid online checkout via Razorpay (UPI, Cards &amp; Net Banking).
+                  Prepaid online checkout via Cashfree Payments (UPI, Cards &amp; Net Banking).
                 </p>
               </div>
               <button
@@ -1207,21 +1230,19 @@ export const CheckoutPage: React.FC = () => {
               </div>
             )}
 
-            {!razorpayConfigured && (
+            {!cashfreeConfigured && (
               <div
                 role="status"
                 className="rounded-2xl border border-[#EED9AF] bg-[#FDF5E4] p-4 text-xs sm:text-sm text-[#7A4F0B]"
               >
                 <p className="font-bold">Online Payments Temporarily Unavailable</p>
                 <p className="mt-0.5 leading-relaxed">
-                  {testCheckoutEnabled
-                    ? 'Razorpay gateway credentials are not configured in this development environment. Use the Test Order option below to verify checkout end-to-end without charging or deducting stock.'
-                    : 'Razorpay gateway credentials are not configured on the server yet. Your cart and delivery address are saved safely — prepaid checkout will activate as soon as payments are enabled.'}
+                  Cashfree Production gateway credentials are not configured on the server yet. Your cart and delivery address are saved safely — prepaid checkout will activate as soon as production credentials are enabled.
                 </p>
               </div>
             )}
 
-            {razorpayConfigured && !storeSettings.enableOnlinePayment && (
+            {cashfreeConfigured && !storeSettings.enableOnlinePayment && (
               <div
                 role="status"
                 className="rounded-2xl border border-[#EED9AF] bg-[#FDF5E4] p-4 text-xs sm:text-sm text-[#7A4F0B]"
@@ -1233,22 +1254,10 @@ export const CheckoutPage: React.FC = () => {
               </div>
             )}
 
-            {onlineCheckoutReady && razorpayMode === 'test' && (
-              <div
-                role="status"
-                className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs sm:text-sm text-amber-900"
-              >
-                <p className="font-bold">Razorpay Test Mode Active (Sandbox Checkout)</p>
-                <p className="mt-0.5 leading-relaxed">
-                  Payments currently run through Razorpay Test Mode — no real money will be charged. Use Razorpay test payment credentials to complete checkout verification.
-                </p>
-              </div>
-            )}
-
             {/* Payment Method Options */}
             <section className="bg-white rounded-2xl border border-[#EAE5D9] divide-y divide-[#EAE6DC]/70">
               {enabledPaymentOptions.map((option) => {
-                const selected = checkoutMode === 'online' && paymentMethod === option.id;
+                const selected = paymentMethod === option.id;
                 return (
                   <label
                     key={option.id}
@@ -1262,7 +1271,6 @@ export const CheckoutPage: React.FC = () => {
                         disabled={isSubmittingPayment}
                         onChange={() => {
                           setPaymentMethod(option.id);
-                          setCheckoutMode('online');
                           setPaymentFeedback(null);
                         }}
                         className="mt-1 accent-[#3a6b35] w-4 h-4 shrink-0"
@@ -1280,39 +1288,9 @@ export const CheckoutPage: React.FC = () => {
                   </label>
                 );
               })}
-
-              {testCheckoutEnabled && (
-                <label className="flex items-center justify-between gap-3 px-4 py-4 cursor-pointer hover:bg-[#FBF9F4] last:rounded-b-2xl">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <input
-                      type="radio"
-                      name="payment-method"
-                      checked={checkoutMode === 'test'}
-                      disabled={isSubmittingPayment}
-                      onChange={() => {
-                        setPaymentMethod('Online Payment');
-                        setCheckoutMode('test');
-                        setPaymentFeedback(null);
-                      }}
-                      className="mt-1 accent-[#3a6b35] w-4 h-4 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <span className="block font-display text-sm font-semibold text-[#1D3F1E]">
-                        Test Order (Development Only — Not Charged)
-                      </span>
-                      <span className="block text-xs text-neutral-500 mt-0.5">
-                        Saves a real order to the database with NOT CHARGED status. No Razorpay charge and no stock deduction.
-                      </span>
-                    </div>
-                  </div>
-                  <span className="shrink-0 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-bold uppercase tracking-wider">
-                    Test Mode
-                  </span>
-                </label>
-              )}
             </section>
 
-            {/* Razorpay / Payment Error, Cancellation or Pending Banner */}
+            {/* Cashfree Payment Error, Cancellation or Pending Banner */}
             {paymentFeedback && (
               <div
                 role="alert"
@@ -1360,7 +1338,7 @@ export const CheckoutPage: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>{usingTestCheckout ? 'Retry Test Order' : 'Retry Online Payment'}</span>
+                      <span>Retry Online Payment</span>
                     </button>
                   )}
                 </div>
@@ -1432,14 +1410,10 @@ export const CheckoutPage: React.FC = () => {
                 <>
                   <span>
                     {!isOnline
-                      ? usingTestCheckout
-                        ? 'Reconnect to Place Test Order'
-                        : 'Reconnect to Pay Online'
-                      : usingTestCheckout
-                        ? 'Place Test Order (Not Charged)'
-                        : onlineCheckoutReady
-                          ? 'Pay Securely with Razorpay'
-                          : 'Online Payment Unavailable'}
+                      ? 'Reconnect to Pay Online'
+                      : onlineCheckoutReady
+                        ? 'Pay Securely with Cashfree'
+                        : 'Online Payment Unavailable'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </>

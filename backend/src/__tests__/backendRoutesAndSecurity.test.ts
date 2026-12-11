@@ -269,10 +269,10 @@ describe('Serializers, Payment Guards & Public Review Aggregation', () => {
       isVerifiedCapturedOnlinePayment({
         verified: true,
         captured: false,
-        gatewayStatus: 'authorized',
+        gatewayStatus: 'PENDING',
         paymentStatus: 'Pending',
-        razorpayOrderId: 'order_1',
-        razorpayPaymentId: 'pay_1',
+        cashfreeOrderId: 'cf_order_1',
+        cashfreePaymentId: '50112233',
       }),
       false
     );
@@ -281,10 +281,10 @@ describe('Serializers, Payment Guards & Public Review Aggregation', () => {
       isVerifiedCapturedOnlinePayment({
         verified: true,
         captured: true,
-        gatewayStatus: 'captured',
+        gatewayStatus: 'SUCCESS',
         paymentStatus: 'Paid',
-        razorpayOrderId: 'order_1',
-        razorpayPaymentId: 'pay_1',
+        cashfreeOrderId: 'cf_order_1',
+        cashfreePaymentId: '50112233',
       }),
       true
     );

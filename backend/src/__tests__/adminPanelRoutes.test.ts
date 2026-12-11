@@ -583,8 +583,8 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
 
     for (const badState of [
       { status: 'Cancelled', paymentStatus: 'Pending', gatewayStatus: null },
-      { status: 'Completed', paymentStatus: 'Paid', gatewayStatus: 'captured' },
-      { status: 'Order Placed', paymentStatus: 'Pending', gatewayStatus: 'authorized' },
+      { status: 'Completed', paymentStatus: 'Paid', gatewayStatus: 'SUCCESS' },
+      { status: 'Order Placed', paymentStatus: 'Pending', gatewayStatus: 'PENDING' },
     ]) {
       await assert.rejects(
         () =>
@@ -604,8 +604,9 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
                 return {
                   id: 'pay_1',
                   orderId: 'ord_bad',
-                  razorpayOrderId: 'order_rzp_1',
-                  razorpayPaymentId: 'pay_rzp_1',
+                  paymentGateway: 'cashfree',
+                  cashfreeOrderId: 'cf_order_1',
+                  cashfreePaymentId: '50112233',
                   gatewayStatus: badState.gatewayStatus,
                   paymentStatus: badState.paymentStatus,
                   amountPaise: 30000,
@@ -649,9 +650,10 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
           return {
             id: 'pay_live',
             orderId: 'ord_live_cancel',
-            razorpayOrderId: 'order_rzp_2',
-            razorpayPaymentId: 'pay_rzp_2',
-            gatewayStatus: 'captured',
+            paymentGateway: 'cashfree',
+            cashfreeOrderId: 'cf_order_2',
+            cashfreePaymentId: '50112234',
+            gatewayStatus: 'SUCCESS',
             paymentStatus: 'Partially Refunded',
             amountPaise: 50000,
             refundedAmountPaise: 20000,
@@ -659,7 +661,7 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
         },
         async issueGatewayRefund({ amountPaise }) {
           gatewayAmount = amountPaise;
-          return { refundId: 'rfnd_gateway_300' };
+          return { refundId: 'bj_rfnd_gateway_300' };
         },
         async applyCancellationTx({ refund }) {
           txRefundStatus = refund?.paymentStatus ?? '';
@@ -681,7 +683,7 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
     assert.deepEqual(okResult, {
       cancelled: true,
       restoredUnits: 3,
-      refundId: 'rfnd_gateway_300',
+      refundId: 'bj_rfnd_gateway_300',
     });
   });
 
@@ -785,8 +787,10 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
     const paymentRow = {
       id: 'pay_r1',
       orderId: 'ord_r1',
-      razorpayOrderId: 'order_rzp_r1',
-      razorpayPaymentId: 'pay_rzp_r1',
+      paymentGateway: 'cashfree',
+      cashfreeOrderId: 'cf_order_r1',
+      cfOrderId: '100998',
+      cashfreePaymentId: '50112235',
       paymentMethod: 'Online Payment',
       paymentChannel: 'upi',
       gatewayStatus: 'refunded',

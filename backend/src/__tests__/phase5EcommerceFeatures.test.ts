@@ -212,16 +212,17 @@ test('Customer self-service cancellation guard enforces allowedStatuses, restore
         return {
           id: 'pay_1',
           orderId: 'BJ-2026-5001',
-          razorpayOrderId: 'order_rzp_1',
-          razorpayPaymentId: paymentId,
-          gatewayStatus: 'captured',
+          paymentGateway: 'cashfree',
+          cashfreeOrderId: 'cf_order_1',
+          cashfreePaymentId: paymentId,
+          gatewayStatus: 'SUCCESS',
           paymentStatus: 'Paid',
           amountPaise: 59900,
           refundedAmountPaise: 0,
         };
       },
       async issueGatewayRefund() {
-        return { refundId: 'rfnd_live_123' };
+        return { refundId: 'bj_rfnd_live_123' };
       },
       async applyCancellationTx() {
         return { restoredUnits: 2, inventoryTransition: 'reserved->released' };
@@ -231,7 +232,7 @@ test('Customer self-service cancellation guard enforces allowedStatuses, restore
 
   await assert.rejects(
     () =>
-      cancelAdminOrderWithGuard(createMockCancelStore('Dispatched', 'pay_rzp_1'), {
+      cancelAdminOrderWithGuard(createMockCancelStore('Dispatched', '50112233'), {
         orderId: 'BJ-2026-5001',
         reason: 'Changed mind',
         refundRemaining: true,
@@ -245,7 +246,7 @@ test('Customer self-service cancellation guard enforces allowedStatuses, restore
 
   await assert.rejects(
     () =>
-      cancelAdminOrderWithGuard(createMockCancelStore('Order Placed', 'pay_rzp_1'), {
+      cancelAdminOrderWithGuard(createMockCancelStore('Order Placed', '50112233'), {
         orderId: 'BJ-2026-5001',
         reason: 'Changed mind',
         refundRemaining: true,
@@ -254,11 +255,11 @@ test('Customer self-service cancellation guard enforces allowedStatuses, restore
         allowedStatuses: ['Order Placed', 'Processing'],
       }),
     (err: unknown) =>
-      err instanceof InvalidOrderCancelError && err.code === 'RAZORPAY_NOT_CONFIGURED'
+      err instanceof InvalidOrderCancelError && err.code === 'CASHFREE_NOT_CONFIGURED'
   );
 
   const ok = await cancelAdminOrderWithGuard(
-    createMockCancelStore('Processing', 'pay_rzp_1'),
+    createMockCancelStore('Processing', '50112233'),
     {
       orderId: 'BJ-2026-5001',
       reason: 'Ordered wrong pack size',
@@ -270,7 +271,7 @@ test('Customer self-service cancellation guard enforces allowedStatuses, restore
   );
   assert.equal(ok.cancelled, true);
   assert.equal(ok.restoredUnits, 2);
-  assert.equal(ok.refundId, 'rfnd_live_123');
+  assert.equal(ok.refundId, 'bj_rfnd_live_123');
 });
 
 test('Store settings update schema validates GST, legal fields, and serviceability mode', () => {

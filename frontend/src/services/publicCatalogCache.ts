@@ -11,7 +11,7 @@ export interface PublicCatalogSnapshot {
   updatedAt: number;
   products: Product[];
   storeSettings?: StoreSettings;
-  razorpayConfigured?: boolean;
+  cashfreeConfigured?: boolean;
 }
 
 function getSafeStorage(storage?: Storage): Storage | null {
@@ -172,9 +172,9 @@ export function readPublicCatalogCache(
       updatedAt: parsed.updatedAt,
       products: sanitizedProducts,
       storeSettings: sanitizeCachedStoreSettings(parsed.storeSettings),
-      razorpayConfigured:
-        typeof parsed.razorpayConfigured === 'boolean'
-          ? parsed.razorpayConfigured
+      cashfreeConfigured:
+        typeof parsed.cashfreeConfigured === 'boolean'
+          ? parsed.cashfreeConfigured
           : undefined,
     };
   } catch {
@@ -186,7 +186,7 @@ export function writePublicCatalogCache(
   patch: {
     products?: Product[];
     storeSettings?: StoreSettings;
-    razorpayConfigured?: boolean;
+    cashfreeConfigured?: boolean;
   },
   storage?: Storage,
   nowMs: number = Date.now()
@@ -211,10 +211,10 @@ export function writePublicCatalogCache(
       updatedAt: nowMs,
       products: nextProducts,
       storeSettings: nextSettings,
-      razorpayConfigured:
-        typeof patch.razorpayConfigured === 'boolean'
-          ? patch.razorpayConfigured
-          : existing?.razorpayConfigured,
+      cashfreeConfigured:
+        typeof patch.cashfreeConfigured === 'boolean'
+          ? patch.cashfreeConfigured
+          : existing?.cashfreeConfigured,
     };
 
     store.setItem(PUBLIC_CATALOG_CACHE_KEY, JSON.stringify(snapshot));

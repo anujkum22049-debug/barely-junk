@@ -42,7 +42,7 @@ import {
 import adminRoutes from './src/routes/adminRoutes.ts';
 import authRoutes from './src/routes/authRoutes.ts';
 import orderRoutes, {
-  razorpayWebhookHandler,
+  cashfreeWebhookHandler,
   runOnlineCheckoutExpirySweepNow,
   waitForActiveOnlineCheckoutExpirySweep,
 } from './src/routes/orderRoutes.ts';
@@ -237,7 +237,7 @@ export function createApp(options: CreateAppOptions = {}) {
 
   app.use(requestLoggingMiddleware);
 
-  // Security headers with explicit CSP compatible with Razorpay checkout & Firebase Google popup auth
+  // Security headers with explicit CSP compatible with Cashfree Production checkout & Firebase Google popup auth
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -247,7 +247,7 @@ export function createApp(options: CreateAppOptions = {}) {
           scriptSrc: [
             "'self'",
             "'unsafe-inline'",
-            'https://checkout.razorpay.com',
+            'https://sdk.cashfree.com',
             'https://apis.google.com',
             'https://www.gstatic.com',
           ],
@@ -260,9 +260,9 @@ export function createApp(options: CreateAppOptions = {}) {
           imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
           connectSrc: [
             "'self'",
-            'https://api.razorpay.com',
-            'https://checkout.razorpay.com',
-            'https://lumberjack.razorpay.com',
+            'https://api.cashfree.com',
+            'https://sdk.cashfree.com',
+            'https://payments.cashfree.com',
             'https://*.googleapis.com',
             'https://*.firebaseapp.com',
             'https://identitytoolkit.googleapis.com',
@@ -271,8 +271,9 @@ export function createApp(options: CreateAppOptions = {}) {
           ],
           frameSrc: [
             "'self'",
-            'https://api.razorpay.com',
-            'https://checkout.razorpay.com',
+            'https://sdk.cashfree.com',
+            'https://payments.cashfree.com',
+            'https://api.cashfree.com',
             'https://*.firebaseapp.com',
             'https://accounts.google.com',
           ],
@@ -280,8 +281,8 @@ export function createApp(options: CreateAppOptions = {}) {
           baseUri: ["'self'"],
           formAction: [
             "'self'",
-            'https://api.razorpay.com',
-            'https://checkout.razorpay.com',
+            'https://payments.cashfree.com',
+            'https://api.cashfree.com',
           ],
           frameAncestors: isProdRuntime
             ? ["'self'"]
@@ -323,7 +324,7 @@ export function createApp(options: CreateAppOptions = {}) {
             req.path === '/healthz' ||
             req.path === '/api/health' ||
             req.path === '/api/status' ||
-            req.path === '/api/webhooks/razorpay'
+            req.path === '/api/webhooks/cashfree'
           ) {
             next();
             return;
@@ -345,19 +346,19 @@ export function createApp(options: CreateAppOptions = {}) {
   }
 
   const webhookLimiter = createDbRateLimitMiddleware({
-    prefix: 'razorpay_webhook',
+    prefix: 'cashfree_webhook',
     windowMs: 60 * 1000,
     max: 120,
     code: 'RATE_LIMITED',
     message: 'Too many webhook requests.',
   });
 
-  // CRITICAL: Mount Razorpay webhook BEFORE express.json() so HMAC verifies raw request bytes
+  // CRITICAL: Mount Cashfree webhook BEFORE express.json() so HMAC verifies raw request bytes
   app.post(
-    '/api/webhooks/razorpay',
+    '/api/webhooks/cashfree',
     webhookLimiter,
     express.raw({ type: 'application/json', limit: '512kb' }),
-    razorpayWebhookHandler
+    cashfreeWebhookHandler
   );
 
   // DB-independent liveness check for AWS ALB / Nginx / EC2 health checks
@@ -529,7 +530,7 @@ export function createApp(options: CreateAppOptions = {}) {
       req.method === 'GET' ||
       req.method === 'HEAD' ||
       req.method === 'OPTIONS' ||
-      req.path === '/webhooks/razorpay'
+      req.path === '/webhooks/cashfree'
     ) {
       next();
       return;

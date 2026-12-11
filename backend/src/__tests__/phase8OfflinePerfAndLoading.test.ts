@@ -276,7 +276,7 @@ describe('Phase 8: Loading Reliability, Performance Deduplication & Offline PWA 
     const written = writePublicCatalogCache(
       {
         products: sampleProducts,
-        razorpayConfigured: true,
+        cashfreeConfigured: true,
         storeSettings: {
           storeName: 'Barely Junk',
           supportEmail: 'Info.barelyjunk.co@gmail.com',
@@ -316,7 +316,7 @@ describe('Phase 8: Loading Reliability, Performance Deduplication & Offline PWA 
     const fresh = readPublicCatalogCache(storage, now + 60_000);
     assert.ok(fresh);
     assert.equal(fresh.products.length, 2);
-    assert.equal(fresh.razorpayConfigured, true);
+    assert.equal(fresh.cashfreeConfigured, true);
 
     const expired = readPublicCatalogCache(
       storage,

@@ -282,8 +282,8 @@ export const AdminPage: React.FC = () => {
   const [customers, setCustomers] = useState<AdminCustomerSummary[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
   const [storeSettingsDraft, setStoreSettingsDraft] = useState<StoreSettings | null>(null);
-  const [razorpayConfigured, setRazorpayConfigured] = useState<boolean>(false);
-  const [razorpayMode, setRazorpayMode] = useState<'live' | 'test' | 'unconfigured'>(
+  const [cashfreeConfigured, setCashfreeConfigured] = useState<boolean>(false);
+  const [cashfreeEnvironment, setCashfreeEnvironment] = useState<'production' | 'unconfigured'>(
     'unconfigured'
   );
 
@@ -593,9 +593,10 @@ export const AdminPage: React.FC = () => {
       setCustomersPagination(customersRes.pagination ?? null);
       setAuditLogs(auditRes.auditLogs);
       setStoreSettingsDraft(settingsRes.settings);
-      setRazorpayConfigured(Boolean(settingsRes.razorpayConfigured));
-      setRazorpayMode(
-        settingsRes.razorpayMode ?? (settingsRes.razorpayConfigured ? 'test' : 'unconfigured')
+      setCashfreeConfigured(Boolean(settingsRes.cashfreeConfigured));
+      setCashfreeEnvironment(
+        settingsRes.cashfreeEnvironment ??
+          (settingsRes.cashfreeConfigured ? 'production' : 'unconfigured')
       );
       setSavedStoreOpenState(settingsRes.settings.isStoreOpen);
       setConfirmPauseStore(false);
@@ -771,6 +772,9 @@ export const AdminPage: React.FC = () => {
         order.id.toLowerCase().includes(query) ||
         (order.customerName ?? '').toLowerCase().includes(query) ||
         (order.customerEmail ?? '').toLowerCase().includes(query) ||
+        (order.payment?.cashfreePaymentId ?? '').toLowerCase().includes(query) ||
+        (order.payment?.cashfreeOrderId ?? '').toLowerCase().includes(query) ||
+        (order.payment?.cfOrderId ?? '').toLowerCase().includes(query) ||
         (order.payment?.razorpayPaymentId ?? '').toLowerCase().includes(query) ||
         (order.payment?.razorpayOrderId ?? '').toLowerCase().includes(query)
       );
@@ -865,6 +869,8 @@ export const AdminPage: React.FC = () => {
         order.id.toLowerCase().includes(query) ||
         (order.customerName ?? '').toLowerCase().includes(query) ||
         (order.customerEmail ?? '').toLowerCase().includes(query) ||
+        (order.payment?.cashfreePaymentId ?? '').toLowerCase().includes(query) ||
+        (order.payment?.cashfreeOrderId ?? '').toLowerCase().includes(query) ||
         (order.payment?.razorpayPaymentId ?? '').toLowerCase().includes(query) ||
         (order.payment?.lastRefundId ?? '').toLowerCase().includes(query)
       );
@@ -1582,11 +1588,13 @@ export const AdminPage: React.FC = () => {
     try {
       const res = await updateAdminStoreSettings(storeSettingsDraft);
       setStoreSettingsDraft(res.settings);
-      if (typeof res.razorpayConfigured === 'boolean') {
-        setRazorpayConfigured(res.razorpayConfigured);
+      if (typeof res.cashfreeConfigured === 'boolean') {
+        setCashfreeConfigured(res.cashfreeConfigured);
       }
-      if (res.razorpayMode) {
-        setRazorpayMode(res.razorpayMode);
+      if (res.cashfreeEnvironment) {
+        setCashfreeEnvironment(res.cashfreeEnvironment);
+      } else if (typeof res.cashfreeConfigured === 'boolean') {
+        setCashfreeEnvironment(res.cashfreeConfigured ? 'production' : 'unconfigured');
       }
       setSavedStoreOpenState(res.settings.isStoreOpen);
       setConfirmPauseStore(false);
@@ -2155,7 +2163,7 @@ export const AdminPage: React.FC = () => {
                       setOrderSearch(e.target.value);
                       setOrdersPage(1);
                     }}
-                    placeholder="Search Order ID, email, or Razorpay ID..."
+                    placeholder="Search Order ID, email, or Cashfree ID..."
                     className="w-full sm:w-72 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                   />
                 </div>
@@ -2181,10 +2189,9 @@ export const AdminPage: React.FC = () => {
                       );
                       const canFulfill =
                         !isCancelled &&
-                        (isTestOrder ||
-                          (order.inventoryStatus === 'reserved' &&
-                            (paymentStatus === 'Paid' ||
-                              paymentStatus === 'Partially Refunded')));
+                        !isTestOrder &&
+                        order.inventoryStatus === 'reserved' &&
+                        (paymentStatus === 'Paid' || paymentStatus === 'Partially Refunded');
                       const isCancellingThis = cancelOrderId === order.id;
 
                       return (
@@ -2338,7 +2345,7 @@ export const AdminPage: React.FC = () => {
                                       onChange={(e) => setCancelRefundRemaining(e.target.checked)}
                                     />
                                     <span>
-                                      Automatically refund remaining online payment balance via Razorpay
+                                      Automatically refund remaining online payment balance via Cashfree
                                     </span>
                                   </label>
                                 )}
@@ -2419,12 +2426,18 @@ export const AdminPage: React.FC = () => {
                               </div>
                               {isTestOrder && (
                                 <p className="text-[11px] font-semibold text-amber-800">
-                                  Test Order (Development Only) · Payment Status: NOT CHARGED · Inventory: Not deducted
+                                  Historical Test Order · Payment Status: NOT CHARGED · Inventory: Not deducted
+                                </p>
+                              )}
+                              {(order.payment?.cashfreeOrderId || order.payment?.cashfreePaymentId) && (
+                                <p className="text-[11px] text-neutral-500 tabular-nums">
+                                  Cashfree Order: {order.payment?.cashfreeOrderId || '—'} · Payment:{' '}
+                                  {order.payment?.cashfreePaymentId || '—'}
                                 </p>
                               )}
                               {(order.payment?.razorpayOrderId || order.payment?.razorpayPaymentId) && (
                                 <p className="text-[11px] text-neutral-500 tabular-nums">
-                                  Razorpay Order: {order.payment?.razorpayOrderId || '—'} · Payment:{' '}
+                                  Legacy Order Ref: {order.payment?.razorpayOrderId || '—'} · Payment:{' '}
                                   {order.payment?.razorpayPaymentId || '—'}
                                 </p>
                               )}
@@ -2962,7 +2975,11 @@ export const AdminPage: React.FC = () => {
                                 {paiseToRupees(remainingPaise)}
                               </p>
                               <p className="text-[11px] text-neutral-500 mt-0.5 tabular-nums">
-                                Razorpay Payment: {order.payment?.razorpayPaymentId || '—'}
+                                {order.payment?.cashfreePaymentId
+                                  ? `Cashfree Payment: ${order.payment.cashfreePaymentId}`
+                                  : order.payment?.razorpayPaymentId
+                                    ? `Legacy Payment: ${order.payment.razorpayPaymentId}`
+                                    : 'Payment Ref: —'}
                                 {order.payment?.lastRefundId
                                   ? ` · Latest Refund ID: ${order.payment.lastRefundId}`
                                   : ''}
@@ -3060,7 +3077,11 @@ export const AdminPage: React.FC = () => {
                               {refundConfirmStep && (
                                 <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                                   Please confirm initiating a ₹{refundAmountInput} refund for Order #
-                                  {order.id} ({order.payment?.razorpayPaymentId || 'Online Payment'}). Click "Confirm ₹{refundAmountInput} Refund" to execute.
+                                  {order.id} (
+                                  {order.payment?.cashfreePaymentId ||
+                                    order.payment?.razorpayPaymentId ||
+                                    'Online Payment'}
+                                  ). Click "Confirm ₹{refundAmountInput} Refund" to execute.
                                 </p>
                               )}
                             </form>
@@ -5052,18 +5073,14 @@ export const AdminPage: React.FC = () => {
                         </h3>
                         <span
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
-                            !razorpayConfigured
+                            !cashfreeConfigured || cashfreeEnvironment !== 'production'
                               ? 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]'
-                              : razorpayMode === 'test'
-                                ? 'bg-amber-50 text-amber-800 border border-amber-300'
-                                : 'bg-[#e8f0e6] text-[#1D3F1E]'
+                              : 'bg-[#e8f0e6] text-[#1D3F1E]'
                           }`}
                         >
-                          {!razorpayConfigured
-                            ? 'Razorpay Not Configured — Payments Blocked'
-                            : razorpayMode === 'test'
-                              ? 'Razorpay Test Mode Active (No Real Charges)'
-                              : 'Razorpay Live Mode Active'}
+                          {!cashfreeConfigured || cashfreeEnvironment !== 'production'
+                            ? 'Cashfree Production Not Configured — Payments Blocked'
+                            : 'Cashfree Production Mode Active'}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-6 text-xs font-semibold text-neutral-700">
@@ -5077,7 +5094,7 @@ export const AdminPage: React.FC = () => {
                               )
                             }
                           />
-                          <span>Enable Online Payment (Razorpay Prepaid Only)</span>
+                          <span>Enable Online Payment (Cashfree Production Only)</span>
                         </label>
                         <label className="inline-flex items-center gap-2 cursor-pointer">
                           <input

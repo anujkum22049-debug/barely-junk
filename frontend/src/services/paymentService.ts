@@ -1,27 +1,19 @@
 import type {
   Address,
   CartItem,
+  GatewayLifecycleStatus,
   Order,
   PaymentCurrency,
   PaymentInfo,
   PaymentStatus,
-  RazorpayGatewayStatus,
   RefundStatus,
   RefundType,
 } from '../types.ts';
-import { ApiError, apiRequest, isApiConfigured } from './apiClient.ts';
+import { apiRequest, isApiConfigured } from './apiClient.ts';
 
-const RAZORPAY_CHECKOUT_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
+export const CASHFREE_SDK_SCRIPT_URL = 'https://sdk.cashfree.com/js/v3/cashfree.js';
 
-/**
- * Only the PUBLIC Razorpay Key ID may ever be read on the client.
- * Key Secret and Webhook Secret must remain strictly on the backend server.
- */
-export function getPublicRazorpayKeyId(): string {
-  return (import.meta.env?.VITE_RAZORPAY_KEY_ID ?? '').trim();
-}
-
-export function isLiveRazorpayConfigured(): boolean {
+export function isLiveCashfreeConfigured(): boolean {
   return isApiConfigured();
 }
 
@@ -43,7 +35,7 @@ export function createIdempotencyKey(): string {
 }
 
 // ---------------------------------------------------------------------------
-// Backend API Contract DTOs
+// Backend API Contract DTOs (Cashfree Production Only)
 // ---------------------------------------------------------------------------
 
 export interface CheckoutItemPayload {
@@ -52,11 +44,6 @@ export interface CheckoutItemPayload {
   quantity: number;
 }
 
-/**
- * Request sent to POST /api/payments/create-order.
- * Note: Frontend sends only product/variant/quantity & address; the backend
- * MUST calculate the authoritative payable amount in integer paise.
- */
 export interface CreatePaymentOrderRequest {
   items: CheckoutItemPayload[];
   addressId?: string;
@@ -68,81 +55,27 @@ export interface CreatePaymentOrderRequest {
 export interface CreatePaymentOrderResponse {
   orderId: string;
   paymentId: string;
-  razorpayOrderId: string;
+  cashfreeOrderId: string;
+  cfOrderId?: string;
+  paymentSessionId: string;
   /** Authoritative amount in integer paise computed on backend */
   amount: number;
   currency: PaymentCurrency;
-  /** Public Razorpay Key ID supplied by backend or public config */
-  keyId: string;
-  customer?: {
-    name?: string;
-    email?: string;
-    contact?: string;
-  };
-  notes?: Record<string, string>;
-}
-
-export interface RazorpaySuccessPayload {
-  razorpay_payment_id: string;
-  razorpay_order_id: string;
-  razorpay_signature: string;
-}
-
-export interface RazorpayFailurePayload {
-  error?: {
-    code?: string;
-    description?: string;
-    source?: string;
-    step?: string;
-    reason?: string;
-    metadata?: {
-      order_id?: string;
-      payment_id?: string;
-    };
-  };
-}
-
-export interface RazorpayCheckoutOptions {
-  key: string;
-  amount: number;
-  currency: PaymentCurrency;
-  name: string;
-  description: string;
-  order_id: string;
-  prefill?: {
-    name?: string;
-    email?: string;
-    contact?: string;
-  };
-  notes?: Record<string, string>;
-  theme?: {
-    color?: string;
-  };
-  retry?: {
-    enabled: boolean;
-    max_count?: number;
-  };
-  modal?: {
-    ondismiss?: () => void;
-    escape?: boolean;
-    backdropclose?: boolean;
-  };
-  handler: (response: RazorpaySuccessPayload) => void;
+  environment: 'production';
+  reservationExpiresAt?: string;
 }
 
 export interface VerifyPaymentRequest {
-  orderId: string;
-  paymentId: string;
-  razorpayOrderId: string;
-  razorpayPaymentId: string;
-  razorpaySignature: string;
+  orderId?: string;
+  paymentId?: string;
+  cashfreeOrderId: string;
 }
 
 export interface VerifyPaymentResponse {
   verified: boolean;
-  /** True only when payment is captured at Razorpay (never on authorized alone) */
+  /** True only when payment is verified as SUCCESS at Cashfree Production */
   captured?: boolean;
-  gatewayStatus?: RazorpayGatewayStatus;
+  gatewayStatus?: GatewayLifecycleStatus;
   paymentStatus: PaymentStatus;
   order: Order;
   payment: PaymentInfo;
@@ -152,10 +85,11 @@ export interface VerifyPaymentResponse {
 export interface PaymentStatusResponse {
   paymentId: string;
   orderId: string;
-  razorpayOrderId: string | null;
-  razorpayPaymentId: string | null;
+  cashfreeOrderId: string | null;
+  cfOrderId?: string | null;
+  cashfreePaymentId: string | null;
   captured?: boolean;
-  gatewayStatus?: RazorpayGatewayStatus;
+  gatewayStatus?: GatewayLifecycleStatus;
   paymentStatus: PaymentStatus;
   refundStatus?: RefundStatus;
   refundType?: RefundType;
@@ -166,51 +100,52 @@ export interface PaymentStatusResponse {
   order?: Order;
 }
 
-/**
- * Expected Razorpay webhook events processed strictly on the backend.
- * Signature verification (X-Razorpay-Signature HMAC-SHA256 over raw request body)
- * MUST happen exclusively on the backend using process.env.RAZORPAY_WEBHOOK_SECRET.
- */
-export type RazorpayWebhookEventName =
-  | 'payment.authorized'
-  | 'payment.captured'
-  | 'payment.failed'
-  | 'order.paid'
-  | 'refund.created'
-  | 'refund.processed'
-  | 'refund.failed';
+export type CashfreeWebhookEventName =
+  | 'PAYMENT_SUCCESS_WEBHOOK'
+  | 'PAYMENT_FAILED_WEBHOOK'
+  | 'PAYMENT_USER_DROPPED_WEBHOOK'
+  | 'REFUND_STATUS_WEBHOOK';
 
 export const WEBHOOK_SECURITY_CONTRACT = {
-  signatureHeader: 'X-Razorpay-Signature',
-  eventIdHeader: 'x-razorpay-event-id',
+  signatureHeader: 'x-webhook-signature',
+  timestampHeader: 'x-webhook-timestamp',
+  idempotencyHeader: 'x-idempotency-key',
   verificationLocation: 'backend-only',
 } as const;
 
 /**
- * Ensures frontend only accepts a verified, captured payment as Paid.
- * Payments in 'authorized' state (before capture) must remain 'Pending'.
+ * Ensures frontend only accepts a backend-verified captured Cashfree payment as Paid.
  */
 export function isVerifiedCapturedOnlinePayment(result: {
   verified?: boolean;
   captured?: boolean;
-  gatewayStatus?: RazorpayGatewayStatus;
+  gatewayStatus?: GatewayLifecycleStatus;
   paymentStatus: PaymentStatus;
   payment?: PaymentInfo;
-  razorpayOrderId?: string | null;
-  razorpayPaymentId?: string | null;
+  cashfreeOrderId?: string | null;
+  cashfreePaymentId?: string | null;
 }): boolean {
   if (result.verified === false) return false;
   if (result.paymentStatus !== 'Paid') return false;
 
   const gatewayStatus = result.gatewayStatus ?? result.payment?.gatewayStatus;
-  if (gatewayStatus === 'authorized' || gatewayStatus === 'created' || gatewayStatus === 'failed') {
+  if (
+    gatewayStatus === 'ACTIVE' ||
+    gatewayStatus === 'PENDING' ||
+    gatewayStatus === 'FAILED' ||
+    gatewayStatus === 'USER_DROPPED' ||
+    gatewayStatus === 'CANCELLED' ||
+    gatewayStatus === 'authorized' ||
+    gatewayStatus === 'created' ||
+    gatewayStatus === 'failed'
+  ) {
     return false;
   }
   if (result.captured === false) return false;
 
-  const rzpOrderId = result.payment?.razorpayOrderId ?? result.razorpayOrderId;
-  const rzpPaymentId = result.payment?.razorpayPaymentId ?? result.razorpayPaymentId;
-  return Boolean(rzpOrderId && rzpPaymentId);
+  const cfOrderId = result.payment?.cashfreeOrderId ?? result.cashfreeOrderId;
+  const cfPaymentId = result.payment?.cashfreePaymentId ?? result.cashfreePaymentId;
+  return Boolean(cfOrderId && cfPaymentId);
 }
 
 const PAYMENT_TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {
@@ -222,9 +157,6 @@ const PAYMENT_TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {
   'NOT CHARGED': ['NOT CHARGED'],
 };
 
-/**
- * Guards against out-of-order or stale webhook events overwriting newer payment states.
- */
 export function canTransitionPaymentStatus(
   currentStatus: PaymentStatus,
   nextStatus: PaymentStatus,
@@ -241,10 +173,6 @@ export function canTransitionPaymentStatus(
   return PAYMENT_TRANSITIONS[currentStatus].includes(nextStatus);
 }
 
-/**
- * Distinguishes partial refunds from full refunds in integer paise.
- * Never returns 'Refunded' when refunded paise is less than total order paise.
- */
 export function deriveRefundState(
   totalAmountPaise: number,
   totalRefundedPaise: number,
@@ -284,53 +212,67 @@ export function deriveRefundState(
   };
 }
 
-export type RazorpayCheckoutOutcome =
-  | { status: 'authorized'; payload: RazorpaySuccessPayload }
-  | { status: 'cancelled'; message: string }
-  | { status: 'failed'; message: string; code?: string };
+// ---------------------------------------------------------------------------
+// Cashfree JS SDK v3 (Production Only)
+// ---------------------------------------------------------------------------
 
-interface RazorpayInstance {
-  open: () => void;
-  on: (
-    event: 'payment.failed',
-    handler: (response: RazorpayFailurePayload) => void
-  ) => void;
+export type CashfreeCheckoutOutcome =
+  | { status: 'completed'; cashfreeOrderId: string }
+  | { status: 'redirecting'; cashfreeOrderId: string }
+  | { status: 'cancelled'; message: string; cashfreeOrderId: string }
+  | { status: 'failed'; message: string; cashfreeOrderId: string; code?: string };
+
+interface CashfreeSdkCheckoutResult {
+  error?: {
+    message?: string;
+    code?: string;
+    type?: string;
+  };
+  redirect?: boolean;
+  paymentDetails?: {
+    paymentMessage?: string;
+  };
 }
 
-interface RazorpayConstructor {
-  new (options: RazorpayCheckoutOptions): RazorpayInstance;
+interface CashfreeInstance {
+  checkout: (options: {
+    paymentSessionId: string;
+    redirectTarget?: '_self' | '_blank' | '_top' | '_modal';
+  }) => Promise<CashfreeSdkCheckoutResult>;
 }
+
+type CashfreeFactory = (config: { mode: 'production' }) => CashfreeInstance;
 
 declare global {
   interface Window {
-    Razorpay?: RazorpayConstructor;
+    Cashfree?: CashfreeFactory;
   }
 }
 
-let razorpayScriptPromise: Promise<void> | null = null;
+let cashfreeScriptPromise: Promise<void> | null = null;
 
-export function loadRazorpayCheckoutScript(): Promise<void> {
+export function loadCashfreeCheckoutScript(): Promise<void> {
   if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Razorpay Checkout requires a browser environment.'));
+    return Promise.reject(new Error('Cashfree Checkout requires a browser environment.'));
   }
-  if (window.Razorpay) {
+  if (window.Cashfree) {
     return Promise.resolve();
   }
-  if (razorpayScriptPromise) {
-    return razorpayScriptPromise;
+  if (cashfreeScriptPromise) {
+    return cashfreeScriptPromise;
   }
 
-  razorpayScriptPromise = new Promise<void>((resolve, reject) => {
+  cashfreeScriptPromise = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>(
-      `script[src="${RAZORPAY_CHECKOUT_SCRIPT_URL}"]`
+      `script[src="${CASHFREE_SDK_SCRIPT_URL}"]`
     );
     if (existing) {
       existing.addEventListener('load', () => resolve(), { once: true });
       existing.addEventListener(
         'error',
         () => {
-          razorpayScriptPromise = null;
-          reject(new Error('Unable to load Razorpay Checkout. Check your internet connection.'));
+          cashfreeScriptPromise = null;
+          reject(new Error('Unable to load Cashfree Checkout. Check your internet connection.'));
         },
         { once: true }
       );
@@ -338,117 +280,97 @@ export function loadRazorpayCheckoutScript(): Promise<void> {
     }
 
     const script = document.createElement('script');
-    script.src = RAZORPAY_CHECKOUT_SCRIPT_URL;
+    script.src = CASHFREE_SDK_SCRIPT_URL;
     script.async = true;
     script.onload = () => {
-      if (!window.Razorpay) {
-        razorpayScriptPromise = null;
-        reject(new Error('Razorpay Checkout initialized unexpectedly. Please retry.'));
+      if (!window.Cashfree) {
+        cashfreeScriptPromise = null;
+        reject(new Error('Cashfree Checkout initialized unexpectedly. Please retry.'));
         return;
       }
       resolve();
     };
     script.onerror = () => {
-      razorpayScriptPromise = null;
-      reject(new Error('Unable to load Razorpay Checkout. Please check your network and retry.'));
+      cashfreeScriptPromise = null;
+      reject(new Error('Unable to load Cashfree Checkout. Please check your network and retry.'));
     };
     document.body.appendChild(script);
   });
 
-  return razorpayScriptPromise;
+  return cashfreeScriptPromise;
 }
 
 /**
- * Opens Razorpay Standard Checkout modal and safely guards against duplicate
- * dismiss/failure/success callbacks within a single checkout attempt.
+ * Opens Cashfree Production Drop-in Modal using server-issued paymentSessionId.
+ * Never trusts client-side result alone; caller always verifies server-side via /api/payments/verify.
  */
-export async function openRazorpayCheckout(
+export async function openCashfreeCheckout(
   orderSession: CreatePaymentOrderResponse
-): Promise<RazorpayCheckoutOutcome> {
-  await loadRazorpayCheckoutScript();
-
-  const RazorpayCtor = window.Razorpay;
-  if (!RazorpayCtor) {
-    throw new Error('Razorpay Checkout SDK is unavailable.');
+): Promise<CashfreeCheckoutOutcome> {
+  if (orderSession.environment !== 'production' || !orderSession.paymentSessionId) {
+    throw new Error('Cashfree Production payment session is unavailable.');
   }
 
-  const publicKey = (orderSession.keyId || getPublicRazorpayKeyId()).trim();
-  if (!publicKey) {
-    throw new ApiError(
-      'Razorpay public key ID is not configured.',
-      500,
-      'RAZORPAY_KEY_MISSING'
-    );
+  await loadCashfreeCheckoutScript();
+
+  const cashfreeFactory = window.Cashfree;
+  if (!cashfreeFactory) {
+    throw new Error('Cashfree Checkout SDK is unavailable.');
   }
 
-  return new Promise<RazorpayCheckoutOutcome>((resolve) => {
-    let settled = false;
-
-    const finish = (outcome: RazorpayCheckoutOutcome) => {
-      if (settled) return;
-      settled = true;
-      resolve(outcome);
-    };
-
-    const options: RazorpayCheckoutOptions = {
-      key: publicKey,
-      amount: orderSession.amount,
-      currency: orderSession.currency,
-      name: 'Barely Junk',
-      description: `Order #${orderSession.orderId}`,
-      order_id: orderSession.razorpayOrderId,
-      prefill: orderSession.customer,
-      notes: {
-        orderId: orderSession.orderId,
-        paymentId: orderSession.paymentId,
-        ...(orderSession.notes ?? {}),
-      },
-      theme: {
-        color: '#3a6b35',
-      },
-      retry: {
-        enabled: true,
-        max_count: 2,
-      },
-      modal: {
-        escape: true,
-        backdropclose: false,
-        ondismiss: () => {
-          finish({
-            status: 'cancelled',
-            message:
-              'Payment checkout was closed before completion. Your cart and delivery address are saved.',
-          });
-        },
-      },
-      handler: (payload: RazorpaySuccessPayload) => {
-        finish({
-          status: 'authorized',
-          payload,
-        });
-      },
-    };
-
-    const instance = new RazorpayCtor(options);
-
-    instance.on('payment.failed', (failure: RazorpayFailurePayload) => {
-      const description =
-        failure.error?.description ||
-        failure.error?.reason ||
-        'Payment could not be completed. Please retry with another UPI, card, or net banking option.';
-      finish({
-        status: 'failed',
-        message: description,
-        code: failure.error?.code,
-      });
-    });
-
-    instance.open();
+  const cashfree = cashfreeFactory({ mode: 'production' });
+  const result = await cashfree.checkout({
+    paymentSessionId: orderSession.paymentSessionId,
+    redirectTarget: '_modal',
   });
+
+  if (result?.redirect) {
+    return {
+      status: 'redirecting',
+      cashfreeOrderId: orderSession.cashfreeOrderId,
+    };
+  }
+
+  if (result?.paymentDetails) {
+    return {
+      status: 'completed',
+      cashfreeOrderId: orderSession.cashfreeOrderId,
+    };
+  }
+
+  if (result?.error) {
+    const msg = (result.error.message || '').trim();
+    const isCancel =
+      result.error.code === 'action_cancelled' ||
+      /cancel|closed|dismiss|abort/i.test(msg);
+    if (isCancel) {
+      return {
+        status: 'cancelled',
+        cashfreeOrderId: orderSession.cashfreeOrderId,
+        message:
+          'Payment checkout was closed before completion. Your cart and delivery address are saved.',
+      };
+    }
+    return {
+      status: 'failed',
+      cashfreeOrderId: orderSession.cashfreeOrderId,
+      code: result.error.code,
+      message:
+        msg ||
+        'Payment could not be completed. Please retry with another UPI, card, or net banking option.',
+    };
+  }
+
+  return {
+    status: 'cancelled',
+    cashfreeOrderId: orderSession.cashfreeOrderId,
+    message:
+      'Payment checkout was closed before completion. Your cart and delivery address are saved.',
+  };
 }
 
 // ---------------------------------------------------------------------------
-// Backend API Calls (no mock/fake verification implemented here)
+// Backend API Calls (strict server verification only)
 // ---------------------------------------------------------------------------
 
 export function createPaymentOrder(
@@ -485,20 +407,3 @@ export function getPaymentStatus(
     }
   );
 }
-
-export interface TestCheckoutResponse {
-  order: Order;
-  testMode: boolean;
-}
-
-export function createTestOrder(
-  payload: CreatePaymentOrderRequest,
-  signal?: AbortSignal
-): Promise<TestCheckoutResponse> {
-  return apiRequest<TestCheckoutResponse>('/api/orders/test-checkout', {
-    method: 'POST',
-    body: payload,
-    signal,
-  });
-}
-

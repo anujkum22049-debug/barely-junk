@@ -46,63 +46,73 @@ describe('Phase 1 — Cart Initialization, OTP HTML Escaping & Production Refund
     assert.match(content.html, /482910/);
   });
 
-  it('fails closed in production when Razorpay is unconfigured or razorpayPaymentId is missing', async () => {
+  it('fails closed in all modes when Cashfree is unconfigured, payment is legacy Razorpay, or Cashfree IDs are missing', async () => {
     const missingCredsProd = await resolveRefundGatewayExecution({
       liveGatewayConfigured: false,
-      isProduction: true,
-      razorpayPaymentId: null,
+      isProduction: false,
+      paymentGateway: 'cashfree',
+      cashfreeOrderId: 'cf_ord_1',
+      cashfreePaymentId: '50112233',
       amountPaise: 15000,
       issueGatewayRefund: async () => ({ refundId: 'should_not_run' }),
     });
     assert.equal(missingCredsProd.ok, false);
     if (!missingCredsProd.ok) {
       assert.equal(missingCredsProd.status, 503);
-      assert.equal(missingCredsProd.code, 'RAZORPAY_NOT_CONFIGURED');
+      assert.equal(missingCredsProd.code, 'CASHFREE_NOT_CONFIGURED');
+    }
+
+    const legacyRazorpayOrder = await resolveRefundGatewayExecution({
+      liveGatewayConfigured: true,
+      isProduction: true,
+      paymentGateway: 'razorpay',
+      cashfreeOrderId: null,
+      cashfreePaymentId: null,
+      razorpayPaymentId: 'pay_rzp_legacy_123',
+      amountPaise: 15000,
+      issueGatewayRefund: async () => ({ refundId: 'should_not_run' }),
+    });
+    assert.equal(legacyRazorpayOrder.ok, false);
+    if (!legacyRazorpayOrder.ok) {
+      assert.equal(legacyRazorpayOrder.status, 409);
+      assert.equal(legacyRazorpayOrder.code, 'HISTORICAL_GATEWAY_UNSUPPORTED');
     }
 
     const missingPaymentIdProd = await resolveRefundGatewayExecution({
       liveGatewayConfigured: true,
       isProduction: true,
-      razorpayPaymentId: null,
+      paymentGateway: 'cashfree',
+      cashfreeOrderId: 'cf_ord_1',
+      cashfreePaymentId: null,
       amountPaise: 15000,
       issueGatewayRefund: async () => ({ refundId: 'should_not_run' }),
     });
     assert.equal(missingPaymentIdProd.ok, false);
     if (!missingPaymentIdProd.ok) {
       assert.equal(missingPaymentIdProd.status, 409);
-      assert.equal(missingPaymentIdProd.code, 'MISSING_RAZORPAY_PAYMENT_ID');
+      assert.equal(missingPaymentIdProd.code, 'MISSING_CASHFREE_PAYMENT_ID');
     }
 
     const liveSuccessProd = await resolveRefundGatewayExecution({
       liveGatewayConfigured: true,
       isProduction: true,
-      razorpayPaymentId: 'pay_live_123',
+      paymentGateway: 'cashfree',
+      cashfreeOrderId: 'cf_ord_1',
+      cashfreePaymentId: '50112233',
       amountPaise: 15000,
-      issueGatewayRefund: async () => ({ refundId: 'rfnd_live_999' }),
+      issueGatewayRefund: async () => ({ refundId: 'bj_rfnd_live_999' }),
     });
-    assert.deepEqual(liveSuccessProd, { ok: true, refundId: 'rfnd_live_999' });
-
-    const devSimulated = await resolveRefundGatewayExecution({
-      liveGatewayConfigured: false,
-      isProduction: false,
-      razorpayPaymentId: null,
-      amountPaise: 15000,
-      issueGatewayRefund: async () => ({ refundId: 'should_not_run' }),
-    });
-    assert.equal(devSimulated.ok, true);
-    if (devSimulated.ok) {
-      assert.match(devSimulated.refundId, /^rfnd_local_/);
-    }
+    assert.deepEqual(liveSuccessProd, { ok: true, refundId: 'bj_rfnd_live_999' });
   });
 
-  it('refuses order cancellation refund fallback in production when razorpayPaymentId is missing', async () => {
+  it('refuses order cancellation refund fallback when cashfreePaymentId is missing', async () => {
     await assert.rejects(
       () =>
         cancelAdminOrderWithGuard(
           {
             async getOrder() {
               return {
-                id: 'ord_missing_rzp',
+                id: 'ord_missing_cf',
                 status: 'Processing',
                 inventoryStatus: 'reserved',
                 stockShortageJson: null,
@@ -112,25 +122,26 @@ describe('Phase 1 — Cart Initialization, OTP HTML Escaping & Production Refund
             },
             async getPayment() {
               return {
-                id: 'pay_missing_rzp',
-                orderId: 'ord_missing_rzp',
-                razorpayOrderId: 'order_rzp_x',
-                razorpayPaymentId: null,
-                gatewayStatus: 'captured',
+                id: 'pay_missing_cf',
+                orderId: 'ord_missing_cf',
+                paymentGateway: 'cashfree',
+                cashfreeOrderId: 'cf_ord_x',
+                cashfreePaymentId: null,
+                gatewayStatus: 'SUCCESS',
                 paymentStatus: 'Paid',
                 amountPaise: 25000,
                 refundedAmountPaise: 0,
               };
             },
             async issueGatewayRefund() {
-              throw new Error('should not invoke Razorpay API');
+              throw new Error('should not invoke Cashfree API');
             },
             async applyCancellationTx() {
               throw new Error('should not apply DB cancellation');
             },
           },
           {
-            orderId: 'ord_missing_rzp',
+            orderId: 'ord_missing_cf',
             reason: 'Missing gateway ID',
             refundRemaining: true,
             liveGatewayConfigured: true,
@@ -138,7 +149,7 @@ describe('Phase 1 — Cart Initialization, OTP HTML Escaping & Production Refund
           }
         ),
       (err: unknown) =>
-        err instanceof InvalidOrderCancelError && err.code === 'MISSING_RAZORPAY_PAYMENT_ID'
+        err instanceof InvalidOrderCancelError && err.code === 'MISSING_CASHFREE_PAYMENT_ID'
     );
   });
 });

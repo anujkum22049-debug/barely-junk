@@ -273,19 +273,17 @@ export function logStartupReadinessWarnings(): void {
       '[startup] SMTP credentials are not configured in production; Email OTP and order emails will fail.'
     );
   }
-  const rzp = getRazorpayServerConfig();
-  if (!rzp.liveConfigured) {
+  const cf = getCashfreeServerConfig();
+  if (!cf.liveConfigured) {
     console.warn(
-      '[startup] Razorpay keys are not configured in production; online checkout will return 503.'
-    );
-  } else if (rzp.mode === 'test') {
-    console.warn(
-      '[startup] Razorpay is configured in TEST MODE (rzp_test_...). Real customer charges are NOT active until Live keys are configured.'
+      cf.sandboxRejected
+        ? '[startup] Cashfree Sandbox mode is rejected; configure Cashfree Production credentials only.'
+        : '[startup] Cashfree Production credentials (CASHFREE_APP_ID / CASHFREE_SECRET_KEY) are not configured; online checkout will return 503.'
     );
   }
-  if (!rzp.webhookSecret) {
+  if (!cf.webhookSecret) {
     console.warn(
-      '[startup] RAZORPAY_WEBHOOK_SECRET is not configured in production; webhook endpoint will return 503.'
+      '[startup] CASHFREE_WEBHOOK_SECRET is not configured in production; webhook endpoint will return 503.'
     );
   }
 }
@@ -387,78 +385,108 @@ export async function sendOtpEmail(params: {
   };
 }
 
-export type RazorpayKeyMode = 'live' | 'test' | 'unconfigured';
+export type CashfreeEnvironmentMode = 'production' | 'unconfigured';
 
-export function getRazorpayKeyMode(keyId = (process.env.RAZORPAY_KEY_ID ?? '').trim()): RazorpayKeyMode {
-  const normalized = keyId.trim();
-  if (!normalized) return 'unconfigured';
-  if (normalized.startsWith('rzp_live_')) return 'live';
-  return 'test';
-}
+export const CASHFREE_PRODUCTION_BASE_URL = 'https://api.cashfree.com/pg';
+export const DEFAULT_CASHFREE_API_VERSION = '2025-01-01';
 
-export function getRazorpayServerConfig(): {
-  keyId: string;
-  keySecret: string;
+export function getCashfreeServerConfig(): {
+  appId: string;
+  secretKey: string;
   webhookSecret: string;
+  apiVersion: string;
+  baseUrl: string;
   liveConfigured: boolean;
-  mode: RazorpayKeyMode;
+  environment: CashfreeEnvironmentMode;
+  sandboxRejected: boolean;
 } {
-  const keyId = (process.env.RAZORPAY_KEY_ID ?? '').trim();
-  const keySecret = (process.env.RAZORPAY_KEY_SECRET ?? '').trim();
-  const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET ?? '').trim();
-  const liveConfigured = Boolean(keyId && keySecret);
-  const mode: RazorpayKeyMode = liveConfigured ? getRazorpayKeyMode(keyId) : 'unconfigured';
+  const appId = (process.env.CASHFREE_APP_ID ?? '').trim();
+  const secretKey = (process.env.CASHFREE_SECRET_KEY ?? '').trim();
+  const explicitWebhookSecret = (process.env.CASHFREE_WEBHOOK_SECRET ?? '').trim();
+  const webhookSecret = explicitWebhookSecret || secretKey;
+  const apiVersion =
+    (process.env.CASHFREE_API_VERSION ?? '').trim() || DEFAULT_CASHFREE_API_VERSION;
+
+  const rawEnvFlag = (process.env.CASHFREE_ENV ?? process.env.CASHFREE_MODE ?? 'production')
+    .trim()
+    .toLowerCase();
+  const sandboxRejected =
+    Boolean(rawEnvFlag) &&
+    rawEnvFlag !== 'production' &&
+    rawEnvFlag !== 'prod';
+
+  const liveConfigured = Boolean(appId && secretKey) && !sandboxRejected;
+  const environment: CashfreeEnvironmentMode = liveConfigured ? 'production' : 'unconfigured';
 
   return {
-    keyId,
-    keySecret,
+    appId,
+    secretKey,
     webhookSecret,
+    apiVersion,
+    baseUrl: CASHFREE_PRODUCTION_BASE_URL,
     liveConfigured,
-    mode,
+    environment,
+    sandboxRejected,
   };
 }
 
-export function timingSafeHmacVerify(
-  payload: string | Buffer,
-  providedSignature: string,
-  secret: string
-): boolean {
-  if (!providedSignature || !secret) return false;
-  const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');
-  const providedBuf = Buffer.from(providedSignature.trim(), 'utf8');
+export function verifyCashfreeWebhookSignature(params: {
+  rawBody: string | Buffer;
+  timestamp: string;
+  signature: string;
+  secret: string;
+}): boolean {
+  const ts = params.timestamp.trim();
+  const sig = params.signature.trim();
+  const secret = params.secret.trim();
+  if (!ts || !sig || !secret) return false;
+
+  const bodyBuf = Buffer.isBuffer(params.rawBody)
+    ? params.rawBody
+    : Buffer.from(params.rawBody, 'utf8');
+  const signedPayload = Buffer.concat([Buffer.from(ts, 'utf8'), bodyBuf]);
+  const expected = crypto.createHmac('sha256', secret).update(signedPayload).digest('base64');
+
+  const providedBuf = Buffer.from(sig, 'utf8');
   const expectedBuf = Buffer.from(expected, 'utf8');
   if (providedBuf.length !== expectedBuf.length) return false;
   return crypto.timingSafeEqual(providedBuf, expectedBuf);
 }
 
-export async function razorpayApiRequest<T>(
+export async function cashfreeApiRequest<T>(
   path: string,
-  options: { method?: 'GET' | 'POST'; body?: unknown } = {}
+  options: { method?: 'GET' | 'POST'; body?: unknown; idempotencyKey?: string } = {}
 ): Promise<T> {
-  const { keyId, keySecret, liveConfigured } = getRazorpayServerConfig();
+  const { appId, secretKey, apiVersion, baseUrl, liveConfigured, sandboxRejected } =
+    getCashfreeServerConfig();
+
+  if (sandboxRejected) {
+    throw new Error('Cashfree Sandbox mode is prohibited; only Production mode is permitted.');
+  }
   if (!liveConfigured) {
-    throw new Error('Razorpay server keys are not configured.');
+    throw new Error('Cashfree Production credentials are not configured.');
   }
 
-  const credentials = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-  const response = await fetch(`https://api.razorpay.com/v1${path}`, {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const response = await fetch(`${baseUrl}${normalizedPath}`, {
     method: options.method ?? 'GET',
     headers: {
-      Authorization: `Basic ${credentials}`,
+      'x-client-id': appId,
+      'x-client-secret': secretKey,
+      'x-api-version': apiVersion,
       Accept: 'application/json',
+      ...(options.idempotencyKey ? { 'x-idempotency-key': options.idempotencyKey } : {}),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
 
   const data = (await response.json().catch(() => null)) as
-    | { error?: { description?: string; code?: string } }
+    | { message?: string; code?: string; type?: string }
     | null;
 
   if (!response.ok) {
-    throw new Error(
-      data?.error?.description || `Razorpay API error (${response.status})`
-    );
+    throw new Error(data?.message || `Cashfree API error (${response.status})`);
   }
 
   return data as T;

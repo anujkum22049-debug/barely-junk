@@ -1,7 +1,7 @@
 import type {
+  GatewayLifecycleStatus,
   PaymentInfo,
   PaymentStatus,
-  RazorpayGatewayStatus,
   RefundStatus,
   RefundType,
 } from './types.ts';
@@ -16,35 +16,38 @@ export function paiseToRupees(amountInPaise: number): number {
   return Math.round(amountInPaise) / 100;
 }
 
-export type RazorpayWebhookEventName =
-  | 'payment.authorized'
-  | 'payment.captured'
-  | 'payment.failed'
-  | 'order.paid'
-  | 'refund.created'
-  | 'refund.processed'
-  | 'refund.failed';
+export type CashfreeWebhookEventName =
+  | 'PAYMENT_SUCCESS_WEBHOOK'
+  | 'PAYMENT_FAILED_WEBHOOK'
+  | 'PAYMENT_USER_DROPPED_WEBHOOK'
+  | 'REFUND_STATUS_WEBHOOK';
 
 export const WEBHOOK_SECURITY_CONTRACT = {
-  signatureHeader: 'X-Razorpay-Signature',
-  eventIdHeader: 'x-razorpay-event-id',
+  signatureHeader: 'x-webhook-signature',
+  timestampHeader: 'x-webhook-timestamp',
+  idempotencyHeader: 'x-idempotency-key',
   verificationLocation: 'backend-only',
 } as const;
 
 export function isVerifiedCapturedOnlinePayment(result: {
   verified?: boolean;
   captured?: boolean;
-  gatewayStatus?: RazorpayGatewayStatus;
+  gatewayStatus?: GatewayLifecycleStatus;
   paymentStatus: PaymentStatus;
   payment?: PaymentInfo;
-  razorpayOrderId?: string | null;
-  razorpayPaymentId?: string | null;
+  cashfreeOrderId?: string | null;
+  cashfreePaymentId?: string | null;
 }): boolean {
   if (result.verified === false) return false;
   if (result.paymentStatus !== 'Paid') return false;
 
   const gatewayStatus = result.gatewayStatus ?? result.payment?.gatewayStatus;
   if (
+    gatewayStatus === 'ACTIVE' ||
+    gatewayStatus === 'PENDING' ||
+    gatewayStatus === 'FAILED' ||
+    gatewayStatus === 'USER_DROPPED' ||
+    gatewayStatus === 'CANCELLED' ||
     gatewayStatus === 'authorized' ||
     gatewayStatus === 'created' ||
     gatewayStatus === 'failed'
@@ -53,9 +56,9 @@ export function isVerifiedCapturedOnlinePayment(result: {
   }
   if (result.captured === false) return false;
 
-  const rzpOrderId = result.payment?.razorpayOrderId ?? result.razorpayOrderId;
-  const rzpPaymentId = result.payment?.razorpayPaymentId ?? result.razorpayPaymentId;
-  return Boolean(rzpOrderId && rzpPaymentId);
+  const cfOrderId = result.payment?.cashfreeOrderId ?? result.cashfreeOrderId;
+  const cfPaymentId = result.payment?.cashfreePaymentId ?? result.cashfreePaymentId;
+  return Boolean(cfOrderId && cfPaymentId);
 }
 
 const PAYMENT_TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {

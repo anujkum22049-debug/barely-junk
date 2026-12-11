@@ -72,7 +72,7 @@ Edit `/var/www/barely-junk/.env` with your production secrets:
 - `ADMIN_EMAILS="owner@barelyjunk.tech"`
 - `TRUST_PROXY="1"` (behind Nginx on EC2)
 - `SERVE_FRONTEND="true"` (Express serves `frontend/dist` with per-route SEO HTML injection, or set `"false"` if serving `frontend/dist` directly from S3/CloudFront/Nginx-only)
-- `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `VITE_RAZORPAY_KEY_ID`
+- `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_WEBHOOK_SECRET`, `CASHFREE_API_VERSION="2025-01-01"` *(Cashfree Production API credentials only; never enable Sandbox)*
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` *(required in production for Email OTP; for Gmail use `smtp.gmail.com`, port `587`, `SMTP_SECURE=false`, and a Google App Password)*
 - `FIREBASE_CLIENT_EMAIL` & `FIREBASE_PRIVATE_KEY` (or `FIREBASE_SERVICE_ACCOUNT_JSON`) for Google Sign-In ID token revocation checks
 - `BACKUP_ENCRYPTION_AT_REST_VERIFIED="true"` once Atlas encryption/snapshots are verified
@@ -128,5 +128,5 @@ curl -sS https://barelyjunk.tech/api/status
 ## 5. External Integrations & Backups Checklist
 
 - **Firebase Authentication**: Add `barelyjunk.tech` under **Firebase Console -> Authentication -> Settings -> Authorized domains**.
-- **Razorpay Webhooks**: Configure webhook URL `https://barelyjunk.tech/api/webhooks/razorpay` for `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`, and `refund.failed` using the exact `RAZORPAY_WEBHOOK_SECRET` in `.env`.
+- **Cashfree Webhooks & Domain Whitelist (Production)**: Configure webhook URL `https://barelyjunk.tech/api/webhooks/cashfree` for `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_USER_DROPPED_WEBHOOK`, and `REFUND_STATUS_WEBHOOK` using the exact `CASHFREE_WEBHOOK_SECRET` in `.env`, and whitelist `https://barelyjunk.tech` in your Cashfree Production Merchant Dashboard.
 - **MongoDB Atlas Backups**: Verify automated Cloud Backups in Atlas (or run encrypted `mongodump --uri="$MONGODB_URI" --archive=backup.gz --gzip` on EC2) and log backup checkpoints in **Admin -> System Health**.

@@ -18,7 +18,7 @@ import {
   getCustomerSessionTtlMs,
   getOtpTtlMinutes,
   resolveTrustProxySetting,
-  timingSafeHmacVerify,
+  verifyCashfreeWebhookSignature,
 } from '../services/config.ts';
 import {
   acquireOperationLockWithStore,
@@ -48,8 +48,8 @@ import {
   verifyPendingOtpRegistrationToken,
 } from '../routes/authRoutes.ts';
 import {
-  processRazorpayWebhook,
-  razorpayWebhookHandler,
+  cashfreeWebhookHandler,
+  processCashfreeWebhook,
   type WebhookPaymentRecord,
   type WebhookTxStore,
 } from '../routes/orderRoutes.ts';
@@ -359,11 +359,11 @@ describe('Enterprise Security Hardening Verification Suite', () => {
     assert.equal(fourthIp.distinctIps, 4);
   });
 
-  it('4. Enforces CSRF origin/Referer/Sec-Fetch-Site/X-Requested-With protections and exempts Razorpay webhooks', async () => {
+  it('4. Enforces CSRF origin/Referer/Sec-Fetch-Site/X-Requested-With protections and exempts Cashfree webhooks', async () => {
     process.env.NODE_ENV = 'production';
     process.env.SESSION_SECRET = 'a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0';
     process.env.APP_URL = 'https://barelyjunk.in';
-    process.env.RAZORPAY_WEBHOOK_SECRET = 'whsec_test_1234567890';
+    process.env.CASHFREE_WEBHOOK_SECRET = 'cf_whsec_test_1234567890';
     delete process.env.MONGODB_URI;
 
     const app = createApp({ enableStaticHtmlFallback: false });
@@ -419,13 +419,14 @@ describe('Enterprise Security Hardening Verification Suite', () => {
       });
       assert.equal(withHeader.status, 503);
 
-      const webhookRes = await fetch(`${baseUrl}/api/webhooks/razorpay`, {
+      const webhookRes = await fetch(`${baseUrl}/api/webhooks/cashfree`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-razorpay-signature': 'tampered_sig',
+          'x-webhook-timestamp': '1764583200',
+          'x-webhook-signature': 'tampered_sig',
         },
-        body: JSON.stringify({ event: 'payment.captured' }),
+        body: JSON.stringify({ type: 'PAYMENT_SUCCESS_WEBHOOK' }),
       });
       assert.equal(webhookRes.status, 401);
       assert.equal(
@@ -705,31 +706,40 @@ describe('Enterprise Security Hardening Verification Suite', () => {
 
   it('8. Protects payment verification, webhooks (signature & replay), refund balances, and concurrent locks', async () => {
     assert.equal(
-      timingSafeHmacVerify('order_1|pay_1', 'deadbeef', 'rzp_secret_123'),
+      verifyCashfreeWebhookSignature({
+        rawBody: '{"type":"PAYMENT_SUCCESS_WEBHOOK"}',
+        timestamp: '1764583200',
+        signature: 'deadbeef',
+        secret: 'cf_secret_123',
+      }),
       false
     );
     assert.equal(
       isVerifiedCapturedOnlinePayment({
         verified: true,
         captured: false,
-        gatewayStatus: 'authorized',
+        gatewayStatus: 'PENDING',
         paymentStatus: 'Pending',
       }),
       false
     );
 
-    process.env.RAZORPAY_WEBHOOK_SECRET = 'whsec_prod_test_123';
+    process.env.CASHFREE_WEBHOOK_SECRET = 'cf_whsec_prod_test_123';
     const whApp = express();
     whApp.post(
-      '/api/webhooks/razorpay',
+      '/api/webhooks/cashfree',
       express.raw({ type: 'application/json' }),
-      razorpayWebhookHandler
+      cashfreeWebhookHandler
     );
     await withExpressServer(whApp, async (baseUrl) => {
-      const badSigRes = await fetch(`${baseUrl}/api/webhooks/razorpay`, {
+      const badSigRes = await fetch(`${baseUrl}/api/webhooks/cashfree`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': 'invalid' },
-        body: JSON.stringify({ event: 'payment.captured' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'x-webhook-timestamp': '1764583200',
+          'x-webhook-signature': 'invalid',
+        },
+        body: JSON.stringify({ type: 'PAYMENT_SUCCESS_WEBHOOK' }),
       });
       assert.equal(badSigRes.status, 401);
     });
@@ -738,9 +748,11 @@ describe('Enterprise Security Hardening Verification Suite', () => {
     const paymentRow: WebhookPaymentRecord = {
       id: 'pay_1',
       orderId: 'BJ-2026-9999',
-      razorpayOrderId: 'order_rzp_1',
-      razorpayPaymentId: 'pay_rzp_1',
-      gatewayStatus: 'captured',
+      paymentGateway: 'cashfree',
+      cashfreeOrderId: 'cf_order_1',
+      cfOrderId: '100999',
+      cashfreePaymentId: '50112233',
+      gatewayStatus: 'SUCCESS',
       paymentMethod: 'Online Payment',
       paymentStatus: 'Paid',
       paymentChannel: 'upi',
@@ -751,7 +763,7 @@ describe('Enterprise Security Hardening Verification Suite', () => {
       refundedAmountPaise: 0,
       lastRefundId: null,
       lastWebhookEventId: null,
-      lastEventCreatedAt: 1000,
+      lastEventCreatedAt: Math.floor(Date.parse('2026-11-29T00:00:00.000Z') / 1000),
       verifiedAt: '2026-11-29T00:00:00.000Z',
       createdAt: '2026-11-29T00:00:00.000Z',
       updatedAt: '2026-11-29T00:00:00.000Z',
@@ -775,13 +787,19 @@ describe('Enterprise Security Hardening Verification Suite', () => {
       async restoreOrderInventory() {},
     };
 
-    const firstRefund = await processRazorpayWebhook(whStore, {
+    const firstRefund = await processCashfreeWebhook(whStore, {
       eventIdHeader: 'evt_refund_1',
       payload: {
-        event: 'refund.processed',
-        created_at: 2000,
-        payload: {
-          refund: { entity: { id: 'rfnd_1', payment_id: 'pay_rzp_1', amount: 20000 } },
+        type: 'REFUND_STATUS_WEBHOOK',
+        event_time: '2026-11-29T00:10:00.000Z',
+        data: {
+          refund: {
+            refund_id: 'bj_rfnd_1',
+            cf_payment_id: '50112233',
+            order_id: 'cf_order_1',
+            refund_amount: 200,
+            refund_status: 'SUCCESS',
+          },
         },
       },
     });
@@ -789,13 +807,19 @@ describe('Enterprise Security Hardening Verification Suite', () => {
     assert.equal(paymentRow.refundedAmountPaise, 20000);
     assert.equal(paymentRow.paymentStatus, 'Partially Refunded');
 
-    const replayRefund = await processRazorpayWebhook(whStore, {
+    const replayRefund = await processCashfreeWebhook(whStore, {
       eventIdHeader: 'evt_refund_1',
       payload: {
-        event: 'refund.processed',
-        created_at: 2000,
-        payload: {
-          refund: { entity: { id: 'rfnd_1', payment_id: 'pay_rzp_1', amount: 20000 } },
+        type: 'REFUND_STATUS_WEBHOOK',
+        event_time: '2026-11-29T00:10:00.000Z',
+        data: {
+          refund: {
+            refund_id: 'bj_rfnd_1',
+            cf_payment_id: '50112233',
+            order_id: 'cf_order_1',
+            refund_amount: 200,
+            refund_status: 'SUCCESS',
+          },
         },
       },
     });
@@ -841,9 +865,10 @@ describe('Enterprise Security Hardening Verification Suite', () => {
               return {
                 id: 'pay_x',
                 orderId: 'BJ-1',
-                razorpayOrderId: 'ord_x',
-                razorpayPaymentId: null,
-                gatewayStatus: 'authorized',
+                paymentGateway: 'cashfree',
+                cashfreeOrderId: 'cf_ord_x',
+                cashfreePaymentId: null,
+                gatewayStatus: 'PENDING',
                 paymentStatus: 'Pending',
                 amountPaise: 10000,
                 refundedAmountPaise: 0,
@@ -865,7 +890,7 @@ describe('Enterprise Security Hardening Verification Suite', () => {
             isProduction: true,
           }
         ),
-      { code: 'PAYMENT_AUTHORIZED_AWAITING_CAPTURE' }
+      { code: 'PAYMENT_PENDING_CONFIRMATION' }
     );
     assert.equal(gatewayCalled, false);
   });

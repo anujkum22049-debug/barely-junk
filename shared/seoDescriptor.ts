@@ -476,7 +476,7 @@ export function buildCorePageSeoDescriptor(params: {
     > = {
       'privacy-policy': {
         name: 'Privacy Policy',
-        desc: `Read the ${storeName} Privacy Policy covering account, order, Razorpay payment security, and cookie practices.`,
+        desc: `Read the ${storeName} Privacy Policy covering account, order, Cashfree payment security, and cookie practices.`,
       },
       terms: {
         name: 'Terms & Conditions',
@@ -484,7 +484,7 @@ export function buildCorePageSeoDescriptor(params: {
       },
       'refund-policy': {
         name: 'Refund & Cancellation Policy',
-        desc: `Learn how ${storeName} handles order cancellations prior to dispatch and Razorpay refund timelines.`,
+        desc: `Learn how ${storeName} handles order cancellations prior to dispatch and Cashfree refund timelines.`,
       },
       'shipping-policy': {
         name: 'Shipping & Delivery Policy',

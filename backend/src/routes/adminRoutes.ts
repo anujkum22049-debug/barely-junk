@@ -34,9 +34,8 @@ import type {
 } from '../db/collections.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import {
-  getRazorpayServerConfig,
-  isProductionEnv,
-  razorpayApiRequest,
+  cashfreeApiRequest,
+  getCashfreeServerConfig,
 } from '../services/config.ts';
 import {
   buildOrderCancelledEmail,
@@ -775,8 +774,11 @@ export interface CancelOrderStore {
   getPayment(orderId: string): Promise<{
     id: string;
     orderId: string;
-    razorpayOrderId: string | null;
-    razorpayPaymentId: string | null;
+    paymentGateway?: string;
+    cashfreeOrderId?: string | null;
+    cashfreePaymentId?: string | null;
+    razorpayOrderId?: string | null;
+    razorpayPaymentId?: string | null;
     gatewayStatus: string | null;
     paymentStatus: string;
     amountPaise: number;
@@ -784,7 +786,8 @@ export interface CancelOrderStore {
     isTestPayment?: boolean;
   } | null>;
   issueGatewayRefund(params: {
-    razorpayPaymentId: string;
+    cashfreeOrderId: string;
+    cashfreePaymentId: string;
     amountPaise: number;
     reason: string;
   }): Promise<{ refundId: string }>;
@@ -800,8 +803,8 @@ export interface CancelOrderStore {
       refundStatus: string;
       refundType: string;
       expectedPriorRefundedPaise: number;
-      razorpayOrderId: string | null;
-      razorpayPaymentId: string | null;
+      cashfreeOrderId: string | null;
+      cashfreePaymentId: string | null;
     };
   }): Promise<{ restoredUnits: number; inventoryTransition: string }>;
 }
@@ -813,7 +816,7 @@ export async function cancelAdminOrderWithGuard(
     reason: string;
     refundRemaining: boolean;
     liveGatewayConfigured: boolean;
-    isProduction: boolean;
+    isProduction?: boolean;
     allowedStatuses?: OrderStatus[];
     nowIso?: string;
   }
@@ -852,12 +855,12 @@ export async function cancelAdminOrderWithGuard(
   const payment = await store.getPayment(input.orderId);
   if (
     order.paymentMethod === 'Online Payment' &&
-    payment?.gatewayStatus === 'authorized' &&
+    (payment?.gatewayStatus === 'PENDING' || payment?.gatewayStatus === 'authorized') &&
     order.paymentStatus === 'Pending'
   ) {
     throw new InvalidOrderCancelError(
-      'PAYMENT_AUTHORIZED_AWAITING_CAPTURE',
-      'Payment is currently authorized and awaiting Razorpay capture webhook before it can be cancelled or refunded.'
+      'PAYMENT_PENDING_CONFIRMATION',
+      'Payment is currently awaiting Cashfree confirmation before it can be cancelled or refunded.'
     );
   }
 
@@ -870,8 +873,8 @@ export async function cancelAdminOrderWithGuard(
         refundStatus: string;
         refundType: string;
         expectedPriorRefundedPaise: number;
-        razorpayOrderId: string | null;
-        razorpayPaymentId: string | null;
+        cashfreeOrderId: string | null;
+        cashfreePaymentId: string | null;
       }
     | undefined;
 
@@ -889,28 +892,37 @@ export async function cancelAdminOrderWithGuard(
   ) {
     const remainingPaise = Math.max(0, payment.amountPaise - payment.refundedAmountPaise);
     if (remainingPaise > 0) {
-      let refundId: string;
-      if (input.liveGatewayConfigured && payment.razorpayPaymentId) {
-        const res = await store.issueGatewayRefund({
-          razorpayPaymentId: payment.razorpayPaymentId,
-          amountPaise: remainingPaise,
-          reason: input.reason,
-        });
-        refundId = res.refundId;
-      } else if (input.isProduction) {
-        if (!input.liveGatewayConfigured) {
-          throw new InvalidOrderCancelError(
-            'RAZORPAY_NOT_CONFIGURED',
-            'Razorpay credentials are required in production to refund captured online payments on cancellation.'
-          );
-        }
+      if (!input.liveGatewayConfigured) {
         throw new InvalidOrderCancelError(
-          'MISSING_RAZORPAY_PAYMENT_ID',
-          'Cannot issue production refund because Razorpay payment ID is missing on this payment record.'
+          'CASHFREE_NOT_CONFIGURED',
+          'Cashfree Production credentials are required to refund captured online payments on cancellation.'
         );
-      } else {
-        refundId = `rfnd_local_${crypto.randomBytes(6).toString('hex')}`;
       }
+
+      if (
+        payment.paymentGateway === 'razorpay' ||
+        (payment.razorpayPaymentId && !payment.cashfreeOrderId)
+      ) {
+        throw new InvalidOrderCancelError(
+          'HISTORICAL_GATEWAY_UNSUPPORTED',
+          'This historical order was processed via legacy Razorpay before migration to Cashfree. Please issue any refund manually via the legacy gateway dashboard.'
+        );
+      }
+
+      if (!payment.cashfreeOrderId || !payment.cashfreePaymentId) {
+        throw new InvalidOrderCancelError(
+          'MISSING_CASHFREE_PAYMENT_ID',
+          'Cannot issue production refund because Cashfree order or payment ID is missing on this payment record.'
+        );
+      }
+
+      const res = await store.issueGatewayRefund({
+        cashfreeOrderId: payment.cashfreeOrderId,
+        cashfreePaymentId: payment.cashfreePaymentId,
+        amountPaise: remainingPaise,
+        reason: input.reason,
+      });
+      const refundId = res.refundId;
 
       const nextTotal = payment.refundedAmountPaise + remainingPaise;
       const derived = deriveRefundState(payment.amountPaise, nextTotal);
@@ -922,8 +934,8 @@ export async function cancelAdminOrderWithGuard(
         refundStatus: derived.refundStatus,
         refundType: derived.refundType,
         expectedPriorRefundedPaise: payment.refundedAmountPaise,
-        razorpayOrderId: payment.razorpayOrderId,
-        razorpayPaymentId: payment.razorpayPaymentId,
+        cashfreeOrderId: payment.cashfreeOrderId ?? null,
+        cashfreePaymentId: payment.cashfreePaymentId ?? null,
       };
     }
   }
@@ -944,12 +956,16 @@ export async function cancelAdminOrderWithGuard(
 
 export async function resolveRefundGatewayExecution(input: {
   liveGatewayConfigured: boolean;
-  isProduction: boolean;
-  razorpayPaymentId: string | null | undefined;
+  isProduction?: boolean;
+  paymentGateway?: string;
+  cashfreeOrderId: string | null | undefined;
+  cashfreePaymentId: string | null | undefined;
+  razorpayPaymentId?: string | null | undefined;
   amountPaise: number;
   reason?: string;
   issueGatewayRefund: (params: {
-    razorpayPaymentId: string;
+    cashfreeOrderId: string;
+    cashfreePaymentId: string;
     amountPaise: number;
     reason?: string;
   }) => Promise<{ refundId: string }>;
@@ -957,47 +973,55 @@ export async function resolveRefundGatewayExecution(input: {
   | { ok: true; refundId: string }
   | { ok: false; status: number; code: string; message: string }
 > {
-  if (input.liveGatewayConfigured && input.razorpayPaymentId) {
-    try {
-      const rzpRefund = await input.issueGatewayRefund({
-        razorpayPaymentId: input.razorpayPaymentId,
-        amountPaise: input.amountPaise,
-        reason: input.reason,
-      });
-      return { ok: true, refundId: rzpRefund.refundId };
-    } catch (err) {
-      return {
-        ok: false,
-        status: 502,
-        code: 'RAZORPAY_REFUND_FAILED',
-        message:
-          err instanceof Error ? err.message : 'Unable to process Razorpay refund.',
-      };
-    }
-  }
-
-  if (input.isProduction) {
-    if (!input.liveGatewayConfigured) {
-      return {
-        ok: false,
-        status: 503,
-        code: 'RAZORPAY_NOT_CONFIGURED',
-        message: 'Razorpay credentials required to process live refunds.',
-      };
-    }
+  if (!input.liveGatewayConfigured) {
     return {
       ok: false,
-      status: 409,
-      code: 'MISSING_RAZORPAY_PAYMENT_ID',
-      message:
-        'Cannot issue production refund because Razorpay payment ID is missing on this payment record.',
+      status: 503,
+      code: 'CASHFREE_NOT_CONFIGURED',
+      message: 'Cashfree Production credentials are required to process live refunds.',
     };
   }
 
-  return {
-    ok: true,
-    refundId: `rfnd_local_${crypto.randomBytes(6).toString('hex')}`,
-  };
+  if (
+    input.paymentGateway === 'razorpay' ||
+    (input.razorpayPaymentId && !input.cashfreeOrderId)
+  ) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'HISTORICAL_GATEWAY_UNSUPPORTED',
+      message:
+        'Historical Razorpay orders cannot be refunded via Cashfree API. Process this refund in the legacy Razorpay dashboard.',
+    };
+  }
+
+  if (!input.cashfreeOrderId || !input.cashfreePaymentId) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'MISSING_CASHFREE_PAYMENT_ID',
+      message:
+        'Cannot issue production refund because Cashfree order or payment ID is missing on this payment record.',
+    };
+  }
+
+  try {
+    const cfRefund = await input.issueGatewayRefund({
+      cashfreeOrderId: input.cashfreeOrderId,
+      cashfreePaymentId: input.cashfreePaymentId,
+      amountPaise: input.amountPaise,
+      reason: input.reason,
+    });
+    return { ok: true, refundId: cfRefund.refundId };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      code: 'CASHFREE_REFUND_FAILED',
+      message:
+        err instanceof Error ? err.message : 'Unable to process Cashfree refund.',
+    };
+  }
 }
 
 export const adjustInventoryVariantSchema = z.object({
@@ -1429,6 +1453,9 @@ router.get('/orders', async (req, res, next) => {
             { id: regex },
             { 'user.name': regex },
             { 'user.email': regex },
+            { 'payment.cashfreeOrderId': regex },
+            { 'payment.cfOrderId': regex },
+            { 'payment.cashfreePaymentId': regex },
             { 'payment.razorpayOrderId': regex },
             { 'payment.razorpayPaymentId': regex },
           ],
@@ -1557,10 +1584,10 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
 
     const nextStatus = parsed.data.status;
 
-    if (existing.isTestOrder && isProductionEnv()) {
+    if (existing.isTestOrder) {
       res.status(409).json({
-        code: 'TEST_ORDER_NOT_FULFILLABLE_IN_PRODUCTION',
-        message: 'Development test orders cannot be fulfilled in production.',
+        code: 'TEST_ORDER_NOT_FULFILLABLE',
+        message: 'Historical test orders cannot be fulfilled.',
       });
       return;
     }
@@ -1746,7 +1773,7 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
     }
 
     const cols = await getCols();
-    const rzpConfig = getRazorpayServerConfig();
+    const cfConfig = getCashfreeServerConfig();
     const outcome = await cancelAdminOrderWithGuard(
       {
         async getOrder(id) {
@@ -1775,6 +1802,9 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
                 _id: 0,
                 id: 1,
                 orderId: 1,
+                paymentGateway: 1,
+                cashfreeOrderId: 1,
+                cashfreePaymentId: 1,
                 razorpayOrderId: 1,
                 razorpayPaymentId: 1,
                 gatewayStatus: 1,
@@ -1787,18 +1817,23 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
           );
           return row ?? null;
         },
-        async issueGatewayRefund({ razorpayPaymentId, amountPaise, reason }) {
-          const rzpRefund = await razorpayApiRequest<{ id: string }>(
-            `/payments/${encodeURIComponent(razorpayPaymentId)}/refund`,
-            {
-              method: 'POST',
-              body: {
-                amount: amountPaise,
-                notes: { reason, source: 'admin_order_cancel' },
-              },
-            }
-          );
-          return { refundId: rzpRefund.id };
+        async issueGatewayRefund({ cashfreeOrderId, amountPaise, reason }) {
+          const refundId = `cfref_${crypto.randomBytes(8).toString('hex')}`;
+          const cfRefund = await cashfreeApiRequest<{
+            cf_refund_id?: string | number;
+            refund_id?: string;
+          }>(`/orders/${encodeURIComponent(cashfreeOrderId)}/refunds`, {
+            method: 'POST',
+            idempotencyKey: refundId,
+            body: {
+              refund_amount: paiseToRupees(amountPaise),
+              refund_id: refundId,
+              refund_note: reason || 'Admin order cancellation refund',
+            },
+          });
+          return {
+            refundId: cfRefund.refund_id || String(cfRefund.cf_refund_id || refundId),
+          };
         },
         async applyCancellationTx({ orderId: targetOrderId, reason, nowIso, refund }) {
           return runMongoTransaction(async (session) => {
@@ -1857,8 +1892,8 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
                     id: `wh_${crypto.randomUUID()}`,
                     eventId: `refund_applied:${refund.refundId}`,
                     eventName: 'refund.admin_cancel_initiated',
-                    razorpayOrderId: refund.razorpayOrderId,
-                    razorpayPaymentId: refund.razorpayPaymentId,
+                    cashfreeOrderId: refund.cashfreeOrderId,
+                    cashfreePaymentId: refund.cashfreePaymentId,
                     eventCreatedAt: Math.floor(Date.now() / 1000),
                     processedAt: nowIso,
                   },
@@ -1961,8 +1996,8 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
         orderId,
         reason: parsed.data.reason,
         refundRemaining: parsed.data.refundRemaining,
-        liveGatewayConfigured: rzpConfig.liveConfigured,
-        isProduction: isProductionEnv(),
+        liveGatewayConfigured: cfConfig.liveConfigured,
+        isProduction: true,
       }
     );
 
@@ -2258,25 +2293,32 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
       return;
     }
 
-    const rzpConfig = getRazorpayServerConfig();
+    const cfConfig = getCashfreeServerConfig();
     const resolvedRefund = await resolveRefundGatewayExecution({
-      liveGatewayConfigured: rzpConfig.liveConfigured,
-      isProduction: isProductionEnv(),
+      liveGatewayConfigured: cfConfig.liveConfigured,
+      paymentGateway: paymentRow.paymentGateway,
+      cashfreeOrderId: paymentRow.cashfreeOrderId,
+      cashfreePaymentId: paymentRow.cashfreePaymentId,
       razorpayPaymentId: paymentRow.razorpayPaymentId,
       amountPaise: requestedPaise,
       reason: parsed.data.reason,
-      issueGatewayRefund: async ({ razorpayPaymentId, amountPaise, reason }) => {
-        const rzpRefund = await razorpayApiRequest<{ id: string }>(
-          `/payments/${encodeURIComponent(razorpayPaymentId)}/refund`,
-          {
-            method: 'POST',
-            body: {
-              amount: amountPaise,
-              notes: reason ? { reason } : undefined,
-            },
-          }
-        );
-        return { refundId: rzpRefund.id };
+      issueGatewayRefund: async ({ cashfreeOrderId, amountPaise, reason }) => {
+        const refundId = `cfref_${crypto.randomBytes(8).toString('hex')}`;
+        const cfRefund = await cashfreeApiRequest<{
+          cf_refund_id?: string | number;
+          refund_id?: string;
+        }>(`/orders/${encodeURIComponent(cashfreeOrderId)}/refunds`, {
+          method: 'POST',
+          idempotencyKey: refundId,
+          body: {
+            refund_amount: paiseToRupees(amountPaise),
+            refund_id: refundId,
+            refund_note: reason || 'Admin initiated refund',
+          },
+        });
+        return {
+          refundId: cfRefund.refund_id || String(cfRefund.cf_refund_id || refundId),
+        };
       },
     });
 
@@ -2330,8 +2372,8 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
             id: `wh_${crypto.randomUUID()}`,
             eventId: `refund_applied:${refundId}`,
             eventName: 'refund.admin_initiated',
-            razorpayOrderId: paymentRow.razorpayOrderId,
-            razorpayPaymentId: paymentRow.razorpayPaymentId,
+            cashfreeOrderId: paymentRow.cashfreeOrderId ?? null,
+            cashfreePaymentId: paymentRow.cashfreePaymentId ?? null,
             eventCreatedAt: Math.floor(Date.now() / 1000),
             processedAt: nowIso,
           },
@@ -3329,6 +3371,8 @@ router.get('/refunds', async (req, res, next) => {
             { id: regex },
             { 'user.name': regex },
             { 'user.email': regex },
+            { 'payment.cashfreeOrderId': regex },
+            { 'payment.cashfreePaymentId': regex },
             { 'payment.razorpayPaymentId': regex },
             { 'payment.lastRefundId': regex },
           ],
@@ -3751,11 +3795,11 @@ router.get('/audit-logs', async (_req, res, next) => {
 router.get('/settings', async (_req, res, next) => {
   try {
     const active = await getActiveStoreSettings();
-    const rzp = getRazorpayServerConfig();
+    const cf = getCashfreeServerConfig();
     res.json({
       settings: active.settings,
-      razorpayConfigured: rzp.liveConfigured,
-      razorpayMode: rzp.mode,
+      cashfreeConfigured: cf.liveConfigured,
+      cashfreeEnvironment: cf.environment,
     });
   } catch (err) {
     next(err);
@@ -3833,11 +3877,11 @@ router.patch('/settings', requireRecentAdminAuth, async (req: AuthRequest, res, 
       return row!;
     });
 
-    const rzp = getRazorpayServerConfig();
+    const cf = getCashfreeServerConfig();
     res.json({
       settings: serializeStoreSettingsRow(updatedRow).settings,
-      razorpayConfigured: rzp.liveConfigured,
-      razorpayMode: rzp.mode,
+      cashfreeConfigured: cf.liveConfigured,
+      cashfreeEnvironment: cf.environment,
     });
   } catch (err) {
     next(err);

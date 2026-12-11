@@ -9,7 +9,7 @@ import { createApp } from '../../server.ts';
 import { SESSION_COOKIE_NAME } from '../middleware/auth.ts';
 import { createAuthRouter, type AuthStore } from '../routes/authRoutes.ts';
 import { createOrderRouter } from '../routes/orderRoutes.ts';
-import { getRazorpayServerConfig, getSessionSecret } from '../services/config.ts';
+import { getCashfreeServerConfig, getSessionSecret } from '../services/config.ts';
 
 function signCookieValue(val: string, secret: string): string {
   const mac = crypto
@@ -29,9 +29,10 @@ const ORIGINAL_ENV = {
   ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS,
   MONGODB_URI: process.env.MONGODB_URI,
   SESSION_SECRET: process.env.SESSION_SECRET,
-  RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID,
-  RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET,
-  RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET,
+  CASHFREE_APP_ID: process.env.CASHFREE_APP_ID,
+  CASHFREE_SECRET_KEY: process.env.CASHFREE_SECRET_KEY,
+  CASHFREE_WEBHOOK_SECRET: process.env.CASHFREE_WEBHOOK_SECRET,
+  CASHFREE_ENV: process.env.CASHFREE_ENV,
   SMTP_HOST: process.env.SMTP_HOST,
   SMTP_USER: process.env.SMTP_USER,
   SMTP_PASS: process.env.SMTP_PASS,
@@ -94,7 +95,7 @@ function rawHttpGet(
 }
 
 describe('Official Production Launch Hardening & Deployment Config', () => {
-  it('enforces strong SESSION_SECRET and blocks test-checkout and OTP dev previews in production', async () => {
+  it('enforces strong SESSION_SECRET, removes test-checkout, and blocks OTP dev previews in production', async () => {
     process.env.NODE_ENV = 'production';
     delete process.env.SESSION_SECRET;
     assert.throws(() => getSessionSecret(), /SESSION_SECRET is missing or insecure/i);
@@ -226,9 +227,7 @@ describe('Official Production Launch Hardening & Deployment Config', () => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({}),
           });
-          assert.equal(res.status, 403);
-          const json = (await res.json()) as { code: string };
-          assert.equal(json.code, 'TEST_CHECKOUT_DISABLED_IN_PRODUCTION');
+          assert.equal(res.status, 404);
           resolve();
         } catch (err) {
           reject(err);
@@ -361,24 +360,28 @@ describe('Official Production Launch Hardening & Deployment Config', () => {
     });
   });
 
-  it('keeps Razorpay key mode detection separate from NODE_ENV=production without exposing secrets', () => {
+  it('enforces Cashfree Production environment only and rejects Sandbox mode without exposing secrets', () => {
     process.env.NODE_ENV = 'production';
-    process.env.RAZORPAY_KEY_ID = 'rzp_test_LaunchTest12345';
-    process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret_not_leaked';
+    process.env.CASHFREE_APP_ID = 'cf_prod_app_12345';
+    process.env.CASHFREE_SECRET_KEY = 'cf_prod_secret_not_leaked';
+    process.env.CASHFREE_ENV = 'sandbox';
 
-    const testCfg = getRazorpayServerConfig();
-    assert.equal(testCfg.liveConfigured, true);
-    assert.equal(testCfg.mode, 'test');
+    const sandboxCfg = getCashfreeServerConfig();
+    assert.equal(sandboxCfg.sandboxRejected, true);
+    assert.equal(sandboxCfg.liveConfigured, false);
+    assert.equal(sandboxCfg.environment, 'unconfigured');
 
-    process.env.RAZORPAY_KEY_ID = 'rzp_live_LaunchLive12345';
-    const liveCfg = getRazorpayServerConfig();
+    process.env.CASHFREE_ENV = 'production';
+    const liveCfg = getCashfreeServerConfig();
+    assert.equal(liveCfg.sandboxRejected, false);
     assert.equal(liveCfg.liveConfigured, true);
-    assert.equal(liveCfg.mode, 'live');
+    assert.equal(liveCfg.environment, 'production');
+    assert.equal(liveCfg.baseUrl, 'https://api.cashfree.com/pg');
 
-    delete process.env.RAZORPAY_KEY_ID;
-    const unconfiguredCfg = getRazorpayServerConfig();
+    delete process.env.CASHFREE_APP_ID;
+    const unconfiguredCfg = getCashfreeServerConfig();
     assert.equal(unconfiguredCfg.liveConfigured, false);
-    assert.equal(unconfiguredCfg.mode, 'unconfigured');
+    assert.equal(unconfiguredCfg.environment, 'unconfigured');
   });
 
   it('serves compiled frontend dist, sw.js, and manifest.webmanifest cleanly in NODE_ENV=production', async () => {
