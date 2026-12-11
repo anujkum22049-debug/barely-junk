@@ -248,6 +248,7 @@ export function createApp(options: CreateAppOptions = {}) {
             "'self'",
             "'unsafe-inline'",
             'https://sdk.cashfree.com',
+            'https://*.cashfree.com',
             'https://apis.google.com',
             'https://www.gstatic.com',
           ],
@@ -263,6 +264,7 @@ export function createApp(options: CreateAppOptions = {}) {
             'https://api.cashfree.com',
             'https://sdk.cashfree.com',
             'https://payments.cashfree.com',
+            'https://*.cashfree.com',
             'https://*.googleapis.com',
             'https://*.firebaseapp.com',
             'https://identitytoolkit.googleapis.com',
@@ -274,6 +276,7 @@ export function createApp(options: CreateAppOptions = {}) {
             'https://sdk.cashfree.com',
             'https://payments.cashfree.com',
             'https://api.cashfree.com',
+            'https://*.cashfree.com',
             'https://*.firebaseapp.com',
             'https://accounts.google.com',
           ],
@@ -283,6 +286,7 @@ export function createApp(options: CreateAppOptions = {}) {
             "'self'",
             'https://payments.cashfree.com',
             'https://api.cashfree.com',
+            'https://*.cashfree.com',
           ],
           frameAncestors: isProdRuntime
             ? ["'self'"]

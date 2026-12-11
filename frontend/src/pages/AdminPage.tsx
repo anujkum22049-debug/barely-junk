@@ -1235,7 +1235,11 @@ export const AdminPage: React.FC = () => {
           ? `Archived ${updated.shortName} (hidden from storefront)`
           : patch.isActive === true
             ? `Restored ${updated.shortName} to storefront`
-            : `Updated ${updated.shortName}`
+            : patch.inStock === false
+              ? `Marked ${updated.shortName} Out of Stock on storefront`
+              : patch.inStock === true
+                ? `Marked ${updated.shortName} In Stock`
+                : `Updated ${updated.shortName}`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to update product.');
@@ -2631,10 +2635,10 @@ export const AdminPage: React.FC = () => {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="font-display text-base font-bold text-[#1D3F1E]">
-                        Variant Inventory Control ({inventoryVariants.length} variants)
+                        Variant Inventory Control ({inventoryVariants.length} variants across {products.length} products)
                       </h2>
                       <p className="text-xs text-neutral-600 mt-0.5">
-                        Low-stock alert threshold is configured at {lowStockThreshold} units. Negative stock is blocked atomically.
+                        Each product has 3 pack sizes (50g, 100g, 200g). Low-stock alert threshold is configured at {lowStockThreshold} units. Negative stock is blocked atomically.
                       </p>
                     </div>
 
@@ -2749,6 +2753,11 @@ export const AdminPage: React.FC = () => {
                                   {!variant.productIsActive && (
                                     <span className="px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-600 text-[10px] font-semibold">
                                       Archived Product
+                                    </span>
+                                  )}
+                                  {!variant.productInStock && (
+                                    <span className="px-2 py-0.5 rounded-md bg-[#FDF5E4] border border-[#EED9AF] text-[#7A4F0B] text-[10px] font-semibold">
+                                      Product Paused (Out of Stock)
                                     </span>
                                   )}
                                 </div>
@@ -3700,6 +3709,20 @@ export const AdminPage: React.FC = () => {
                     const isBusy = busyProductId === product.id;
                     const inStock = product.inStock !== false;
                     const isActive = product.isActive !== false;
+                    const hasVariantStock = (['50g', '100g', '200g'] as const).some(
+                      (size) =>
+                        (product.variantAvailability?.[size] ?? true) &&
+                        (product.prices[size]?.price ?? 0) > 0 &&
+                        (product.variantStock?.[size] ?? 0) > 0
+                    );
+                    const totalVariantUnits = (['50g', '100g', '200g'] as const).reduce(
+                      (sum, size) =>
+                        (product.variantAvailability?.[size] ?? true)
+                          ? sum + Math.max(0, product.variantStock?.[size] ?? 0)
+                          : sum,
+                      0
+                    );
+                    const isManuallyPausedWithStock = !inStock && hasVariantStock;
                     const isEditingDetails =
                       editingProductId === product.id && editDetailsDraft !== null;
                     const isConfirmingDelete = confirmDeleteProductId === product.id;
@@ -3735,16 +3758,28 @@ export const AdminPage: React.FC = () => {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() =>
-                                void handleToggleProductField(product, { inStock: !inStock })
-                              }
+                              onClick={() => {
+                                if (!inStock && !hasVariantStock) {
+                                  showToast(
+                                    'All enabled pack sizes have 0 stock. Increase stock below and click Save Variants.'
+                                  );
+                                  return;
+                                }
+                                void handleToggleProductField(product, { inStock: !inStock });
+                              }}
                               className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                                 inStock
                                   ? 'bg-[#E3F2DF] text-[#1D3F1E] border-[#BADBB2]'
-                                  : 'bg-red-50 text-red-700 border-red-200'
+                                  : isManuallyPausedWithStock
+                                    ? 'bg-[#FDF5E4] text-[#7A4F0B] border-[#EED9AF]'
+                                    : 'bg-red-50 text-red-700 border-red-200'
                               }`}
                             >
-                              {inStock ? 'In Stock' : 'Out of Stock'}
+                              {inStock
+                                ? 'In Stock'
+                                : isManuallyPausedWithStock
+                                  ? 'Out of Stock (Paused)'
+                                  : 'Out of Stock (0 units)'}
                             </button>
 
                             <button
@@ -3786,6 +3821,24 @@ export const AdminPage: React.FC = () => {
                             </button>
                           </div>
                         </div>
+
+                        {isManuallyPausedWithStock && (
+                          <div className="rounded-xl bg-[#FDF5E4] border border-[#EED9AF] px-3.5 py-2.5 text-xs text-[#7A4F0B] flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              <strong>{totalVariantUnits} units</strong> are available in enabled pack sizes, but this product is manually paused as <strong>Out of Stock</strong> on the storefront.
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleToggleProductField(product, { inStock: true })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                            >
+                              Mark In Stock Now
+                            </button>
+                          </div>
+                        )}
 
                         {isConfirmingDelete && (
                           <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">

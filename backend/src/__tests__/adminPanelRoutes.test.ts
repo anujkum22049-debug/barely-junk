@@ -21,6 +21,7 @@ import {
   patchProductSchema,
   ProductNotFoundError,
   ProductReferencedInOrdersError,
+  shouldAutoRestoreProductInStock,
 } from '../routes/adminRoutes.ts';
 import { computeOrderPricingBreakdown } from '../routes/orderRoutes.ts';
 import {
@@ -987,5 +988,49 @@ describe('Phase 1 & Final Admin Panel — Route Authorization & DB Fail-Safe Bou
       const body = (await res.json()) as { code: string };
       assert.equal(body.code, 'FORBIDDEN');
     });
+  });
+
+  it('auto-restores product.inStock only when variant stock/availability is updated with sellable stock and no explicit inStock override', () => {
+    assert.equal(
+      shouldAutoRestoreProductInStock({
+        explicitInStock: undefined,
+        updatedVariantStockOrAvailability: true,
+        variants: [
+          { isAvailable: true, pricePaise: 5900, stockCount: 0 },
+          { isAvailable: true, pricePaise: 18500, stockCount: 100 },
+        ],
+      }),
+      true
+    );
+
+    assert.equal(
+      shouldAutoRestoreProductInStock({
+        explicitInStock: false,
+        updatedVariantStockOrAvailability: true,
+        variants: [{ isAvailable: true, pricePaise: 18500, stockCount: 100 }],
+      }),
+      false
+    );
+
+    assert.equal(
+      shouldAutoRestoreProductInStock({
+        explicitInStock: undefined,
+        updatedVariantStockOrAvailability: false,
+        variants: [{ isAvailable: true, pricePaise: 18500, stockCount: 100 }],
+      }),
+      false
+    );
+
+    assert.equal(
+      shouldAutoRestoreProductInStock({
+        explicitInStock: undefined,
+        updatedVariantStockOrAvailability: true,
+        variants: [
+          { isAvailable: true, pricePaise: 5900, stockCount: 0 },
+          { isAvailable: false, pricePaise: 18500, stockCount: 100 },
+        ],
+      }),
+      false
+    );
   });
 });

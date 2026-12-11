@@ -1052,6 +1052,18 @@ export interface InventoryAdjustStore {
   }): Promise<{ newStockCount: number } | null>;
 }
 
+export function shouldAutoRestoreProductInStock(input: {
+  explicitInStock?: boolean;
+  updatedVariantStockOrAvailability: boolean;
+  variants: Array<{ isAvailable: boolean; pricePaise: number; stockCount: number }>;
+}): boolean {
+  if (input.explicitInStock !== undefined) return false;
+  if (!input.updatedVariantStockOrAvailability) return false;
+  return input.variants.some(
+    (v) => Boolean(v.isAvailable) && v.pricePaise > 0 && v.stockCount > 0
+  );
+}
+
 export async function adjustInventoryVariantWithGuard(
   store: InventoryAdjustStore,
   input: {
@@ -2863,6 +2875,28 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
         }
       }
 
+      let finalProduct = prod!;
+      if (
+        shouldAutoRestoreProductInStock({
+          explicitInStock: data.inStock,
+          updatedVariantStockOrAvailability:
+            data.variantStock !== undefined || data.variantAvailability !== undefined,
+          variants: await cols.productVariants
+            .find({ productId }, { session, projection: { _id: 0 } })
+            .toArray(),
+        }) &&
+        !finalProduct.inStock
+      ) {
+        const restored = await cols.products.findOneAndUpdate(
+          { id: productId },
+          { $set: { inStock: true, updatedAt: nowIso } },
+          { session, returnDocument: 'after', projection: { _id: 0 } }
+        );
+        if (restored) {
+          finalProduct = restored;
+        }
+      }
+
       const auditAction =
         data.isActive === false && existing.isActive
           ? 'product.archived'
@@ -2880,7 +2914,7 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
         nowIso
       );
 
-      return prod!;
+      return finalProduct;
     });
 
     const variants = await cols.productVariants
@@ -3214,10 +3248,32 @@ router.patch('/inventory/:variantId', async (req: AuthRequest, res, next) => {
             const updated = await cols.productVariants.findOneAndUpdate(
               filter,
               updateDoc,
-              { session, returnDocument: 'after', projection: { _id: 0, stockCount: 1 } }
+              {
+                session,
+                returnDocument: 'after',
+                projection: { _id: 0, stockCount: 1, isAvailable: 1, pricePaise: 1 },
+              }
             );
 
             if (!updated) return null;
+
+            const restockedOrEnabled =
+              (mode === 'set' && quantity > 0) ||
+              (mode === 'adjust' && quantity > 0) ||
+              nextIsAvailable === true;
+
+            if (
+              restockedOrEnabled &&
+              updated.isAvailable &&
+              updated.pricePaise > 0 &&
+              updated.stockCount > 0
+            ) {
+              await cols.products.updateOne(
+                { id: productId, inStock: false },
+                { $set: { inStock: true, updatedAt: nowIso } },
+                { session }
+              );
+            }
 
             await recordAdminAudit(
               session,

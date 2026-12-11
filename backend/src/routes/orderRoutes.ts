@@ -1243,6 +1243,22 @@ router.post(
           const cfExisting = await cashfreeApiRequest<CashfreeOrderApiResponse>(
             `/orders/${encodeURIComponent(existingPayment.cashfreeOrderId)}`
           );
+          const cfStatus = (cfExisting.order_status ?? '').trim().toUpperCase();
+          if (cfStatus === 'PAID') {
+            res.status(409).json({
+              code: 'ORDER_ALREADY_PAID',
+              message: 'This payment was already completed. Refreshing order status.',
+            });
+            return;
+          }
+          if (cfStatus === 'EXPIRED' || cfStatus === 'TERMINATED') {
+            await createMongoExpiryStore().expireOrderTransaction(existingOrder.id, nowIso);
+            res.status(409).json({
+              code: 'PAYMENT_SESSION_EXPIRED',
+              message: 'Previous Cashfree payment session expired. Starting a fresh session.',
+            });
+            return;
+          }
           if (cfExisting.payment_session_id) {
             res.json({
               orderId: existingOrder.id,
@@ -1479,6 +1495,7 @@ router.post(
       let paymentSessionId: string;
 
       try {
+        const customerEmail = req.auth!.user.email?.trim();
         const cfOrder = await cashfreeApiRequest<CashfreeOrderApiResponse>('/orders', {
           method: 'POST',
           idempotencyKey: reserved.orderId,
@@ -1488,8 +1505,8 @@ router.post(
             order_currency: 'INR',
             customer_details: {
               customer_id: formatCashfreeCustomerId(userId),
-              customer_name: address.fullName,
-              customer_email: req.auth!.user.email,
+              customer_name: address.fullName.trim() || 'Barely Junk Customer',
+              ...(customerEmail ? { customer_email: customerEmail } : {}),
               customer_phone: formatCashfreePhone(address.phone),
             },
             order_meta: {
