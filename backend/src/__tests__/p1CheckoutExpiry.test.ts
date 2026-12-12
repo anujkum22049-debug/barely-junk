@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  CASHFREE_MAX_ORDER_EXPIRY_MS,
+  CASHFREE_MIN_ORDER_EXPIRY_MS,
   ONLINE_CHECKOUT_RESERVATION_TTL_MS,
   processCashfreeWebhook,
   releaseExpiredOnlineCheckouts,
+  resolveCashfreeOrderExpiryIso,
   waitForActiveOnlineCheckoutExpirySweep,
   type OnlineCheckoutExpiryStore,
   type WebhookPaymentRecord,
@@ -499,5 +502,27 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
   it('drains waitForActiveOnlineCheckoutExpirySweep gracefully when idle', async () => {
     await waitForActiveOnlineCheckoutExpirySweep(250);
     assert.ok(true);
+  });
+
+  it('enforces Cashfree order_expiry_time strictly above 15 min and below 30 days', () => {
+    const nowMs = Date.parse('2026-12-12T10:00:00.000Z');
+    const fifteenMinIso = new Date(nowMs + 15 * 60 * 1000).toISOString();
+    const fiveMinIso = new Date(nowMs + 5 * 60 * 1000).toISOString();
+    const thirtyMinIso = new Date(nowMs + 30 * 60 * 1000).toISOString();
+    const fortyDaysIso = new Date(nowMs + 40 * 24 * 60 * 60 * 1000).toISOString();
+
+    assert.equal(
+      resolveCashfreeOrderExpiryIso(fifteenMinIso, nowMs),
+      new Date(nowMs + CASHFREE_MIN_ORDER_EXPIRY_MS).toISOString()
+    );
+    assert.equal(
+      resolveCashfreeOrderExpiryIso(fiveMinIso, nowMs),
+      new Date(nowMs + CASHFREE_MIN_ORDER_EXPIRY_MS).toISOString()
+    );
+    assert.equal(resolveCashfreeOrderExpiryIso(thirtyMinIso, nowMs), thirtyMinIso);
+    assert.equal(
+      resolveCashfreeOrderExpiryIso(fortyDaysIso, nowMs),
+      new Date(nowMs + CASHFREE_MAX_ORDER_EXPIRY_MS).toISOString()
+    );
   });
 });

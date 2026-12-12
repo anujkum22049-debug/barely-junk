@@ -553,7 +553,9 @@ export const CheckoutPage: React.FC = () => {
       if (controller.signal.aborted) return;
       if (
         err instanceof ApiError &&
-        (err.code === 'PAYMENT_SESSION_EXPIRED' || err.code === 'ORDER_ALREADY_PAID')
+        (err.code === 'PAYMENT_SESSION_EXPIRED' ||
+          err.code === 'ORDER_ALREADY_PAID' ||
+          err.code === 'CASHFREE_ORDER_FAILED')
       ) {
         setIdempotencyKey(createIdempotencyKey());
       }

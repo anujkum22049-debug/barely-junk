@@ -62,6 +62,21 @@ export interface OrderRouterDeps {
 
 export const ONLINE_CHECKOUT_RESERVATION_TTL_MS = 15 * 60 * 1000;
 export const EXPIRY_SWEEP_COOLDOWN_MS = 30 * 1000;
+export const CASHFREE_MIN_ORDER_EXPIRY_MS = 16 * 60 * 1000;
+export const CASHFREE_MAX_ORDER_EXPIRY_MS = 29 * 24 * 60 * 60 * 1000;
+
+export function resolveCashfreeOrderExpiryIso(
+  reservationExpiresAtIso: string,
+  referenceNowMs: number = Date.now()
+): string {
+  const minMs = referenceNowMs + CASHFREE_MIN_ORDER_EXPIRY_MS;
+  const maxMs = referenceNowMs + CASHFREE_MAX_ORDER_EXPIRY_MS;
+  const requestedMs = Date.parse(reservationExpiresAtIso);
+  const boundedMs = Number.isFinite(requestedMs)
+    ? Math.min(maxMs, Math.max(minMs, requestedMs))
+    : minMs;
+  return new Date(boundedMs).toISOString();
+}
 
 const checkoutLimiter = createDbRateLimitMiddleware({
   prefix: 'checkout_create_order',
@@ -1623,7 +1638,7 @@ router.post(
                 ? { notify_url: `${returnOrigin}/api/webhooks/cashfree` }
                 : {}),
             },
-            order_expiry_time: reservationExpiresAt,
+            order_expiry_time: resolveCashfreeOrderExpiryIso(reservationExpiresAt),
             order_note: `Barely Junk Order ${reserved.orderId}`,
           },
         });
