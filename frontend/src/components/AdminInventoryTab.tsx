@@ -1,16 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
-  CheckCircle2,
   History,
   Layers,
-  PackageCheck,
-  PackageX,
-  Plus,
   Search,
-  SlidersHorizontal,
 } from 'lucide-react';
 import {
   adjustAdminInventoryVariant,
@@ -21,15 +15,15 @@ import {
   AdminStockHistoryItem,
   StockHistoryActionType,
 } from '../types';
-import { resolveCatalogImage } from '../utils/catalog';
 import { comparePackSizes } from '../../../shared/packSize.ts';
-import { ProductImage } from './ProductImage';
 
 interface AdminInventoryTabProps {
   variants: AdminInventoryVariantItem[];
   lowStockThreshold: number;
   stockHistory: AdminStockHistoryItem[];
-  onVariantsChange: (updater: (prev: AdminInventoryVariantItem[]) => AdminInventoryVariantItem[]) => void;
+  onVariantsChange: (
+    updater: (prev: AdminInventoryVariantItem[]) => AdminInventoryVariantItem[]
+  ) => void;
   onThresholdChange: (nextThreshold: number) => void;
   onInventoryMutated: () => void;
   showToast: (msg: string) => void;
@@ -37,11 +31,10 @@ interface AdminInventoryTabProps {
 
 type InventoryFilter = 'All' | 'InStock' | 'LowStock' | 'OutOfStock';
 type InventorySubTab = 'stock' | 'history';
-type VariantActionMode = 'add' | 'remove' | 'set';
 
 interface VariantControlDraft {
-  mode: VariantActionMode;
-  amount: string;
+  addAmount: string;
+  removeAmount: string;
   reason: string;
 }
 
@@ -94,7 +87,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
   const [thresholdInput, setThresholdInput] = useState(String(lowStockThreshold));
   const [savingThreshold, setSavingThreshold] = useState(false);
 
-  // Per-variant draft controls
+  // Per-variant draft controls (Add, Remove, Reason)
   const [drafts, setDrafts] = useState<Record<string, VariantControlDraft>>({});
   const [busyVariantId, setBusyVariantId] = useState<string | null>(null);
 
@@ -108,14 +101,19 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
     setThresholdInput(String(lowStockThreshold));
   }, [lowStockThreshold]);
 
-  // Stock Overview Metrics
+  // Stock Overview Metrics (calculated dynamically from live variant stock counts)
   const overviewStats = useMemo(() => {
     let inStock = 0;
     let lowStock = 0;
     let outOfStock = 0;
+    const categorySet = new Set<string>();
+    const subcategorySet = new Set<string>();
 
     for (const v of variants) {
-      if (v.stockCount <= 0) {
+      if (v.category.trim()) categorySet.add(v.category.trim().toLowerCase());
+      if (v.subcategory?.trim()) subcategorySet.add(v.subcategory.trim().toLowerCase());
+
+      if (v.stockCount <= 0 || !v.isAvailable) {
         outOfStock += 1;
       } else if (v.stockCount <= lowStockThreshold) {
         lowStock += 1;
@@ -125,7 +123,9 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
     }
 
     return {
-      totalVariants: variants.length,
+      totalItems: variants.length,
+      categoryCount: categorySet.size,
+      subcategoryCount: subcategorySet.size,
       inStock,
       lowStock,
       outOfStock,
@@ -140,14 +140,13 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
   const filteredVariants = useMemo(() => {
     const query = search.trim().toLowerCase();
     return variants.filter((item) => {
-      if (filter === 'InStock' && item.stockCount <= lowStockThreshold) return false;
-      if (
-        filter === 'LowStock' &&
-        (item.stockCount <= 0 || item.stockCount > lowStockThreshold)
-      ) {
-        return false;
-      }
-      if (filter === 'OutOfStock' && item.stockCount > 0) return false;
+      const isOut = item.stockCount <= 0 || !item.isAvailable;
+      const isLow = !isOut && item.stockCount <= lowStockThreshold;
+      const isGoodInStock = !isOut && !isLow;
+
+      if (filter === 'InStock' && !isGoodInStock) return false;
+      if (filter === 'LowStock' && !isLow) return false;
+      if (filter === 'OutOfStock' && !isOut) return false;
       if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
       if (!query) return true;
       return (
@@ -160,7 +159,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
     });
   }, [categoryFilter, filter, lowStockThreshold, search, variants]);
 
-  // Group filtered variants cleanly under parent Products
+  // Group pack-size variants cleanly under parent Products (Makhana (Peri Peri), Chips (Salty), ...)
   const groupedProducts = useMemo(() => {
     const map = new Map<
       string,
@@ -221,25 +220,21 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
     });
   }, [historyActionFilter, historySearch, stockHistory]);
 
-  const getDraft = (variant: AdminInventoryVariantItem): VariantControlDraft => {
+  const getDraft = (variantId: string): VariantControlDraft => {
     return (
-      drafts[variant.variantId] ?? {
-        mode: 'add',
-        amount: '',
+      drafts[variantId] ?? {
+        addAmount: '',
+        removeAmount: '',
         reason: '',
       }
     );
   };
 
-  const setDraft = (
-    variantId: string,
-    patch: Partial<VariantControlDraft>,
-    fallbackVariant: AdminInventoryVariantItem
-  ) => {
+  const updateDraft = (variantId: string, patch: Partial<VariantControlDraft>) => {
     setDrafts((prev) => {
       const current = prev[variantId] ?? {
-        mode: 'add' as VariantActionMode,
-        amount: '',
+        addAmount: '',
+        removeAmount: '',
         reason: '',
       };
       return {
@@ -247,9 +242,6 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
         [variantId]: {
           ...current,
           ...patch,
-          ...(patch.mode === 'set' && patch.amount === undefined
-            ? { amount: String(fallbackVariant.stockCount) }
-            : {}),
         },
       };
     });
@@ -267,7 +259,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
       const res = await updateAdminInventoryThreshold(num);
       onThresholdChange(res.lowStockThreshold);
       onInventoryMutated();
-      showToast(`Low stock alert limit updated to ${res.lowStockThreshold} units`);
+      showToast(`Low stock limit set to ${res.lowStockThreshold}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to save low stock limit.');
     } finally {
@@ -276,39 +268,45 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
   };
 
   const handleApplyStockChange = async (variant: AdminInventoryVariantItem) => {
-    const draft = getDraft(variant);
-    const parsedNum = Math.floor(Number(draft.amount));
+    const draft = getDraft(variant.variantId);
+    const addQty = draft.addAmount.trim() ? Math.floor(Number(draft.addAmount)) : 0;
+    const removeQty = draft.removeAmount.trim() ? Math.floor(Number(draft.removeAmount)) : 0;
 
-    if (!Number.isFinite(parsedNum)) {
-      showToast('Enter a valid whole number.');
+    if (addQty > 0 && removeQty > 0) {
+      showToast('Enter either an Add quantity or a Remove quantity.');
       return;
     }
 
-    if ((draft.mode === 'add' || draft.mode === 'remove') && parsedNum <= 0) {
-      showToast('Enter a quantity greater than 0.');
+    if (addQty <= 0 && removeQty <= 0) {
+      showToast('Enter a quantity to Add or Remove first.');
       return;
     }
 
-    if (draft.mode === 'set' && parsedNum < 0) {
-      showToast('Stock quantity cannot be negative.');
+    if (addQty > 0 && !Number.isFinite(addQty)) {
+      showToast('Enter a valid whole number to add.');
       return;
     }
 
-    if (draft.mode === 'remove' && variant.stockCount - parsedNum < 0) {
-      showToast(
-        `Cannot remove ${parsedNum} units; only ${variant.stockCount} currently in stock.`
-      );
-      return;
+    if (removeQty > 0) {
+      if (!Number.isFinite(removeQty)) {
+        showToast('Enter a valid whole number to remove.');
+        return;
+      }
+      if (variant.stockCount - removeQty < 0) {
+        showToast(
+          `Cannot remove ${removeQty} units; only ${variant.stockCount} currently in stock.`
+        );
+        return;
+      }
     }
 
-    const backendMode = draft.mode === 'set' ? 'set' : 'adjust';
-    const backendQty = draft.mode === 'remove' ? -parsedNum : parsedNum;
+    const delta = addQty > 0 ? addQty : -removeQty;
 
     setBusyVariantId(variant.variantId);
     try {
       const res = await adjustAdminInventoryVariant(variant.variantId, {
-        mode: backendMode,
-        quantity: backendQty,
+        mode: 'adjust',
+        quantity: delta,
         reason: draft.reason.trim() || undefined,
       });
 
@@ -318,14 +316,14 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
       setDrafts((prev) => ({
         ...prev,
         [variant.variantId]: {
-          mode: draft.mode,
-          amount: draft.mode === 'set' ? String(res.variant.stockCount) : '',
+          addAmount: '',
+          removeAmount: '',
           reason: '',
         },
       }));
       onInventoryMutated();
       showToast(
-        `${variant.shortName} (${variant.packSize}): ${res.adjustment.previousStock} → ${res.adjustment.newStockCount}`
+        `${variant.productName} (${variant.packSize}): ${res.adjustment.previousStock} → ${res.adjustment.newStockCount}`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to update stock.');
@@ -334,51 +332,33 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
     }
   };
 
-  const handleQuickAddStock = async (
+  const handleSetAvailability = async (
     variant: AdminInventoryVariantItem,
-    addUnits: number
+    nextAvailable: boolean
   ) => {
-    setBusyVariantId(variant.variantId);
-    try {
-      const res = await adjustAdminInventoryVariant(variant.variantId, {
-        mode: 'adjust',
-        quantity: addUnits,
-        reason: `Quick add +${addUnits}`,
-      });
-      onVariantsChange((prev) =>
-        prev.map((v) => (v.variantId === variant.variantId ? res.variant : v))
-      );
-      onInventoryMutated();
-      showToast(
-        `Quick added +${addUnits} to ${variant.shortName} (${variant.packSize}): now ${res.adjustment.newStockCount}`
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to quick-add stock.');
-    } finally {
-      setBusyVariantId(null);
+    if (variant.isAvailable === nextAvailable) return;
+    if (nextAvailable && variant.stockCount <= 0) {
+      showToast('Stock quantity is 0. Add stock quantity first so customers can buy this pack.');
     }
-  };
 
-  const handleToggleAvailability = async (variant: AdminInventoryVariantItem) => {
-    const nextAvail = !variant.isAvailable;
     setBusyVariantId(variant.variantId);
     try {
       const res = await adjustAdminInventoryVariant(variant.variantId, {
         mode: 'availability',
-        isAvailable: nextAvail,
-        reason: nextAvail ? 'Marked Available' : 'Marked Unavailable',
+        isAvailable: nextAvailable,
+        reason: nextAvailable ? 'Marked In Stock' : 'Marked Out of Stock',
       });
       onVariantsChange((prev) =>
         prev.map((v) => (v.variantId === variant.variantId ? res.variant : v))
       );
       onInventoryMutated();
       showToast(
-        `${variant.shortName} (${variant.packSize}) marked ${
-          nextAvail ? 'Available' : 'Unavailable'
+        `${variant.productName} (${variant.packSize}) marked ${
+          nextAvailable ? 'In Stock' : 'Out of Stock'
         }`
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to toggle availability.');
+      showToast(err instanceof Error ? err.message : 'Unable to update status.');
     } finally {
       setBusyVariantId(null);
     }
@@ -386,7 +366,51 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* A. STOCK OVERVIEW SUMMARY CARDS */}
+      {/* Page Title + Compact Search / Stock History Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-display text-lg font-bold text-[#1D3F1E]">Inventory</h2>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {subTab === 'stock' && (
+            <div className="relative w-48 sm:w-56">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search item..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
+              />
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSubTab(subTab === 'stock' ? 'history' : 'stock')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+              subTab === 'history'
+                ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
+                : 'bg-white border-[#EAE5D9] text-[#1D3F1E] hover:border-[#3a6b35]'
+            }`}
+          >
+            {subTab === 'history' ? (
+              <>
+                <Layers className="w-3.5 h-3.5" />
+                <span>Back to Inventory</span>
+              </>
+            ) : (
+              <>
+                <History className="w-3.5 h-3.5" />
+                <span>Stock History ({stockHistory.length})</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* =================================================================== */}
+      {/* TOP 4 SUMMARY CARDS (Matches Sketch: Total Items, Low, Out, In)     */}
+      {/* =================================================================== */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
@@ -396,41 +420,16 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
           }}
           className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
             subTab === 'stock' && filter === 'All'
-              ? 'border-[#3a6b35] ring-1 ring-[#3a6b35]/30'
+              ? 'border-[#3a6b35] ring-1 ring-[#3a6b35]/25'
               : 'border-[#EAE5D9] hover:border-[#3a6b35]'
           }`}
         >
-          <div className="flex items-center justify-between text-neutral-500">
-            <span className="text-xs font-semibold">Total Variants</span>
-            <Layers className="w-4 h-4 text-[#3a6b35]" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
-            {overviewStats.totalVariants}
+          <p className="text-xs font-semibold text-neutral-600">Total Items</p>
+          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
+            {overviewStats.totalItems}
           </p>
-          <p className="mt-0.5 text-[11px] text-neutral-500">All product pack sizes</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setSubTab('stock');
-            setFilter('InStock');
-          }}
-          className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
-            subTab === 'stock' && filter === 'InStock'
-              ? 'border-[#3a6b35] ring-1 ring-[#3a6b35]/30'
-              : 'border-[#EAE5D9] hover:border-[#3a6b35]'
-          }`}
-        >
-          <div className="flex items-center justify-between text-neutral-500">
-            <span className="text-xs font-semibold">In Stock</span>
-            <PackageCheck className="w-4 h-4 text-[#2D5E29]" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-extrabold text-[#2D5E29] tabular-nums">
-            {overviewStats.inStock}
-          </p>
-          <p className="mt-0.5 text-[11px] text-neutral-500 tabular-nums">
-            Above {lowStockThreshold} units
+          <p className="mt-1 text-[11px] text-neutral-500 tabular-nums">
+            Category {overviewStats.categoryCount} · Subcat {overviewStats.subcategoryCount}
           </p>
         </button>
 
@@ -442,18 +441,15 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
           }}
           className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
             subTab === 'stock' && filter === 'LowStock'
-              ? 'border-[#7A4F0B] ring-1 ring-[#7A4F0B]/30'
+              ? 'border-[#7A4F0B] ring-1 ring-[#7A4F0B]/25'
               : 'border-[#EAE5D9] hover:border-[#7A4F0B]'
           }`}
         >
-          <div className="flex items-center justify-between text-neutral-500">
-            <span className="text-xs font-semibold">Low Stock</span>
-            <AlertTriangle className="w-4 h-4 text-[#B45309]" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-extrabold text-[#92400E] tabular-nums">
+          <p className="text-xs font-semibold text-neutral-600">Low stock</p>
+          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#92400E] tabular-nums">
             {overviewStats.lowStock}
           </p>
-          <p className="mt-0.5 text-[11px] text-neutral-500 tabular-nums">
+          <p className="mt-1 text-[11px] text-neutral-500 tabular-nums">
             1 to {lowStockThreshold} units left
           </p>
         </button>
@@ -466,114 +462,53 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
           }}
           className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
             subTab === 'stock' && filter === 'OutOfStock'
-              ? 'border-red-600 ring-1 ring-red-600/30'
+              ? 'border-red-600 ring-1 ring-red-600/25'
               : 'border-[#EAE5D9] hover:border-red-400'
           }`}
         >
-          <div className="flex items-center justify-between text-neutral-500">
-            <span className="text-xs font-semibold">Out of Stock</span>
-            <PackageX className="w-4 h-4 text-red-600" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-extrabold text-red-700 tabular-nums">
+          <p className="text-xs font-semibold text-neutral-600">Out of stock</p>
+          <p className="mt-1.5 font-display text-2xl font-extrabold text-red-700 tabular-nums">
             {overviewStats.outOfStock}
           </p>
-          <p className="mt-0.5 text-[11px] text-neutral-500">0 units available</p>
+          <p className="mt-1 text-[11px] text-neutral-500">0 units left</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab('stock');
+            setFilter('InStock');
+          }}
+          className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
+            subTab === 'stock' && filter === 'InStock'
+              ? 'border-[#3a6b35] ring-1 ring-[#3a6b35]/25'
+              : 'border-[#EAE5D9] hover:border-[#3a6b35]'
+          }`}
+        >
+          <p className="text-xs font-semibold text-neutral-600">In stock</p>
+          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#2D5E29] tabular-nums">
+            {overviewStats.inStock}
+          </p>
+          <p className="mt-1 text-[11px] text-neutral-500 tabular-nums">
+            Above {lowStockThreshold} units
+          </p>
         </button>
       </div>
 
-      {/* Header, Sub-Tabs, Threshold Setting & Filters */}
-      <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSubTab('stock')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                subTab === 'stock'
-                  ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
-                  : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35]'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Stock &amp; Availability ({groupedProducts.length} products)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTab('history')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                subTab === 'history'
-                  ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
-                  : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35]'
-              }`}
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>Stock History ({stockHistory.length})</span>
-            </button>
-          </div>
-
-          {/* Low Stock Threshold Inline Editor */}
-          <form
-            onSubmit={(e) => void handleSaveThreshold(e)}
-            className="flex items-center gap-2 text-xs"
-          >
-            <label htmlFor="inv-low-stock-limit" className="font-semibold text-neutral-600">
-              Low Stock Limit:
-            </label>
-            <input
-              id="inv-low-stock-limit"
-              type="number"
-              min="1"
-              max="1000"
-              value={thresholdInput}
-              onChange={(e) => setThresholdInput(e.target.value)}
-              className="w-16 px-2.5 py-1.5 bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:border-[#3a6b35]"
-            />
-            <button
-              type="submit"
-              disabled={savingThreshold}
-              className="px-3 py-1.5 rounded-lg bg-[#FBF9F4] hover:bg-[#e8f0e6] border border-[#EAE5D9] font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-60"
-            >
-              {savingThreshold ? 'Saving...' : 'Save Limit'}
-            </button>
-          </form>
-        </div>
-
-        {subTab === 'stock' && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-[#EAE6DC]">
-            {/* D. Stock Filter Tabs */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'All', label: `All Inventory (${overviewStats.totalVariants})` },
-                  { id: 'InStock', label: `In Stock (${overviewStats.inStock})` },
-                  { id: 'LowStock', label: `Low Stock (${overviewStats.lowStock})` },
-                  { id: 'OutOfStock', label: `Out of Stock (${overviewStats.outOfStock})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilter(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                    filter === tab.id
-                      ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
-                      : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+      {/* =================================================================== */}
+      {/* ROW 2: CATEGORY DROPDOWN, STATUS FILTERS & LOW STOCK LIMIT          */}
+      {/* =================================================================== */}
+      {subTab === 'stock' && (
+        <>
+          <div className="bg-white rounded-2xl border border-[#EAE5D9] p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Filter inventory by category"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                className="px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl font-semibold text-[#1D3F1E] focus:outline-none focus:border-[#3a6b35]"
               >
-                <option value="All">All Categories</option>
+                <option value="All">All Category</option>
                 {categories.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
@@ -581,29 +516,64 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                 ))}
               </select>
 
-              <div className="relative flex-1 sm:w-56">
-                <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search product, flavour, pack..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
-                />
-              </div>
+              {(
+                [
+                  { id: 'All', label: 'All' },
+                  { id: 'InStock', label: 'In stock' },
+                  { id: 'LowStock', label: 'Low stock' },
+                  { id: 'OutOfStock', label: 'Out of stock' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                    filter === tab.id
+                      ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
+                      : 'bg-[#FBF9F4] border-[#EAE5D9] text-[#1D3F1E] hover:border-[#3a6b35]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-          </div>
-        )}
-      </div>
 
-      {/* =================================================================== */}
-      {/* VIEW 1: PRODUCT-WISE INVENTORY (INDEPENDENT PACK SIZES)             */}
-      {/* =================================================================== */}
-      {subTab === 'stock' && (
-        <>
+            <form
+              onSubmit={(e) => void handleSaveThreshold(e)}
+              className="flex items-center gap-2 text-xs"
+            >
+              <label
+                htmlFor="inv-low-stock-limit"
+                className="font-semibold text-[#1D3F1E] whitespace-nowrap"
+              >
+                Low stock limit
+              </label>
+              <input
+                id="inv-low-stock-limit"
+                type="number"
+                min="1"
+                max="1000"
+                value={thresholdInput}
+                onChange={(e) => setThresholdInput(e.target.value)}
+                className="w-16 px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+              />
+              <button
+                type="submit"
+                disabled={savingThreshold}
+                className="px-3 py-1.5 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                {savingThreshold ? 'Saving...' : 'Save'}
+              </button>
+            </form>
+          </div>
+
+          {/* =============================================================== */}
+          {/* PRODUCT INVENTORY CARDS (NEAT 3-COLUMN PACK ROWS PER SKETCH)    */}
+          {/* =============================================================== */}
           {groupedProducts.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center text-sm text-neutral-600">
-              No matching inventory variants found.
+              No matching inventory items found.
             </div>
           ) : (
             <div className="space-y-4">
@@ -612,212 +582,228 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                   key={group.productId}
                   className="bg-white rounded-2xl border border-[#EAE5D9] overflow-hidden"
                 >
-                  {/* Parent Product Header */}
-                  <div className="px-4 py-3.5 bg-[#FBF9F4]/80 border-b border-[#EAE5D9] flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-white border border-[#EAE5D9] p-1 shrink-0">
-                        <ProductImage
-                          src={resolveCatalogImage(group.image, group.productId)}
-                          alt={group.productName}
-                          className="w-full h-full object-contain mix-blend-multiply"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] truncate">
-                            {group.productName}
-                          </h3>
-                          {!group.productIsActive && (
-                            <span className="px-2 py-0.5 rounded-md bg-neutral-200 text-neutral-700 text-[10px] font-bold">
-                              Product Inactive
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-neutral-500">
-                          {group.category}
-                          {group.subcategory ? ` › ${group.subcategory}` : ''} ·{' '}
-                          {group.variants.length}{' '}
-                          {group.variants.length === 1 ? 'pack size' : 'pack sizes'}
-                        </p>
-                      </div>
+                  {/* Product Card Heading */}
+                  <div className="px-4 sm:px-5 py-3 bg-[#FBF9F4]/80 border-b border-[#EAE5D9] flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                      <h3 className="font-display text-base font-bold text-[#1D3F1E]">
+                        {group.productName}
+                      </h3>
+                      <span className="text-xs text-[#3a6b35] font-medium">
+                        {group.category}
+                        {group.subcategory ? ` · ${group.subcategory}` : ''}
+                        {!group.productIsActive ? ' · Inactive' : ''}
+                      </span>
                     </div>
                   </div>
 
                   {/* Independent Pack Size Rows */}
                   <div className="divide-y divide-[#EAE6DC]">
                     {group.variants.map((variant) => {
-                      const draft = getDraft(variant);
+                      const draft = getDraft(variant.variantId);
                       const isBusy = busyVariantId === variant.variantId;
-                      const isOos = variant.stockCount <= 0;
-                      const isLow = !isOos && variant.stockCount <= lowStockThreshold;
+                      const isOut = variant.stockCount <= 0 || !variant.isAvailable;
+                      const isLow = !isOut && variant.stockCount <= lowStockThreshold;
+
+                      const addVal = draft.addAmount.trim()
+                        ? Math.max(0, Math.floor(Number(draft.addAmount)))
+                        : 0;
+                      const removeVal = draft.removeAmount.trim()
+                        ? Math.max(0, Math.floor(Number(draft.removeAmount)))
+                        : 0;
+                      const previewQty =
+                        addVal > 0
+                          ? variant.stockCount + addVal
+                          : removeVal > 0
+                            ? Math.max(0, variant.stockCount - removeVal)
+                            : null;
 
                       return (
                         <div
                           key={variant.variantId}
-                          className="p-4 space-y-3"
+                          className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center"
                         >
-                          {/* Row Top: Pack Size, Stock Status, Price & Availability Toggle */}
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex flex-wrap items-center gap-2.5">
-                              <span className="px-2.5 py-1 rounded-lg bg-[#1D3F1E] text-white text-xs font-bold tabular-nums">
+                          {/* Column 1: Pack size + Live Quantity */}
+                          <div className="lg:col-span-3 space-y-2">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2.5 py-1 rounded-lg bg-[#FBF9F4] border border-[#EAE5D9] text-xs font-bold text-[#1D3F1E] tabular-nums">
                                 {variant.packSize}
                               </span>
-
-                              <span
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums border ${
-                                  isOos
-                                    ? 'bg-red-50 text-red-700 border-red-200'
-                                    : isLow
-                                      ? 'bg-[#FDF5E4] text-[#92400E] border-[#EED9AF]'
-                                      : 'bg-[#E3F2DF] text-[#1D3F1E] border-[#BADBB2]'
-                                }`}
-                              >
-                                {isOos
-                                  ? 'Out of Stock · 0 packs'
-                                  : isLow
-                                    ? `Low Stock · ${variant.stockCount} packs`
-                                    : `In Stock · ${variant.stockCount} packs`}
-                              </span>
-
                               <span className="text-xs text-neutral-500 tabular-nums">
-                                ₹{variant.priceRupees} (MRP ₹{variant.mrpRupees})
+                                ₹{variant.priceRupees}
                               </span>
                             </div>
 
-                            {/* Independent Variant Availability Toggle (Never Modifies Stock) */}
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleToggleAvailability(variant)}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
-                                  variant.isAvailable
-                                    ? 'bg-[#E3F2DF] border-[#BADBB2] text-[#1D3F1E] hover:bg-[#d5ebd0]'
-                                    : 'bg-neutral-100 border-neutral-300 text-neutral-700 hover:bg-neutral-200'
-                                }`}
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>
-                                  {variant.isAvailable ? 'Available' : 'Unavailable'}
+                            <div>
+                              <p className="text-[11px] font-semibold text-neutral-500 mb-1">
+                                Quantity
+                              </p>
+                              <div className="inline-flex items-baseline gap-2 px-3 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] min-w-[100px]">
+                                <span
+                                  className={`text-base font-extrabold tabular-nums ${
+                                    isOut
+                                      ? 'text-red-700'
+                                      : isLow
+                                        ? 'text-[#92400E]'
+                                        : 'text-[#1D3F1E]'
+                                  }`}
+                                >
+                                  {variant.stockCount}
                                 </span>
-                              </button>
+                                {previewQty !== null && (
+                                  <span
+                                    className={`text-xs font-bold tabular-nums ${
+                                      addVal > 0 ? 'text-[#2D5E29]' : 'text-red-700'
+                                    }`}
+                                  >
+                                    → {previewQty}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
 
-                          {/* Row Bottom: Stock Actions + Quick Add */}
-                          <div className="flex flex-wrap items-end justify-between gap-3">
-                            {/* Add / Remove / Update Stock Controls */}
-                            <div className="flex flex-wrap items-end gap-2 flex-1 min-w-[260px]">
+                          {/* Column 2: What you do -> Add box & Remove box */}
+                          <div className="lg:col-span-4 space-y-1.5">
+                            <p className="text-[11px] font-semibold text-neutral-600">
+                              What you do
+                            </p>
+                            <div className="grid grid-cols-2 gap-2.5 max-w-xs">
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-500 mb-1">
-                                  Action
-                                </label>
-                                <div className="inline-flex rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] p-0.5">
-                                  {(
-                                    [
-                                      { id: 'add', label: '+ Add' },
-                                      { id: 'remove', label: '- Remove' },
-                                      { id: 'set', label: 'Set Qty' },
-                                    ] as const
-                                  ).map((actionBtn) => (
-                                    <button
-                                      key={actionBtn.id}
-                                      type="button"
-                                      onClick={() =>
-                                        setDraft(
-                                          variant.variantId,
-                                          {
-                                            mode: actionBtn.id,
-                                            amount:
-                                              actionBtn.id === 'set'
-                                                ? String(variant.stockCount)
-                                                : '',
-                                          },
-                                          variant
-                                        )
-                                      }
-                                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
-                                        draft.mode === actionBtn.id
-                                          ? 'bg-[#1D3F1E] text-white'
-                                          : 'text-neutral-700 hover:text-[#1D3F1E]'
-                                      }`}
-                                    >
-                                      {actionBtn.label}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div className="w-24">
-                                <label className="block text-[10px] font-semibold text-neutral-500 mb-1">
-                                  {draft.mode === 'set' ? 'New Stock' : 'Quantity'}
+                                <label
+                                  htmlFor={`inv-add-${variant.variantId}`}
+                                  className="block text-[11px] font-semibold text-[#2D5E29] mb-1"
+                                >
+                                  Add
                                 </label>
                                 <input
+                                  id={`inv-add-${variant.variantId}`}
                                   type="number"
-                                  min={draft.mode === 'set' ? 0 : 1}
-                                  value={draft.amount}
+                                  min="1"
+                                  step="1"
+                                  value={draft.addAmount}
                                   onChange={(e) =>
-                                    setDraft(
-                                      variant.variantId,
-                                      { amount: e.target.value },
-                                      variant
-                                    )
+                                    updateDraft(variant.variantId, {
+                                      addAmount: e.target.value,
+                                      removeAmount: e.target.value ? '' : draft.removeAmount,
+                                    })
                                   }
-                                  placeholder={draft.mode === 'set' ? String(variant.stockCount) : '10'}
-                                  className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleApplyStockChange(variant);
+                                    }
+                                  }}
+                                  placeholder="0"
+                                  className="w-full px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                                 />
                               </div>
 
-                              <div className="flex-1 min-w-[140px] max-w-xs">
-                                <label className="block text-[10px] font-semibold text-neutral-500 mb-1">
-                                  Reason (Optional)
+                              <div>
+                                <label
+                                  htmlFor={`inv-remove-${variant.variantId}`}
+                                  className="block text-[11px] font-semibold text-red-700 mb-1"
+                                >
+                                  Remove
                                 </label>
                                 <input
-                                  type="text"
-                                  value={draft.reason}
+                                  id={`inv-remove-${variant.variantId}`}
+                                  type="number"
+                                  min="1"
+                                  max={Math.max(1, variant.stockCount)}
+                                  step="1"
+                                  value={draft.removeAmount}
                                   onChange={(e) =>
-                                    setDraft(
-                                      variant.variantId,
-                                      { reason: e.target.value },
-                                      variant
-                                    )
+                                    updateDraft(variant.variantId, {
+                                      removeAmount: e.target.value,
+                                      addAmount: e.target.value ? '' : draft.addAmount,
+                                    })
                                   }
-                                  placeholder="New batch / stock count"
-                                  className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleApplyStockChange(variant);
+                                    }
+                                  }}
+                                  placeholder="0"
+                                  className="w-full px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-red-400"
                                 />
                               </div>
+                            </div>
+                          </div>
+
+                          {/* Column 3: Status (Out of stock / In stock), Reason & Update */}
+                          <div className="lg:col-span-5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-neutral-600">
+                                Status
+                                {isLow && (
+                                  <span className="ml-2 text-[#92400E]">· Low stock</span>
+                                )}
+                                {variant.stockCount <= 0 && (
+                                  <span className="ml-2 text-red-700">· 0 left</span>
+                                )}
+                              </span>
+
+                              <div
+                                role="group"
+                                aria-label={`Stock availability for ${variant.productName} ${variant.packSize}`}
+                                className="inline-flex rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] p-0.5"
+                              >
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleSetAvailability(variant, false)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                                    !variant.isAvailable || variant.stockCount <= 0
+                                      ? 'bg-red-600 text-white'
+                                      : 'text-neutral-600 hover:text-red-700'
+                                  }`}
+                                >
+                                  Out of stock
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleSetAvailability(variant, true)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                                    variant.isAvailable && variant.stockCount > 0
+                                      ? 'bg-[#1D3F1E] text-white'
+                                      : 'text-neutral-600 hover:text-[#1D3F1E]'
+                                  }`}
+                                >
+                                  In stock
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                              <input
+                                type="text"
+                                aria-label="Add or Remove reason"
+                                value={draft.reason}
+                                onChange={(e) =>
+                                  updateDraft(variant.variantId, {
+                                    reason: e.target.value,
+                                  })
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void handleApplyStockChange(variant);
+                                  }
+                                }}
+                                placeholder="Add / Remove reason"
+                                className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                              />
 
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleApplyStockChange(variant)}
-                                className="px-3.5 py-1.5 rounded-lg bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                                className="px-4 py-1.5 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
                               >
                                 {isBusy ? 'Saving...' : 'Update'}
                               </button>
-                            </div>
-
-                            {/* G. Quick Add Stock Buttons (especially highlighted on Low/Out of Stock) */}
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] font-semibold text-neutral-500 mr-0.5">
-                                Quick Add:
-                              </span>
-                              {[10, 25, 50].map((qty) => (
-                                <button
-                                  key={qty}
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => void handleQuickAddStock(variant, qty)}
-                                  className={`inline-flex items-center gap-0.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold tabular-nums cursor-pointer disabled:opacity-60 ${
-                                    isOos || isLow
-                                      ? 'bg-[#e8f0e6] border-[#3a6b35] text-[#1D3F1E] hover:bg-[#d7e8d3]'
-                                      : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35]'
-                                  }`}
-                                >
-                                  <Plus className="w-3 h-3" />
-                                  <span>{qty}</span>
-                                </button>
-                              ))}
                             </div>
                           </div>
                         </div>
@@ -832,7 +818,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
       )}
 
       {/* =================================================================== */}
-      {/* H. STOCK HISTORY LEDGER                                             */}
+      {/* STOCK HISTORY LEDGER (Shows manual updates & automatic order buys)  */}
       {/* =================================================================== */}
       {subTab === 'history' && (
         <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-4">
@@ -842,7 +828,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                 Stock Change History
               </h3>
               <p className="text-xs text-neutral-500">
-                Complete audit log of stock additions, removals, updates, and order deductions/restorations.
+                Tracks manual stock additions/removals and automatic customer order deductions.
               </p>
             </div>
 
@@ -853,7 +839,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                 onChange={(e) =>
                   setHistoryActionFilter(e.target.value as 'All' | StockHistoryActionType)
                 }
-                className="px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                className="px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
               >
                 <option value="All">All Actions</option>
                 <option value="add">Stock Added</option>
@@ -870,7 +856,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
                   placeholder="Search product, pack, order ID..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                 />
               </div>
             </div>

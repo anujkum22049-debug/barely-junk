@@ -539,6 +539,34 @@ export const AdminPage: React.FC = () => {
       .catch(() => {});
   }, [syncProductDraftsFromList]);
 
+  useEffect(() => {
+    if (!isAdmin || !initialLoadDoneRef.current) return;
+    if (activeTab !== 'inventory' && activeTab !== 'overview') return;
+
+    const syncLiveInventory = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      void Promise.all([fetchAdminInventory(), fetchAdminOverview()])
+        .then(([invRes, ovRes]) => {
+          setInventoryVariants(invRes.variants);
+          setLowStockThreshold(invRes.lowStockThreshold);
+          setStockHistory(invRes.stockHistory ?? []);
+          setMetrics(ovRes.metrics);
+        })
+        .catch(() => {});
+    };
+
+    syncLiveInventory();
+    const intervalId = window.setInterval(syncLiveInventory, 15000);
+    window.addEventListener('focus', syncLiveInventory);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncLiveInventory);
+    };
+  }, [activeTab, isAdmin]);
+
   const refreshRefundSummaries = useCallback(() => {
     void fetchAdminRefunds({
       page: refundsPage,
