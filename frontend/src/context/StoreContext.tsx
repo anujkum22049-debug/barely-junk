@@ -61,9 +61,11 @@ import {
 } from '../types';
 import {
   getPackPricing,
+  getVariantMaxOrderableQty,
   hydrateBackendOrderImages,
   hydrateBackendProduct,
   isProductInStock,
+  isVariantInStock,
 } from '../utils/catalog';
 import { sanitizeStoredCartItems } from '../utils/cartStorage';
 import { computeClientCartPricing } from '../utils/commerceRules';
@@ -138,6 +140,7 @@ interface StoreContextValue {
   isOnline: boolean;
   catalogCachedAt: number | null;
   isCatalogStale: boolean;
+  catalogSyncedThisSession: boolean;
   catalogRefreshing: boolean;
   refreshStoreSettings: (options?: { forceDbCheck?: boolean }) => Promise<void>;
   refreshCatalog: (options?: { forceDbCheck?: boolean }) => Promise<void>;
@@ -460,7 +463,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           skipAuthHeader: true,
           cache: options?.forceDbCheck ? 'no-store' : undefined,
         });
-        if (Array.isArray(res.products) && res.products.length > 0) {
+        if (Array.isArray(res.products)) {
           const hydrated = res.products.map(hydrateBackendProduct);
           setProducts(hydrated);
           setCatalogSyncedThisSession(true);
@@ -1039,24 +1042,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const addToCart = useCallback(
     (productId: string, packSize?: PackSize, quantity = 1) => {
       const product = findProductById(productId);
-      if (!isProductInStock(product)) {
-        showToast(`${product.shortName} is currently out of stock`);
+      const size = packSize ?? product.defaultSize;
+      if (!isProductInStock(product) || !isVariantInStock(product, size)) {
+        showToast(`${product.shortName} (${size}) is currently out of stock`);
         return;
       }
-      const size = packSize ?? product.defaultSize;
-      const safeAddQty = Math.min(25, Math.max(1, Math.round(quantity)));
+      const maxQty = getVariantMaxOrderableQty(product, size);
+      if (maxQty <= 0) {
+        showToast(`${product.shortName} (${size}) is currently out of stock`);
+        return;
+      }
+      const safeAddQty = Math.min(maxQty, Math.max(1, Math.round(quantity)));
       guestTouchedCartRef.current = true;
       setCart((prev) => {
         const existing = prev.find(
           (item) => item.productId === productId && item.packSize === size
         );
+        const targetQty = existing
+          ? Math.min(maxQty, existing.quantity + safeAddQty)
+          : safeAddQty;
         const nextCart = existing
           ? prev.map((item) =>
               item.productId === productId && item.packSize === size
-                ? { ...item, quantity: Math.min(25, item.quantity + safeAddQty) }
+                ? { ...item, quantity: targetQty }
                 : item
             )
-          : [...prev, { productId, packSize: size, quantity: safeAddQty }];
+          : [...prev, { productId, packSize: size, quantity: targetQty }];
         persistAuthenticatedCart(nextCart);
         return nextCart;
       });
@@ -1085,9 +1096,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         removeFromCart(productId, packSize);
         return;
       }
-      const clampedQty = Math.min(25, Math.max(1, Math.round(quantity)));
-      if (quantity > 25) {
-        showToast('Maximum 25 packs per variant allowed in an order');
+      const product = findProductById(productId);
+      const maxQty = Math.max(1, getVariantMaxOrderableQty(product, packSize));
+      const clampedQty = Math.min(maxQty, Math.max(1, Math.round(quantity)));
+      if (quantity > maxQty) {
+        showToast(
+          maxQty < 25
+            ? `Only ${maxQty} packs of ${product.shortName} (${packSize}) available`
+            : 'Maximum 25 packs per variant allowed in an order'
+        );
       }
       guestTouchedCartRef.current = true;
       setCart((prev) => {
@@ -1100,7 +1117,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return nextCart;
       });
     },
-    [persistAuthenticatedCart, removeFromCart, showToast]
+    [findProductById, persistAuthenticatedCart, removeFromCart, showToast]
   );
 
   const clearCart = useCallback(() => {
@@ -1831,6 +1848,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       isOnline,
       catalogCachedAt,
       isCatalogStale,
+      catalogSyncedThisSession,
       catalogRefreshing,
       refreshStoreSettings,
       refreshCatalog,
@@ -1908,6 +1926,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       isOnline,
       catalogCachedAt,
       isCatalogStale,
+      catalogSyncedThisSession,
       catalogRefreshing,
       refreshStoreSettings,
       refreshCatalog,

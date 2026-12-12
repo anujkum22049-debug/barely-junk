@@ -119,6 +119,26 @@ export function isProductInStock(product: Product): boolean {
   return product.inStock !== false;
 }
 
+export function isVariantInStock(product: Product, packSize: PackSize): boolean {
+  if (!isProductInStock(product)) return false;
+  if (product.variantAvailability && product.variantAvailability[packSize] === false) {
+    return false;
+  }
+  if (product.variantStock && typeof product.variantStock[packSize] === 'number') {
+    return product.variantStock[packSize] > 0;
+  }
+  return true;
+}
+
+export function getVariantMaxOrderableQty(product: Product, packSize: PackSize): number {
+  if (!isVariantInStock(product, packSize)) return 0;
+  const stock = product.variantStock?.[packSize];
+  if (typeof stock === 'number' && Number.isFinite(stock)) {
+    return Math.min(25, Math.max(0, Math.floor(stock)));
+  }
+  return 25;
+}
+
 export function resolveProductById(products: Product[], productId: string): Product {
   return products.find((item) => item.id === productId) ?? getProductById(productId);
 }

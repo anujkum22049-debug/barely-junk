@@ -148,21 +148,23 @@ export function serializeProduct(
   }
 
   const availableSizes: PackSize[] =
-    inStockSizes.length > 0
-      ? inStockSizes
-      : configuredSizes.length > 0
-        ? configuredSizes
-        : allVariantSizes.length > 0
-          ? allVariantSizes
-          : [fallbackSize];
+    configuredSizes.length > 0
+      ? configuredSizes
+      : allVariantSizes.length > 0
+        ? allVariantSizes
+        : [fallbackSize];
 
   const hasVariantStock =
     variantRows.length === 0 ||
     variantRows.some((v) => v.isAvailable && v.pricePaise > 0 && v.stockCount > 0);
 
-  const defaultSize = availableSizes.includes(productRow.defaultSize as PackSize)
+  const defaultSize = inStockSizes.includes(productRow.defaultSize as PackSize)
     ? (productRow.defaultSize as PackSize)
-    : availableSizes[0];
+    : inStockSizes.length > 0
+      ? inStockSizes[0]
+      : availableSizes.includes(productRow.defaultSize as PackSize)
+        ? (productRow.defaultSize as PackSize)
+        : availableSizes[0];
 
   return {
     id: productRow.id,

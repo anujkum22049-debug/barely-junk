@@ -16,7 +16,8 @@ import {
 import { PackSize, ProductReviewSummary } from '../types';
 import {
   getPackPricing,
-  isProductInStock,
+  getVariantMaxOrderableQty,
+  isVariantInStock,
   resolveProductById,
 } from '../utils/catalog';
 
@@ -28,11 +29,13 @@ export const ProductDetailsPage: React.FC = () => {
     selectedProductId,
     isOnline,
     isAuthenticated,
+    catalogSyncedThisSession,
     getProductReviewSummary,
     getCustomerReviewForProduct,
     navigate,
     addToCart,
   } = useStore();
+  const hasExactMatch = products.some((item) => item.id === selectedProductId);
   const product = resolveProductById(products, selectedProductId);
 
   const [selectedSize, setSelectedSize] = useState<PackSize>(product.defaultSize);
@@ -98,12 +101,40 @@ export const ProductDetailsPage: React.FC = () => {
   const displayReviewCount = publicSummary ? publicSummary.totalReviews : fallbackCount;
   const displayAverageRating = publicSummary ? publicSummary.averageRating : fallbackAvg;
 
-  const inStock = isProductInStock(product);
+  const inStock = isVariantInStock(product, selectedSize);
+  const maxSelectableQty = Math.max(1, getVariantMaxOrderableQty(product, selectedSize));
   const currentPricing = getPackPricing(product, selectedSize);
   const discountPercent =
     currentPricing.mrp > 0
       ? Math.round(((currentPricing.mrp - currentPricing.price) / currentPricing.mrp) * 100)
       : 0;
+
+  useEffect(() => {
+    setQuantity((q) => Math.min(maxSelectableQty, Math.max(1, q)));
+  }, [maxSelectableQty, selectedSize]);
+
+  if (catalogSyncedThisSession && !hasExactMatch) {
+    return (
+      <div className="bg-[#FBF9F4] min-h-[70vh] flex flex-col justify-between">
+        <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#152815]">
+            Product Unavailable
+          </h1>
+          <p className="text-sm text-neutral-600">
+            This snack is currently inactive or unavailable in our live catalog.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('shop', { category: 'All', search: '' })}
+            className="px-6 py-3 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-sm font-semibold transition-colors cursor-pointer"
+          >
+            Browse Available Snacks
+          </button>
+        </div>
+        <Footer />
+      </div>
+    );
+  }
 
   const handleAdd = () => {
     if (!inStock) return;
@@ -233,6 +264,7 @@ export const ProductDetailsPage: React.FC = () => {
               </span>
               {product.availableSizes.map((size) => {
                 const active = selectedSize === size;
+                const sizeAvailable = isVariantInStock(product, size);
                 return (
                   <motion.button
                     key={size}
@@ -242,10 +274,13 @@ export const ProductDetailsPage: React.FC = () => {
                     className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer tabular-nums ${
                       active
                         ? 'bg-[#152815] text-white border-[#152815]'
-                        : 'bg-white text-neutral-800 border-[#EAE5D9] hover:border-[#3a6b35]'
+                        : sizeAvailable
+                          ? 'bg-white text-neutral-800 border-[#EAE5D9] hover:border-[#3a6b35]'
+                          : 'bg-neutral-50 text-neutral-400 border-[#EAE5D9] line-through'
                     }`}
                   >
                     {size}
+                    {!sizeAvailable ? ' (Out of Stock)' : ''}
                   </motion.button>
                 );
               })}
@@ -261,8 +296,9 @@ export const ProductDetailsPage: React.FC = () => {
                   type="button"
                   whileTap={{ scale: 0.9 }}
                   aria-label="Decrease quantity"
+                  disabled={!inStock}
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="w-10 h-full flex items-center justify-center text-neutral-700 hover:text-[#152815] cursor-pointer"
+                  className="w-10 h-full flex items-center justify-center text-neutral-700 hover:text-[#152815] cursor-pointer disabled:opacity-40"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </motion.button>
@@ -273,8 +309,9 @@ export const ProductDetailsPage: React.FC = () => {
                   type="button"
                   whileTap={{ scale: 0.9 }}
                   aria-label="Increase quantity"
-                  onClick={() => setQuantity((q) => Math.min(25, q + 1))}
-                  className="w-10 h-full flex items-center justify-center text-neutral-700 hover:text-[#152815] cursor-pointer"
+                  disabled={!inStock || quantity >= maxSelectableQty}
+                  onClick={() => setQuantity((q) => Math.min(maxSelectableQty, q + 1))}
+                  className="w-10 h-full flex items-center justify-center text-neutral-700 hover:text-[#152815] cursor-pointer disabled:opacity-40"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </motion.button>

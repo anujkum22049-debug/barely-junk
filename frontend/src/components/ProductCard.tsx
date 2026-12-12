@@ -3,7 +3,7 @@ import { ChevronDown, Minus, Plus } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useStore } from '../context/StoreContext';
 import { PackSize, Product } from '../types';
-import { getPackPricing, isProductInStock } from '../utils/catalog';
+import { getPackPricing, isVariantInStock } from '../utils/catalog';
 import { SPRING_TACTILE } from './MotionPrimitives';
 import { ProductImage } from './ProductImage';
 import { StarRatingDisplay } from './StarRating';
@@ -37,7 +37,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
     }
   }, [preferredSize, product.availableSizes, product.defaultSize]);
 
-  const inStock = isProductInStock(product);
+  const inStock = isVariantInStock(product, selectedSize);
   const activePricing = getPackPricing(product, selectedSize);
   const reviewCount =
     typeof product.reviewCount === 'number' && Number.isFinite(product.reviewCount)
@@ -121,11 +121,14 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
                   onChange={(e) => setSelectedSize(e.target.value as PackSize)}
                   className="appearance-none bg-transparent pr-4 py-0.5 text-[12px] font-medium text-neutral-500 hover:text-[#152815] cursor-pointer focus:outline-none tabular-nums"
                 >
-                  {product.availableSizes.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
+                  {product.availableSizes.map((size) => {
+                    const sizeAvailable = isVariantInStock(product, size);
+                    return (
+                      <option key={size} value={size}>
+                        {sizeAvailable ? size : `${size} (Out of Stock)`}
+                      </option>
+                    );
+                  })}
                 </select>
                 <ChevronDown className="w-3 h-3 text-[#318616] pointer-events-none absolute right-0" />
               </div>

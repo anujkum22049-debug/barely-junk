@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import { motion } from 'motion/react';
 import { Footer } from '../components/Footer';
@@ -19,17 +19,35 @@ export const ShopPage: React.FC = () => {
     setSearchQuery,
   } = useStore();
 
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>('All');
   const [selectedPackSizes, setSelectedPackSizes] = useState<PackSize[]>([]);
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    setSelectedSubcategory('All');
+  }, [shopCategory]);
 
   const categories = useMemo(
     () => buildCategoryTree(products).map((node) => node.name),
     [products]
   );
+
+  const subcategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const product of products) {
+      if (product.isActive === false) continue;
+      if (shopCategory !== 'All' && product.category !== shopCategory) continue;
+      const sub = product.subcategory?.trim();
+      if (sub) set.add(sub);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [products, shopCategory]);
+
   const packSizeOptions = useMemo(() => extractPackSizes(products), [products]);
 
   const clearAll = () => {
     setShopCategory('All');
+    setSelectedSubcategory('All');
     setSearchQuery('');
     setSelectedPackSizes([]);
   };
@@ -44,13 +62,21 @@ export const ShopPage: React.FC = () => {
       if (shopCategory !== 'All' && product.category !== shopCategory) {
         return false;
       }
+      if (
+        selectedSubcategory !== 'All' &&
+        (product.subcategory?.trim() ?? '') !== selectedSubcategory
+      ) {
+        return false;
+      }
 
       if (query) {
         const matches =
           product.name.toLowerCase().includes(query) ||
           product.shortName.toLowerCase().includes(query) ||
           product.category.toLowerCase().includes(query) ||
-          product.shortDescription.toLowerCase().includes(query);
+          (product.subcategory ?? '').toLowerCase().includes(query) ||
+          product.shortDescription.toLowerCase().includes(query) ||
+          product.ingredients.toLowerCase().includes(query);
         if (!matches) return false;
       }
 
@@ -63,10 +89,12 @@ export const ShopPage: React.FC = () => {
 
       return true;
     });
-  }, [products, shopCategory, searchQuery, selectedPackSizes]);
+  }, [products, shopCategory, selectedSubcategory, searchQuery, selectedPackSizes]);
 
   const activeFilterCount =
-    (shopCategory !== 'All' ? 1 : 0) + selectedPackSizes.length;
+    (shopCategory !== 'All' ? 1 : 0) +
+    (selectedSubcategory !== 'All' ? 1 : 0) +
+    selectedPackSizes.length;
 
   const hasAnyActiveFilter = activeFilterCount > 0 || searchQuery.trim().length > 0;
   const preferredCardSize =
@@ -86,7 +114,7 @@ export const ShopPage: React.FC = () => {
         {/* Horizontal Main Category Filter Controls */}
         <nav
           aria-label="Product categories"
-          className="flex items-center gap-2 overflow-x-auto pb-1.5 mb-4"
+          className="flex items-center gap-2 overflow-x-auto pb-1.5 mb-2"
         >
           {['All', ...categories].map((categoryName) => {
             const active = shopCategory === categoryName;
@@ -113,6 +141,32 @@ export const ShopPage: React.FC = () => {
             );
           })}
         </nav>
+
+        {/* Subcategory Filter Controls */}
+        {subcategories.length > 0 && (
+          <nav
+            aria-label="Product subcategories"
+            className="flex items-center gap-1.5 overflow-x-auto pb-1.5 mb-3"
+          >
+            {['All', ...subcategories].map((subName) => {
+              const active = selectedSubcategory === subName;
+              return (
+                <button
+                  key={subName}
+                  type="button"
+                  onClick={() => setSelectedSubcategory(subName)}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
+                      : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35] hover:text-[#1D3F1E]'
+                  }`}
+                >
+                  {subName === 'All' ? 'All Subcategories' : subName}
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         {/* Product Count & Filter Button */}
         <div className="flex flex-wrap items-center justify-between gap-3 py-3 mb-6 border-y border-[#EAE6DC]">
@@ -222,6 +276,7 @@ export const ShopPage: React.FC = () => {
           }}
           onClearAll={() => {
             setShopCategory('All');
+            setSelectedSubcategory('All');
             setSelectedPackSizes([]);
           }}
         />

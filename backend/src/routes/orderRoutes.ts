@@ -750,15 +750,10 @@ router.get('/orders', authGuard, async (req: AuthRequest, res, next) => {
       .find(
         {
           userId,
-          $or: [
-            {
-              paymentStatus: {
-                $in: ['Paid', 'Partially Refunded', 'Refunded', 'NOT CHARGED'],
-              },
-            },
-            { isTestOrder: true },
-            { paymentMethod: { $ne: 'Online Payment' } },
-          ],
+          isTestOrder: { $ne: true },
+          paymentStatus: {
+            $in: ['Paid', 'Partially Refunded', 'Refunded'],
+          },
         },
         { sort: { createdAt: -1 }, projection: { _id: 0 } }
       )
