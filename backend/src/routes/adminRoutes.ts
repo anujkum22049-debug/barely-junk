@@ -1249,6 +1249,16 @@ router.get('/overview', async (_req, res, next) => {
           refundedPaise: number;
         }>([
           {
+            $match: {
+              status: { $nin: ['Awaiting Payment', 'Payment Failed'] },
+              $or: [
+                { isTestOrder: true },
+                { paymentMethod: 'Cash on Delivery' },
+                { paymentStatus: { $in: ['Paid', 'Partially Refunded', 'Refunded'] } },
+              ],
+            },
+          },
+          {
             $lookup: {
               from: 'payments',
               localField: 'id',
@@ -1431,7 +1441,18 @@ router.get('/orders', async (req, res, next) => {
       orderMatch.status = statusParam;
     }
 
-    const baseStages: Record<string, unknown>[] = [];
+    const baseStages: Record<string, unknown>[] = [
+      {
+        $match: {
+          status: { $nin: ['Awaiting Payment', 'Payment Failed'] },
+          $or: [
+            { isTestOrder: true },
+            { paymentMethod: 'Cash on Delivery' },
+            { paymentStatus: { $in: ['Paid', 'Partially Refunded', 'Refunded'] } },
+          ],
+        },
+      },
+    ];
     if (Object.keys(orderMatch).length > 0) {
       baseStages.push({ $match: orderMatch });
     }
@@ -4437,7 +4458,17 @@ router.get('/customers', async (req, res, next) => {
           from: 'orders',
           let: { uid: '$id' },
           pipeline: [
-            { $match: { $expr: { $eq: ['$userId', '$$uid'] } } },
+            {
+              $match: {
+                $expr: { $eq: ['$userId', '$$uid'] },
+                status: { $nin: ['Awaiting Payment', 'Payment Failed'] },
+                $or: [
+                  { isTestOrder: true },
+                  { paymentMethod: 'Cash on Delivery' },
+                  { paymentStatus: { $in: ['Paid', 'Partially Refunded', 'Refunded'] } },
+                ],
+              },
+            },
             {
               $lookup: {
                 from: 'payments',
@@ -4664,7 +4695,18 @@ router.get('/customers/:id', async (req, res, next) => {
     }
 
     const userOrders = await cols.orders
-      .find({ userId: customerId }, { sort: { createdAt: -1 }, projection: { _id: 0 } })
+      .find(
+        {
+          userId: customerId,
+          status: { $nin: ['Awaiting Payment', 'Payment Failed'] },
+          $or: [
+            { isTestOrder: true },
+            { paymentMethod: 'Cash on Delivery' },
+            { paymentStatus: { $in: ['Paid', 'Partially Refunded', 'Refunded'] } },
+          ],
+        },
+        { sort: { createdAt: -1 }, projection: { _id: 0 } }
+      )
       .toArray();
 
     const orderIds = userOrders.map((o) => o.id);

@@ -463,10 +463,21 @@ async function reallocateInventoryForLateCapture(
     }
   }
 
+  const freshOrderRow = await cols.orders.findOne(
+    { id: orderId },
+    { session, projection: { _id: 0, status: 1, placedAt: 1 } }
+  );
+  const shouldMarkPlaced =
+    freshOrderRow?.status === 'Awaiting Payment' ||
+    freshOrderRow?.status === 'Payment Failed';
+
   await cols.orders.updateOne(
     { id: orderId },
     {
       $set: {
+        ...(shouldMarkPlaced
+          ? { status: 'Order Placed', placedAt: formatOrderDate(new Date()) }
+          : {}),
         paymentStatus: 'Paid',
         inventoryStatus: shortages.length > 0 ? 'shortage' : 'reserved',
         stockShortageJson: shortages.length > 0 ? JSON.stringify(shortages) : null,
@@ -478,17 +489,22 @@ async function reallocateInventoryForLateCapture(
   );
 }
 
-async function compensateFailedGatewayOrderCreation(
+export async function compensateFailedGatewayOrderCreation(
   orderId: string,
-  paymentId: string
+  paymentId: string,
+  colsOverride?: MongoCollections,
+  execTxOverride?: typeof runMongoTransaction
 ): Promise<void> {
-  const cols = await getCols();
+  const cols = colsOverride ?? (await getCols());
+  const execTx = execTxOverride ?? runMongoTransaction;
   const nowIso = new Date().toISOString();
-  await runMongoTransaction(async (session) => {
+
+  await execTx(async (session) => {
     const claimedOrder = await cols.orders.findOneAndUpdate(
       { id: orderId, paymentStatus: 'Pending', inventoryStatus: 'reserved' },
       {
         $set: {
+          status: 'Payment Failed',
           paymentStatus: 'Failed',
           inventoryStatus: 'released',
           updatedAt: nowIso,
@@ -499,19 +515,26 @@ async function compensateFailedGatewayOrderCreation(
 
     if (!claimedOrder) return;
 
-    await cols.payments.updateOne(
-      { id: paymentId, paymentStatus: 'Pending' },
-      {
-        $set: {
-          gatewayStatus: 'failed',
-          paymentStatus: 'Failed',
-          updatedAt: nowIso,
-        },
-      },
-      { session }
-    );
+    const itemsToRestore = await cols.orderItems
+      .find({ orderId }, { session, projection: { _id: 0, variantId: 1, quantity: 1 } })
+      .toArray();
 
-    await restoreOrderItemsStock(session, orderId, 'Gateway order creation failed');
+    for (const item of itemsToRestore) {
+      if (item.variantId && item.quantity > 0) {
+        await cols.productVariants.updateOne(
+          { id: item.variantId },
+          { $inc: { stockCount: item.quantity } },
+          { session }
+        );
+      }
+    }
+
+    await Promise.all([
+      cols.stockHistory.deleteMany({ orderId }, { session }),
+      cols.orderItems.deleteMany({ orderId }, { session }),
+      cols.payments.deleteOne({ id: paymentId, orderId }, { session }),
+      cols.orders.deleteOne({ id: orderId }, { session }),
+    ]);
   });
 }
 
@@ -612,11 +635,19 @@ export function createMongoExpiryStore(): OnlineCheckoutExpiryStore {
                 updatedAt: nowIso,
               },
             },
-            { session, returnDocument: 'after', projection: { _id: 0, id: 1 } }
+            { session, returnDocument: 'after', projection: { _id: 0, id: 1, status: 1 } }
           );
 
           if (!claimedOrder) {
             throw new ExpiryClaimAbortError();
+          }
+
+          if (claimedOrder.status === 'Awaiting Payment') {
+            await cols.orders.updateOne(
+              { id: orderId, status: 'Awaiting Payment' },
+              { $set: { status: 'Payment Failed', updatedAt: nowIso } },
+              { session }
+            );
           }
 
           // 3. Restore stock ONLY after both atomic claims succeed
@@ -1454,7 +1485,7 @@ router.post(
             id: orderId,
             userId,
             idempotencyKey,
-            status: 'Order Placed',
+            status: 'Awaiting Payment',
             inventoryStatus: 'reserved',
             reservationExpiresAt,
             stockShortageJson: null,
@@ -1649,8 +1680,33 @@ router.post(
         if (!paymentSessionId) {
           throw new Error('Cashfree did not return a payment session ID.');
         }
+
+        await cols.payments.updateOne(
+          { id: reserved.paymentId },
+          {
+            $set: {
+              paymentGateway: 'cashfree',
+              cashfreeOrderId,
+              cfOrderId: cfOrderId || null,
+              gatewayStatus: 'ACTIVE',
+              updatedAt: new Date().toISOString(),
+            },
+          }
+        );
       } catch (cfErr) {
-        await compensateFailedGatewayOrderCreation(reserved.orderId, reserved.paymentId);
+        try {
+          await compensateFailedGatewayOrderCreation(
+            reserved.orderId,
+            reserved.paymentId,
+            cols,
+            execTransaction
+          );
+        } catch (compErr) {
+          logError('checkout.gateway_compensation_failed', compErr, {
+            orderId: reserved.orderId,
+            paymentId: reserved.paymentId,
+          });
+        }
         res.status(502).json({
           code: 'CASHFREE_ORDER_FAILED',
           message:
@@ -1660,19 +1716,6 @@ router.post(
         });
         return;
       }
-
-      await cols.payments.updateOne(
-        { id: reserved.paymentId },
-        {
-          $set: {
-            paymentGateway: 'cashfree',
-            cashfreeOrderId,
-            cfOrderId: cfOrderId || null,
-            gatewayStatus: 'ACTIVE',
-            updatedAt: new Date().toISOString(),
-          },
-        }
-      );
 
       res.status(201).json({
         orderId: reserved.orderId,
@@ -1964,10 +2007,16 @@ router.post(
           if (freshOrder.inventoryStatus === 'released') {
             await reallocateInventoryForLateCapture(session, orderId, nowIso);
           } else {
+            const shouldMarkPlaced =
+              freshOrder.status === 'Awaiting Payment' ||
+              freshOrder.status === 'Payment Failed';
             await cols.orders.updateOne(
               { id: orderId },
               {
                 $set: {
+                  ...(shouldMarkPlaced
+                    ? { status: 'Order Placed', placedAt: formatOrderDate(new Date()) }
+                    : {}),
                   paymentStatus: 'Paid',
                   reservationExpiresAt: null,
                   updatedAt: nowIso,
@@ -1977,10 +2026,13 @@ router.post(
             );
           }
         } else if (nextPaymentStatus === 'Failed') {
+          const nextOrderStatus =
+            freshOrder.status === 'Awaiting Payment' ? 'Payment Failed' : freshOrder.status;
           const releasedClaim = await cols.orders.findOneAndUpdate(
             { id: orderId, inventoryStatus: 'reserved' },
             {
               $set: {
+                status: nextOrderStatus,
                 paymentStatus: 'Failed',
                 inventoryStatus: 'released',
                 updatedAt: nowIso,
@@ -1998,7 +2050,7 @@ router.post(
           } else {
             await cols.orders.updateOne(
               { id: orderId },
-              { $set: { paymentStatus: 'Failed', updatedAt: nowIso } },
+              { $set: { status: nextOrderStatus, paymentStatus: 'Failed', updatedAt: nowIso } },
               { session }
             );
           }
@@ -2254,6 +2306,25 @@ async function createMongoWebhookStore(
         { $set: { paymentStatus, updatedAt } },
         { session }
       );
+      if (paymentStatus === 'Paid') {
+        await cols.orders.updateOne(
+          { id: orderId, status: { $in: ['Awaiting Payment', 'Payment Failed'] } },
+          {
+            $set: {
+              status: 'Order Placed',
+              placedAt: formatOrderDate(new Date()),
+              updatedAt,
+            },
+          },
+          { session }
+        );
+      } else if (paymentStatus === 'Failed') {
+        await cols.orders.updateOne(
+          { id: orderId, status: 'Awaiting Payment' },
+          { $set: { status: 'Payment Failed', updatedAt } },
+          { session }
+        );
+      }
     },
     async restoreOrderInventory(orderId) {
       await restoreOrderItemsStock(session, orderId, `Cashfree webhook payment failed (${orderId})`);

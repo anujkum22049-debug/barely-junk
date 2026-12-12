@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   CASHFREE_MAX_ORDER_EXPIRY_MS,
   CASHFREE_MIN_ORDER_EXPIRY_MS,
+  compensateFailedGatewayOrderCreation,
   ONLINE_CHECKOUT_RESERVATION_TTL_MS,
   processCashfreeWebhook,
   releaseExpiredOnlineCheckouts,
@@ -12,6 +13,7 @@ import {
   type WebhookPaymentRecord,
   type WebhookTxStore,
 } from '../routes/orderRoutes.ts';
+import type { MongoCollections } from '../db/collections.ts';
 
 interface SimOrder {
   orderId: string;
@@ -524,5 +526,134 @@ describe('P1 Abandoned Online Checkout Stock-Leak Prevention', () => {
       resolveCashfreeOrderExpiryIso(fortyDaysIso, nowMs),
       new Date(nowMs + CASHFREE_MAX_ORDER_EXPIRY_MS).toISOString()
     );
+  });
+
+  it('compensateFailedGatewayOrderCreation atomically restores variant stock and deletes tentative order, items, payment, and stockHistory', async () => {
+    const orders = [
+      {
+        id: 'BJ-2026-9901',
+        paymentStatus: 'Pending',
+        inventoryStatus: 'reserved',
+        status: 'Awaiting Payment',
+      },
+      {
+        id: 'BJ-2026-OTHER',
+        paymentStatus: 'Paid',
+        inventoryStatus: 'reserved',
+        status: 'Order Placed',
+      },
+    ];
+    const orderItems = [
+      { id: 'oi_1', orderId: 'BJ-2026-9901', variantId: 'var_50g', quantity: 3 },
+      { id: 'oi_2', orderId: 'BJ-2026-9901', variantId: 'var_100g', quantity: 2 },
+      { id: 'oi_3', orderId: 'BJ-2026-OTHER', variantId: 'var_50g', quantity: 1 },
+    ];
+    const payments = [
+      { id: 'pay_9901', orderId: 'BJ-2026-9901' },
+      { id: 'pay_other', orderId: 'BJ-2026-OTHER' },
+    ];
+    const stockHistory = [
+      { id: 'sh_1', orderId: 'BJ-2026-9901' },
+      { id: 'sh_2', orderId: 'BJ-2026-9901' },
+      { id: 'sh_other', orderId: 'BJ-2026-OTHER' },
+    ];
+    const variants = [
+      { id: 'var_50g', stockCount: 7 },
+      { id: 'var_100g', stockCount: 4 },
+    ];
+
+    const mockCols = {
+      orders: {
+        async findOneAndUpdate(
+          filter: { id: string; paymentStatus: string; inventoryStatus: string },
+          update: { $set: Record<string, unknown> }
+        ) {
+          const match = orders.find(
+            (o) =>
+              o.id === filter.id &&
+              o.paymentStatus === filter.paymentStatus &&
+              o.inventoryStatus === filter.inventoryStatus
+          );
+          if (!match) return null;
+          Object.assign(match, update.$set);
+          return { id: match.id };
+        },
+        async deleteOne(filter: { id: string }) {
+          const idx = orders.findIndex((o) => o.id === filter.id);
+          if (idx >= 0) orders.splice(idx, 1);
+          return { deletedCount: idx >= 0 ? 1 : 0 };
+        },
+      },
+      orderItems: {
+        find(filter: { orderId: string }) {
+          return {
+            async toArray() {
+              return orderItems.filter((i) => i.orderId === filter.orderId);
+            },
+          };
+        },
+        async deleteMany(filter: { orderId: string }) {
+          for (let i = orderItems.length - 1; i >= 0; i--) {
+            if (orderItems[i].orderId === filter.orderId) orderItems.splice(i, 1);
+          }
+          return { deletedCount: 0 };
+        },
+      },
+      productVariants: {
+        async updateOne(filter: { id: string }, update: { $inc: { stockCount: number } }) {
+          const v = variants.find((item) => item.id === filter.id);
+          if (v) v.stockCount += update.$inc.stockCount;
+          return { modifiedCount: v ? 1 : 0 };
+        },
+      },
+      stockHistory: {
+        async deleteMany(filter: { orderId: string }) {
+          for (let i = stockHistory.length - 1; i >= 0; i--) {
+            if (stockHistory[i].orderId === filter.orderId) stockHistory.splice(i, 1);
+          }
+          return { deletedCount: 0 };
+        },
+      },
+      payments: {
+        async deleteOne(filter: { id: string; orderId: string }) {
+          const idx = payments.findIndex(
+            (p) => p.id === filter.id && p.orderId === filter.orderId
+          );
+          if (idx >= 0) payments.splice(idx, 1);
+          return { deletedCount: idx >= 0 ? 1 : 0 };
+        },
+      },
+    } as unknown as MongoCollections;
+
+    const fakeTx = (async <T>(fn: (session: undefined) => Promise<T>): Promise<T> =>
+      fn(undefined)) as unknown as Parameters<typeof compensateFailedGatewayOrderCreation>[3];
+
+    await compensateFailedGatewayOrderCreation(
+      'BJ-2026-9901',
+      'pay_9901',
+      mockCols,
+      fakeTx
+    );
+
+    assert.equal(variants.find((v) => v.id === 'var_50g')?.stockCount, 10);
+    assert.equal(variants.find((v) => v.id === 'var_100g')?.stockCount, 6);
+    assert.equal(orders.length, 1);
+    assert.equal(orders[0].id, 'BJ-2026-OTHER');
+    assert.equal(orderItems.length, 1);
+    assert.equal(payments.length, 1);
+    assert.equal(stockHistory.length, 1);
+
+    // Calling again or targeting an already-Paid order must be a strict no-op
+    await compensateFailedGatewayOrderCreation(
+      'BJ-2026-OTHER',
+      'pay_other',
+      mockCols,
+      fakeTx
+    );
+    assert.equal(variants.find((v) => v.id === 'var_50g')?.stockCount, 10);
+    assert.equal(orders.length, 1);
+    assert.equal(orderItems.length, 1);
+    assert.equal(payments.length, 1);
+    assert.equal(stockHistory.length, 1);
   });
 });
