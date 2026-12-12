@@ -78,25 +78,105 @@ interface ProductFormState {
   popularityScore: string;
   dietary: DietaryTag[];
   nutrition: NutritionRow[];
+  nutritionText: string;
   defaultSize: string;
   packRows: PackPriceRowDraft[];
 }
 
-const DIETARY_OPTIONS: DietaryTag[] = ['Vegetarian', 'Gluten Free', 'High Protein'];
-const QUICK_PACK_PRESETS = ['50g', '100g', '200g', '250g', '500g', '1kg'];
-
-const BUILTIN_IMAGE_PRESETS = [
-  { key: 'brand-makhana-bowl', label: 'Barely Junk Bowl' },
-  { key: 'makhana-sour-cream-onion', label: 'Sour Cream & Onion' },
-  { key: 'makhana-tangy-masala', label: 'Tangy Masala' },
-  { key: 'namkeen-chatpata-mix', label: 'Chatpata Mix' },
-  { key: 'potato-chips-classic-salted', label: 'Classic Salted' },
-  { key: 'peri-peri-makhana', label: 'Peri Peri Makhana' },
-  { key: 'namkeen-masala-magic', label: 'Masala Magic' },
-];
+const MAX_PRODUCT_IMAGES = 3;
 
 function makeRowId(): string {
   return `row_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function formatNutritionRowsToText(rows: NutritionRow[]): string {
+  return rows
+    .filter((n) => n.label.trim() && n.per100g.trim())
+    .map((n) => `${n.label.trim()}: ${n.per100g.trim()}`)
+    .join(', ');
+}
+
+function parseNutritionTextToRows(raw: string): NutritionRow[] {
+  const parts = raw
+    .split(/[\n,;]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, 20);
+
+  const rows: NutritionRow[] = [];
+  for (const part of parts) {
+    const colonIdx = part.indexOf(':');
+    if (colonIdx > 0) {
+      const label = part.slice(0, colonIdx).trim().slice(0, 60);
+      const per100g = part.slice(colonIdx + 1).trim().slice(0, 60);
+      if (label && per100g) {
+        rows.push({ label, per100g });
+        continue;
+      }
+    }
+
+    const eqOrDashMatch = part.match(/^(.+?)\s*(?:=|-|–)\s*(.+)$/);
+    if (eqOrDashMatch) {
+      const label = eqOrDashMatch[1].trim().slice(0, 60);
+      const per100g = eqOrDashMatch[2].trim().slice(0, 60);
+      if (label && per100g) {
+        rows.push({ label, per100g });
+        continue;
+      }
+    }
+
+    const trailingNumMatch = part.match(
+      /^(.*?)\s+([0-9]+(?:\.[0-9]+)?(?:\s*(?:kcal|cal|kj|g|mg|mcg|%))?)$/i
+    );
+    if (trailingNumMatch && trailingNumMatch[1].trim()) {
+      rows.push({
+        label: trailingNumMatch[1].trim().slice(0, 60),
+        per100g: trailingNumMatch[2].trim().slice(0, 60),
+      });
+      continue;
+    }
+
+    rows.push({
+      label: rows.length === 0 ? 'Per 100g' : `Nutrient ${rows.length + 1}`,
+      per100g: part.slice(0, 60),
+    });
+  }
+
+  return rows;
+}
+
+function parsePackSizeAndPriceInput(
+  raw: string
+): { packSize: string; price: string; mrp: string } | null {
+  const cleaned = raw.replace(/₹/g, ' ').trim();
+  if (!cleaned) return null;
+
+  const tokens = cleaned
+    .split(/[\s,/|-]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return null;
+
+  const packSize = normalizePackSizeLabel(tokens[0]);
+  if (!packSize) return null;
+
+  const numericValues = tokens
+    .slice(1)
+    .map((t) => Number(t))
+    .filter((n) => Number.isFinite(n) && n > 0);
+
+  if (numericValues.length >= 2) {
+    const selling = Math.round(numericValues[0]);
+    const mrp = Math.max(selling, Math.round(numericValues[1]));
+    return { packSize, price: String(selling), mrp: String(mrp) };
+  }
+
+  if (numericValues.length === 1) {
+    const selling = Math.round(numericValues[0]);
+    return { packSize, price: String(selling), mrp: String(selling) };
+  }
+
+  return { packSize, price: '', mrp: '' };
 }
 
 function createNewProductForm(categories: AdminCategoryItem[]): ProductFormState {
@@ -108,23 +188,20 @@ function createNewProductForm(categories: AdminCategoryItem[]): ProductFormState
     subcategory: '',
     shortDescription: '',
     fullDescription: '',
-    ingredients: '',
-    image: 'brand-makhana-bowl',
+    ingredients: 'Natural roasted ingredients & spices.',
+    image: '',
     gallery: [],
     isActive: true,
     isBestSeller: false,
     isNew: true,
     popularityScore: '85',
     dietary: ['Vegetarian'],
-    nutrition: [
-      { label: 'Energy', per100g: '410 kcal' },
-      { label: 'Protein', per100g: '9.5 g' },
-    ],
-    defaultSize: '100g',
+    nutrition: [],
+    nutritionText: '',
+    defaultSize: '50g',
     packRows: [
-      { id: makeRowId(), packSize: '50g', price: '59', mrp: '75' },
-      { id: makeRowId(), packSize: '100g', price: '99', mrp: '120' },
-      { id: makeRowId(), packSize: '200g', price: '185', mrp: '230' },
+      { id: makeRowId(), packSize: '50g', price: '', mrp: '' },
+      { id: makeRowId(), packSize: '100g', price: '', mrp: '' },
     ],
   };
 }
@@ -134,13 +211,15 @@ function productToFormState(
   rawMedia?: { image: string; gallery: string[] }
 ): ProductFormState {
   const rawImage = rawMedia?.image ?? product.image;
-  const rawGallery = (rawMedia?.gallery ?? product.gallery ?? []).filter(
-    (g) => g && g !== rawImage
-  );
+  const rawGallery = (rawMedia?.gallery ?? product.gallery ?? [])
+    .filter((g) => g && g !== rawImage)
+    .slice(0, MAX_PRODUCT_IMAGES - 1);
 
   const sizes = [...product.availableSizes].sort(comparePackSizes);
-  const packRows: PackPriceRowDraft[] = (sizes.length > 0 ? sizes : ['100g']).map((size) => {
-    const p = product.prices[size] ?? product.prices[product.defaultSize] ?? { price: 99, mrp: 120 };
+  const packRows: PackPriceRowDraft[] = (sizes.length > 0 ? sizes : ['50g']).map((size) => {
+    const p =
+      product.prices[size] ??
+      product.prices[product.defaultSize] ?? { price: 99, mrp: 120 };
     return {
       id: makeRowId(),
       packSize: size,
@@ -167,8 +246,9 @@ function productToFormState(
     nutrition:
       product.nutrition.length > 0
         ? product.nutrition.map((n) => ({ ...n }))
-        : [{ label: 'Energy', per100g: '400 kcal' }],
-    defaultSize: product.defaultSize || packRows[0]?.packSize || '100g',
+        : [],
+    nutritionText: formatNutritionRowsToText(product.nutrition),
+    defaultSize: product.defaultSize || packRows[0]?.packSize || '50g',
     packRows,
   };
 }
@@ -197,16 +277,15 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     createNewProductForm(categories)
   );
   const [savingForm, setSavingForm] = useState(false);
-  const [showAdvancedFields, setShowAdvancedFields] = useState(false);
+  const [customSubcategoryMode, setCustomSubcategoryMode] = useState(false);
   const [newPackSizeInput, setNewPackSizeInput] = useState('');
 
-  // Image upload state
+  // Image upload state (Max 3 images per product)
   const primaryFileInputRef = useRef<HTMLInputElement | null>(null);
   const galleryFileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadingPrimary, setUploadingPrimary] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
   const [uploadStatsLabel, setUploadStatsLabel] = useState<string>('');
-  const [showBuiltinPicker, setShowBuiltinPicker] = useState(false);
 
   // Quick product row actions
   const [busyProductId, setBusyProductId] = useState<string | null>(null);
@@ -267,8 +346,16 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     });
   }, [productCategoryFilter, productSearch, products]);
 
+  const totalUploadedImagesCount = useMemo(() => {
+    const mainCount = formState.image.trim() ? 1 : 0;
+    const extraCount = formState.gallery.filter(
+      (g) => g.trim() && g.trim() !== formState.image.trim()
+    ).length;
+    return mainCount + extraCount;
+  }, [formState.gallery, formState.image]);
+
   // -------------------------------------------------------------------------
-  // Image Upload + Compression Handlers
+  // Image Upload + Compression Handlers (Max 3 Images Per Product)
   // -------------------------------------------------------------------------
 
   const handleUploadPrimaryImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -290,6 +377,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       setFormState((prev) => ({
         ...prev,
         image: uploaded.url,
+        gallery: prev.gallery
+          .filter((g) => g !== uploaded.url)
+          .slice(0, MAX_PRODUCT_IMAGES - 1),
       }));
       setUploadStatsLabel(
         `Compressed ${formatReadableBytes(compressed.originalBytes)} → ${formatReadableBytes(
@@ -297,7 +387,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         )}`
       );
       showToast(
-        `Image uploaded (${formatReadableBytes(compressed.originalBytes)} → ${formatReadableBytes(
+        `Main image uploaded (${formatReadableBytes(compressed.originalBytes)} → ${formatReadableBytes(
           uploaded.sizeBytes
         )})`
       );
@@ -313,10 +403,23 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     e.target.value = '';
     if (files.length === 0) return;
 
+    const currentMain = formState.image.trim();
+    const currentExtras = formState.gallery.filter((g) => g.trim() && g.trim() !== currentMain);
+    const currentTotal = (currentMain ? 1 : 0) + currentExtras.length;
+    const remainingSlots = MAX_PRODUCT_IMAGES - currentTotal;
+
+    if (remainingSlots <= 0) {
+      showToast(`Maximum ${MAX_PRODUCT_IMAGES} images allowed per product.`);
+      return;
+    }
+
+    const filesToUpload = files.slice(0, remainingSlots);
+    const truncatedByLimit = files.length > remainingSlots;
+
     setUploadingGallery(true);
     try {
       const uploadedUrls: string[] = [];
-      for (const file of files.slice(0, 6)) {
+      for (const file of filesToUpload) {
         const compressed = await compressImageFileForUpload(file, {
           maxDimension: 900,
           targetBytes: 130 * 1024,
@@ -328,16 +431,87 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         uploadedUrls.push(uploaded.url);
       }
 
-      setFormState((prev) => ({
-        ...prev,
-        gallery: Array.from(new Set([...prev.gallery, ...uploadedUrls])).slice(0, 8),
-      }));
-      showToast(`Added ${uploadedUrls.length} compressed gallery photo(s).`);
+      setFormState((prev) => {
+        const prevMain = prev.image.trim();
+        const combined = [...uploadedUrls];
+        if (!prevMain && combined.length > 0) {
+          const nextMain = combined[0];
+          const nextGallery = Array.from(
+            new Set([...prev.gallery, ...combined.slice(1)])
+          )
+            .filter((g) => g && g !== nextMain)
+            .slice(0, MAX_PRODUCT_IMAGES - 1);
+          return {
+            ...prev,
+            image: nextMain,
+            gallery: nextGallery,
+          };
+        }
+
+        const nextGallery = Array.from(new Set([...prev.gallery, ...combined]))
+          .filter((g) => g && g !== prevMain)
+          .slice(0, MAX_PRODUCT_IMAGES - 1);
+        return {
+          ...prev,
+          gallery: nextGallery,
+        };
+      });
+
+      if (truncatedByLimit) {
+        showToast(
+          `Added ${uploadedUrls.length} image(s). Maximum ${MAX_PRODUCT_IMAGES} images allowed per product.`
+        );
+      } else {
+        showToast(`Added ${uploadedUrls.length} compressed product photo(s).`);
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to upload gallery images.');
+      showToast(err instanceof Error ? err.message : 'Unable to upload images.');
     } finally {
       setUploadingGallery(false);
     }
+  };
+
+  const handleRemoveMainImage = () => {
+    setFormState((prev) => {
+      if (prev.gallery.length > 0) {
+        const [nextMain, ...restGallery] = prev.gallery;
+        return {
+          ...prev,
+          image: nextMain,
+          gallery: restGallery,
+        };
+      }
+      return {
+        ...prev,
+        image: '',
+      };
+    });
+    setUploadStatsLabel('');
+  };
+
+  const handleRemoveGalleryImage = (index: number) => {
+    setFormState((prev) => ({
+      ...prev,
+      gallery: prev.gallery.filter((_, i) => i !== index),
+    }));
+  };
+
+  const handlePromoteGalleryImageToMain = (index: number) => {
+    setFormState((prev) => {
+      const target = prev.gallery[index];
+      if (!target) return prev;
+      const nextGallery = [
+        ...(prev.image.trim() ? [prev.image.trim()] : []),
+        ...prev.gallery.filter((_, i) => i !== index),
+      ]
+        .filter((g) => g && g !== target)
+        .slice(0, MAX_PRODUCT_IMAGES - 1);
+      return {
+        ...prev,
+        image: target,
+        gallery: nextGallery,
+      };
+    });
   };
 
   // -------------------------------------------------------------------------
@@ -345,16 +519,16 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   // -------------------------------------------------------------------------
 
   const addPackSizeRow = (presetLabel?: string) => {
-    const candidate = normalizePackSizeLabel(presetLabel ?? newPackSizeInput);
-    if (!candidate) {
-      showToast('Enter a pack size label like 50g, 250g, or 500g.');
+    const parsed = parsePackSizeAndPriceInput(presetLabel ?? newPackSizeInput);
+    if (!parsed) {
+      showToast('Enter a pack size like 200g, or include price (e.g. 200g 185 230).');
       return;
     }
     const exists = formState.packRows.some(
-      (r) => r.packSize.trim().toLowerCase() === candidate.toLowerCase()
+      (r) => r.packSize.trim().toLowerCase() === parsed.packSize.toLowerCase()
     );
     if (exists) {
-      showToast(`Pack size "${candidate}" is already listed.`);
+      showToast(`Pack size "${parsed.packSize}" is already listed.`);
       return;
     }
 
@@ -362,7 +536,12 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       ...prev,
       packRows: [
         ...prev.packRows,
-        { id: makeRowId(), packSize: candidate, price: '', mrp: '' },
+        {
+          id: makeRowId(),
+          packSize: parsed.packSize,
+          price: parsed.price,
+          mrp: parsed.mrp,
+        },
       ],
     }));
     if (!presetLabel) setNewPackSizeInput('');
@@ -393,21 +572,29 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   // -------------------------------------------------------------------------
 
   const openCreateForm = () => {
+    const initial = createNewProductForm(categories);
+    const matchingCat = categories.find(
+      (c) => c.name.trim().toLowerCase() === initial.category.trim().toLowerCase()
+    );
     setFormMode('create');
     setEditingProduct(null);
-    setFormState(createNewProductForm(categories));
+    setFormState(initial);
     setUploadStatsLabel('');
-    setShowBuiltinPicker(false);
-    setShowAdvancedFields(false);
+    setNewPackSizeInput('');
+    setCustomSubcategoryMode((matchingCat?.subcategories.length ?? 0) === 0);
   };
 
   const openEditForm = (product: Product) => {
+    const initial = productToFormState(product, rawProductMedia[product.id]);
+    const matchingCat = categories.find(
+      (c) => c.name.trim().toLowerCase() === initial.category.trim().toLowerCase()
+    );
     setFormMode('edit');
     setEditingProduct(product);
-    setFormState(productToFormState(product, rawProductMedia[product.id]));
+    setFormState(initial);
     setUploadStatsLabel('');
-    setShowBuiltinPicker(false);
-    setShowAdvancedFields(false);
+    setNewPackSizeInput('');
+    setCustomSubcategoryMode((matchingCat?.subcategories.length ?? 0) === 0);
   };
 
   const closeProductForm = () => {
@@ -418,23 +605,41 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const handleSaveProductForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = formState.name.trim();
-    const shortName = formState.shortName.trim() || name;
+    const shortName =
+      formMode === 'edit' ? formState.shortName.trim() || name : name;
     const category = formState.category.trim();
     const subcategory = formState.subcategory.trim();
     const shortDescription = formState.shortDescription.trim();
-    const fullDescription = formState.fullDescription.trim() || shortDescription;
-    const ingredients = formState.ingredients.trim() || 'Natural roasted ingredients & spices.';
+    const fullDescription =
+      formMode === 'edit' &&
+      formState.fullDescription.trim() &&
+      editingProduct &&
+      formState.fullDescription.trim() !== editingProduct.shortDescription
+        ? formState.fullDescription.trim()
+        : shortDescription;
+    const ingredients =
+      formState.ingredients.trim() || 'Natural roasted ingredients & spices.';
 
     if (name.length < 2) {
       showToast('Enter a product name (at least 2 characters).');
       return;
     }
     if (category.length < 2) {
-      showToast('Select or create a category.');
+      showToast('Select a category.');
+      return;
+    }
+    if (!subcategory) {
+      showToast('Select or enter a subcategory.');
       return;
     }
     if (shortDescription.length < 5) {
-      showToast('Enter a short product description (at least 5 characters).');
+      showToast('Enter a short description (at least 5 characters).');
+      return;
+    }
+
+    const parsedNutrition = parseNutritionTextToRows(formState.nutritionText);
+    if (parsedNutrition.length === 0) {
+      showToast('Enter nutrition info (e.g. Energy: 410 kcal, Protein: 9.5 g).');
       return;
     }
 
@@ -444,7 +649,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     for (const row of formState.packRows) {
       const size = normalizePackSizeLabel(row.packSize);
       if (!size) {
-        showToast('Every pack size row must have a label (e.g. 50g).');
+        showToast('Every pack size row must have a size label (e.g. 50g).');
         return;
       }
       if (seenPackSizes.has(size.toLowerCase())) {
@@ -483,10 +688,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       : sortedRows[0].packSize;
 
     const imageKey = formState.image.trim() || 'brand-makhana-bowl';
-    const galleryKeys = [imageKey, ...formState.gallery.filter((g) => g && g !== imageKey)];
-    const cleanedNutrition = formState.nutrition
-      .map((n) => ({ label: n.label.trim(), per100g: n.per100g.trim() }))
-      .filter((n) => n.label && n.per100g);
+    const galleryKeys = [
+      imageKey,
+      ...formState.gallery.filter((g) => g && g !== imageKey),
+    ].slice(0, MAX_PRODUCT_IMAGES);
     const popularityScore = Math.min(
       1000,
       Math.max(0, Math.round(Number(formState.popularityScore) || 80))
@@ -507,7 +712,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           name,
           shortName,
           category,
-          subcategory: subcategory || undefined,
+          subcategory,
           shortDescription,
           fullDescription,
           ingredients,
@@ -520,14 +725,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           isNew: formState.isNew,
           popularityScore,
           dietary: formState.dietary,
-          nutrition: cleanedNutrition,
+          nutrition: parsedNutrition,
           variants: variantsPayload,
         });
 
         const rawCreated = res.product;
         onRawMediaUpdate(rawCreated.id, rawCreated.image, rawCreated.gallery);
         onProductsChange((prev) => [hydrateBackendProduct(rawCreated), ...prev]);
-        showToast(`Created product "${rawCreated.name}"`);
+        showToast(`Added product "${rawCreated.name}"`);
       } else if (formMode === 'edit' && editingProduct) {
         const pricesPatch: Record<PackSize, { price: number; mrp: number }> = {};
         const nextSizeSet = new Set(sortedRows.map((r) => r.packSize));
@@ -554,7 +759,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           isNew: formState.isNew,
           popularityScore,
           dietary: formState.dietary,
-          nutrition: cleanedNutrition,
+          nutrition: parsedNutrition,
           prices: pricesPatch,
           ...(removePackSizes.length > 0 ? { removePackSizes } : {}),
         });
@@ -1142,34 +1347,30 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       {/* =================================================================== */}
       {subView === 'products' && (
         <div className="space-y-4">
-          {/* Add / Edit Product Form */}
+          {/* Add / Edit Product Form (Matches Hand-Drawn Add Product Wireframe) */}
           {formMode !== 'closed' && (
             <form
               onSubmit={(e) => void handleSaveProductForm(e)}
-              className="bg-white rounded-2xl border-2 border-[#3a6b35] p-5 space-y-5 shadow-xs"
+              className="bg-white rounded-2xl border border-[#3a6b35]/60 p-5 sm:p-6 space-y-5 shadow-xs"
             >
+              {/* Header: New Product + Close x */}
               <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#EAE6DC]">
-                <div>
-                  <h3 className="font-display text-base font-bold text-[#1D3F1E]">
-                    {formMode === 'create'
-                      ? 'Add New Product'
-                      : `Edit Product · ${editingProduct?.name ?? ''}`}
-                  </h3>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Upload compressed product photos, select category &amp; subcategory, and set pack sizes &amp; pricing.
-                  </p>
-                </div>
+                <h3 className="font-display text-lg font-bold text-[#1D3F1E]">
+                  {formMode === 'create'
+                    ? 'New Product'
+                    : `Edit Product · ${editingProduct?.name ?? ''}`}
+                </h3>
                 <button
                   type="button"
                   onClick={closeProductForm}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FBF9F4] border border-[#EAE5D9] text-xs font-semibold text-neutral-700 hover:text-[#1D3F1E] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
                   <span>Close</span>
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              {/* Hidden file inputs for file/gallery uploads */}
+              {/* Hidden file inputs (accepts all image formats, compressed automatically) */}
               <input
                 ref={primaryFileInputRef}
                 type="file"
@@ -1186,38 +1387,45 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 className="hidden"
               />
 
-              {/* Image Upload Section (File/Gallery with Auto-Compression) */}
-              <div className="rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-[#1D3F1E]">Product Image</p>
-                    <p className="text-[11px] text-neutral-500">
-                      Supports PNG, JPG, JPEG, WebP, GIF, AVIF. Automatically compressed before saving so storage stays light.
-                    </p>
-                  </div>
-                  {uploadStatsLabel && (
-                    <span className="px-2.5 py-1 rounded-lg bg-[#E3F2DF] text-[#1D3F1E] text-[11px] font-semibold tabular-nums">
-                      {uploadStatsLabel}
-                    </span>
-                  )}
-                </div>
-
+              {/* Image Upload Block: Main product image + Upload image / file + Add more image (Max 3 images) */}
+              <div className="space-y-3 pb-4 border-b border-[#EAE6DC]">
                 <div className="flex flex-wrap items-center gap-4">
-                  <div className="w-24 h-24 rounded-2xl bg-white border border-[#EAE5D9] p-2 shrink-0 flex items-center justify-center">
-                    <ProductImage
-                      src={resolveCatalogImage(formState.image, editingProduct?.id)}
-                      alt={formState.name || 'Product preview'}
-                      className="w-full h-full object-contain mix-blend-multiply"
-                    />
+                  {/* Main Product Image Square */}
+                  <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-[#FBF9F4] border border-[#EAE5D9] p-2 shrink-0 flex flex-col items-center justify-center text-center overflow-hidden">
+                    {formState.image.trim() ? (
+                      <>
+                        <ProductImage
+                          src={resolveCatalogImage(formState.image, editingProduct?.id)}
+                          alt={formState.name || 'Main product image'}
+                          className="w-full h-full object-contain mix-blend-multiply"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleRemoveMainImage}
+                          className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer"
+                          aria-label="Remove main product image"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </>
+                    ) : (
+                      <div className="space-y-1 px-1">
+                        <ImagePlus className="w-5 h-5 text-neutral-400 mx-auto" />
+                        <p className="text-[11px] font-medium text-neutral-500 leading-tight">
+                          Main product image
+                        </p>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex-1 min-w-[220px] space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
+                  {/* Upload Image / File Button + Limit Info */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
                         disabled={uploadingPrimary}
                         onClick={() => primaryFileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                       >
                         {uploadingPrimary ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1226,162 +1434,132 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         )}
                         <span>
                           {uploadingPrimary
-                            ? 'Compressing & Uploading...'
-                            : 'Upload from File / Gallery'}
+                            ? 'Compressing...'
+                            : 'Upload image / file'}
                         </span>
                       </button>
 
-                      <button
-                        type="button"
-                        disabled={uploadingGallery}
-                        onClick={() => galleryFileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-[#F6F3EA] border border-[#EAE5D9] text-xs font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-60"
-                      >
-                        {uploadingGallery ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <ImagePlus className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {uploadingGallery ? 'Uploading...' : 'Add Gallery Photos'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowBuiltinPicker((prev) => !prev)}
-                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-neutral-600 hover:text-[#1D3F1E] underline underline-offset-2 cursor-pointer"
-                      >
-                        {showBuiltinPicker ? 'Hide Built-in Presets' : 'Use Built-in Sample'}
-                      </button>
+                      <span className="text-xs font-semibold text-neutral-600 tabular-nums">
+                        {totalUploadedImagesCount} / {MAX_PRODUCT_IMAGES} images
+                      </span>
                     </div>
 
-                    {/* Additional Gallery Thumbnails */}
-                    {formState.gallery.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {formState.gallery.map((gImg, idx) => (
-                          <div
-                            key={`${gImg}-${idx}`}
-                            className="relative w-12 h-12 rounded-lg bg-white border border-[#EAE5D9] p-1 group"
-                          >
-                            <ProductImage
-                              src={resolveCatalogImage(gImg, editingProduct?.id)}
-                              alt={`Gallery ${idx + 1}`}
-                              className="w-full h-full object-contain mix-blend-multiply"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setFormState((prev) => ({
-                                  ...prev,
-                                  gallery: prev.gallery.filter((_, i) => i !== idx),
-                                }))
-                              }
-                              className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center text-[10px] cursor-pointer"
-                              aria-label="Remove gallery photo"
-                            >
-                              <X className="w-2.5 h-2.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <p className="text-[11px] text-neutral-500">
+                      PNG, JPG, WebP, GIF, AVIF supported — compressed automatically (max{' '}
+                      {MAX_PRODUCT_IMAGES} images per product).
+                    </p>
 
-                    {showBuiltinPicker && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                        {BUILTIN_IMAGE_PRESETS.map((preset) => (
-                          <button
-                            key={preset.key}
-                            type="button"
-                            onClick={() =>
-                              setFormState((prev) => ({ ...prev, image: preset.key }))
-                            }
-                            className={`px-2 py-1 rounded-lg text-[11px] border cursor-pointer ${
-                              formState.image === preset.key
-                                ? 'bg-[#e8f0e6] border-[#3a6b35] text-[#1D3F1E] font-semibold'
-                                : 'bg-white border-[#EAE5D9] text-neutral-600'
-                            }`}
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
+                    {uploadStatsLabel && (
+                      <p className="text-[11px] font-semibold text-[#3a6b35] tabular-nums">
+                        {uploadStatsLabel}
+                      </p>
                     )}
                   </div>
+                </div>
+
+                {/* + Add more image row & extra thumbnails */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={
+                      uploadingGallery || totalUploadedImagesCount >= MAX_PRODUCT_IMAGES
+                    }
+                    onClick={() => galleryFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {uploadingGallery ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {totalUploadedImagesCount >= MAX_PRODUCT_IMAGES
+                        ? `Max ${MAX_PRODUCT_IMAGES} images added`
+                        : uploadingGallery
+                          ? 'Uploading...'
+                          : 'Add more image'}
+                    </span>
+                  </button>
+
+                  {formState.gallery.map((gImg, idx) => (
+                    <div
+                      key={`${gImg}-${idx}`}
+                      className="relative flex items-center gap-2 pr-2 pl-1.5 py-1 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]"
+                    >
+                      <div className="w-10 h-10 rounded-lg bg-white border border-[#EAE5D9] p-1 shrink-0">
+                        <ProductImage
+                          src={resolveCatalogImage(gImg, editingProduct?.id)}
+                          alt={`Product photo ${idx + 2}`}
+                          className="w-full h-full object-contain mix-blend-multiply"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handlePromoteGalleryImageToMain(idx)}
+                        className="text-[11px] font-semibold text-[#3a6b35] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Set main
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveGalleryImage(idx)}
+                        className="w-4 h-4 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer"
+                        aria-label={`Remove additional image ${idx + 1}`}
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
 
-              {/* Core Product Fields */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {/* Row 1: Product name * | Category * | Subcategory * */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                    Product Name *
+                  <label
+                    htmlFor="product-name-input"
+                    className="block text-xs font-semibold text-[#1D3F1E] mb-1"
+                  >
+                    Product name *
                   </label>
                   <input
+                    id="product-name-input"
                     type="text"
                     required
                     value={formState.name}
-                    onChange={(e) => setFormState((p) => ({ ...p, name: e.target.value }))}
+                    onChange={(e) =>
+                      setFormState((p) => ({ ...p, name: e.target.value }))
+                    }
                     placeholder="e.g. Makhana – Peri Peri"
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                    Short Display Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formState.shortName}
-                    onChange={(e) =>
-                      setFormState((p) => ({ ...p, shortName: e.target.value }))
-                    }
-                    placeholder="e.g. Peri Peri"
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                    Product Status
-                  </label>
-                  <select
-                    value={formState.isActive ? 'active' : 'inactive'}
-                    onChange={(e) =>
-                      setFormState((p) => ({ ...p, isActive: e.target.value === 'active' }))
-                    }
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                  <label
+                    htmlFor="product-category-select"
+                    className="block text-xs font-semibold text-[#1D3F1E] mb-1"
                   >
-                    <option value="active">Active (Visible on Storefront)</option>
-                    <option value="inactive">Inactive (Hidden from Storefront)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-[11px] font-semibold text-neutral-700">
-                      Category *
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setSubView('categories')}
-                      className="text-[10px] font-semibold text-[#3a6b35] hover:underline cursor-pointer"
-                    >
-                      Manage Categories
-                    </button>
-                  </div>
+                    Category *
+                  </label>
                   <select
+                    id="product-category-select"
+                    required
                     value={formState.category}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextCatName = e.target.value;
+                      const matchCat = categories.find(
+                        (c) =>
+                          c.name.trim().toLowerCase() === nextCatName.trim().toLowerCase()
+                      );
                       setFormState((p) => ({
                         ...p,
-                        category: e.target.value,
+                        category: nextCatName,
                         subcategory: '',
-                      }))
-                    }
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                      }));
+                      setCustomSubcategoryMode((matchCat?.subcategories.length ?? 0) === 0);
+                    }}
+                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                   >
                     {availableCategoryNames.length === 0 && (
                       <option value="Makhana">Makhana</option>
@@ -1395,105 +1573,136 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                    Subcategory / Flavour
-                  </label>
-                  <select
-                    value={formState.subcategory}
-                    onChange={(e) =>
-                      setFormState((p) => ({ ...p, subcategory: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                  >
-                    <option value="">None / General</option>
-                    {subcategoriesForSelectedCategory.map((sub) => (
-                      <option key={sub} value={sub}>
-                        {sub}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="product-subcategory-field"
+                      className="block text-xs font-semibold text-[#1D3F1E]"
+                    >
+                      Subcategory *
+                    </label>
+                    {customSubcategoryMode &&
+                      subcategoriesForSelectedCategory.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomSubcategoryMode(false)}
+                          className="text-[11px] font-semibold text-[#3a6b35] hover:underline cursor-pointer"
+                        >
+                          Choose from list
+                        </button>
+                      )}
+                  </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                    Or Type New Subcategory
-                  </label>
-                  <input
-                    type="text"
-                    value={formState.subcategory}
-                    onChange={(e) =>
-                      setFormState((p) => ({ ...p, subcategory: e.target.value }))
-                    }
-                    placeholder="e.g. Peri Peri, Salty, Cheese"
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                  />
+                  {!customSubcategoryMode && subcategoriesForSelectedCategory.length > 0 ? (
+                    <select
+                      id="product-subcategory-field"
+                      required
+                      value={formState.subcategory}
+                      onChange={(e) => {
+                        if (e.target.value === '__custom__') {
+                          setCustomSubcategoryMode(true);
+                          setFormState((p) => ({ ...p, subcategory: '' }));
+                        } else {
+                          setFormState((p) => ({ ...p, subcategory: e.target.value }));
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                    >
+                      <option value="">Select subcategory</option>
+                      {subcategoriesForSelectedCategory.map((sub) => (
+                        <option key={sub} value={sub}>
+                          {sub}
+                        </option>
+                      ))}
+                      <option value="__custom__">+ Type new subcategory...</option>
+                    </select>
+                  ) : (
+                    <input
+                      id="product-subcategory-field"
+                      type="text"
+                      required
+                      value={formState.subcategory}
+                      onChange={(e) =>
+                        setFormState((p) => ({ ...p, subcategory: e.target.value }))
+                      }
+                      placeholder="e.g. Peri Peri, Cream & Onion"
+                      className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                    />
+                  )}
                 </div>
               </div>
 
-              {/* Descriptions */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+              {/* Row 2: Short Description * + Product Status */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-start">
+                <div className="md:col-span-2">
+                  <label
+                    htmlFor="product-short-desc-input"
+                    className="block text-xs font-semibold text-[#1D3F1E] mb-1"
+                  >
                     Short Description *
                   </label>
-                  <textarea
-                    rows={2}
+                  <input
+                    id="product-short-desc-input"
+                    type="text"
                     required
                     value={formState.shortDescription}
                     onChange={(e) =>
                       setFormState((p) => ({ ...p, shortDescription: e.target.value }))
                     }
                     placeholder="Crisp roasted lotus seeds tossed in bold peri peri spice."
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                    Full Description
+                  <label
+                    htmlFor="product-status-select"
+                    className="block text-xs font-semibold text-[#1D3F1E] mb-1"
+                  >
+                    Product Status
                   </label>
-                  <textarea
-                    rows={2}
-                    value={formState.fullDescription}
+                  <select
+                    id="product-status-select"
+                    value={formState.isActive ? 'active' : 'inactive'}
                     onChange={(e) =>
-                      setFormState((p) => ({ ...p, fullDescription: e.target.value }))
+                      setFormState((p) => ({ ...p, isActive: e.target.value === 'active' }))
                     }
-                    placeholder="Detailed product story & tasting notes (defaults to short description if left blank)."
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                  />
+                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                  >
+                    <option value="active">Active (Visible on Storefront)</option>
+                    <option value="inactive">Inactive (Hidden from Storefront)</option>
+                  </select>
                 </div>
               </div>
 
-              {/* Pack Size & Pricing Builder (ZERO STOCK INPUTS) */}
-              <div className="rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-[#1D3F1E]">
-                      Pack Size &amp; Pricing *
-                    </p>
-                    <p className="text-[11px] text-neutral-500">
-                      Add one or more pack weights (e.g. 50g, 100g, 200g) with Selling Price and MRP.
-                    </p>
-                  </div>
+              {/* Row 3: Nutrition info * */}
+              <div>
+                <label
+                  htmlFor="product-nutrition-input"
+                  className="block text-xs font-semibold text-[#1D3F1E] mb-1"
+                >
+                  Nutrition info *
+                </label>
+                <input
+                  id="product-nutrition-input"
+                  type="text"
+                  required
+                  value={formState.nutritionText}
+                  onChange={(e) =>
+                    setFormState((p) => ({ ...p, nutritionText: e.target.value }))
+                  }
+                  placeholder="e.g. Energy: 410 kcal, Protein: 9.5 g, Total Fat: 11 g, Carbohydrates: 68 g"
+                  className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                />
+                <p className="text-[11px] text-neutral-500 mt-1">
+                  Approximate values per 100g separated by commas (shown in the Nutritional Info table on the product page).
+                </p>
+              </div>
 
-                  <div className="flex flex-wrap items-center gap-1">
-                    {QUICK_PACK_PRESETS.filter(
-                      (preset) =>
-                        !formState.packRows.some(
-                          (r) => r.packSize.toLowerCase() === preset.toLowerCase()
-                        )
-                    ).map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => addPackSizeRow(preset)}
-                        className="px-2 py-1 rounded-lg bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-[11px] font-semibold text-[#1D3F1E] cursor-pointer"
-                      >
-                        + {preset}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {/* Pack Size & Price * Section */}
+              <div className="rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-4 space-y-3">
+                <p className="text-xs font-bold text-[#1D3F1E]">
+                  Pack size &amp; Price *
+                </p>
 
                 <div className="space-y-2">
                   {formState.packRows.map((row) => {
@@ -1504,12 +1713,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         className="grid grid-cols-12 gap-2 items-center bg-white rounded-xl border border-[#EAE5D9] p-2.5"
                       >
                         <div className="col-span-4 sm:col-span-3">
-                          <label className="block text-[10px] font-semibold text-neutral-500 mb-0.5">
-                            Pack Size *
-                          </label>
                           <input
                             type="text"
                             required
+                            aria-label="Pack size"
                             value={row.packSize}
                             onChange={(e) => {
                               const nextVal = e.target.value;
@@ -1523,19 +1730,17 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                               }));
                             }}
                             placeholder="50g"
-                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg font-semibold text-[#1D3F1E] focus:outline-none focus:border-[#3a6b35]"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                           />
                         </div>
 
                         <div className="col-span-4 sm:col-span-3">
-                          <label className="block text-[10px] font-semibold text-neutral-500 mb-0.5">
-                            Selling Price (₹) *
-                          </label>
                           <input
                             type="number"
                             min="1"
                             step="1"
                             required
+                            aria-label={`Selling Price for ${row.packSize || 'pack'}`}
                             value={row.price}
                             onChange={(e) =>
                               setFormState((prev) => ({
@@ -1545,20 +1750,18 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                                 ),
                               }))
                             }
-                            placeholder="59"
-                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:border-[#3a6b35]"
+                            placeholder="Selling Price"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                           />
                         </div>
 
                         <div className="col-span-4 sm:col-span-3">
-                          <label className="block text-[10px] font-semibold text-neutral-500 mb-0.5">
-                            MRP (₹) *
-                          </label>
                           <input
                             type="number"
                             min="1"
                             step="1"
                             required
+                            aria-label={`MRP for ${row.packSize || 'pack'}`}
                             value={row.mrp}
                             onChange={(e) =>
                               setFormState((prev) => ({
@@ -1568,13 +1771,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                                 ),
                               }))
                             }
-                            placeholder="75"
-                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums text-neutral-600 focus:outline-none focus:border-[#3a6b35]"
+                            placeholder="MRP"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums text-neutral-700 focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                           />
                         </div>
 
-                        <div className="col-span-12 sm:col-span-3 flex items-center justify-between sm:justify-end gap-2 pt-1 sm:pt-3">
-                          <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-700 cursor-pointer">
+                        <div className="col-span-12 sm:col-span-3 flex items-center justify-between sm:justify-end gap-3 pt-1 sm:pt-0">
+                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D3F1E] cursor-pointer whitespace-nowrap">
                             <input
                               type="radio"
                               name="default-pack-size"
@@ -1593,10 +1796,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                             type="button"
                             disabled={formState.packRows.length <= 1}
                             onClick={() => removePackSizeRow(row.id)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 cursor-pointer disabled:opacity-40"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 whitespace-nowrap cursor-pointer disabled:opacity-40"
                           >
                             <Trash2 className="w-3 h-3" />
-                            <span>Remove</span>
+                            <span>Delete</span>
                           </button>
                         </div>
                       </div>
@@ -1604,8 +1807,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                   })}
                 </div>
 
-                {/* Add Custom Pack Size */}
-                <div className="flex items-center gap-2 pt-1">
+                {/* Add Size & Prices row matching sketch */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <input
                     type="text"
                     value={newPackSizeInput}
@@ -1616,123 +1819,35 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         addPackSizeRow();
                       }
                     }}
-                    placeholder="Custom pack size (e.g. 75g, 300g, 1kg)"
-                    className="flex-1 sm:max-w-xs px-3 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                    placeholder="Size & Prices (e.g. 200g or 200g 185 230)"
+                    className="flex-1 min-w-[200px] sm:max-w-xs px-3 py-2 text-xs bg-white border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
                   />
                   <button
                     type="button"
                     onClick={() => addPackSizeRow()}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:border-[#3a6b35] text-[#1D3F1E] text-xs font-semibold whitespace-nowrap cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Add Pack Size</span>
+                    <span>Add Pack size</span>
                   </button>
                 </div>
               </div>
 
-              {/* Optional Ingredients / Dietary / Nutrition Toggle */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedFields((p) => !p)}
-                  className="text-xs font-semibold text-[#3a6b35] hover:underline cursor-pointer"
-                >
-                  {showAdvancedFields
-                    ? 'Hide Ingredients, Dietary & Nutrition Details'
-                    : '+ Edit Ingredients, Dietary Tags & Nutrition Details'}
-                </button>
-
-                {showAdvancedFields && (
-                  <div className="mt-3 p-4 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] space-y-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                        Ingredients
-                      </label>
-                      <input
-                        type="text"
-                        value={formState.ingredients}
-                        onChange={(e) =>
-                          setFormState((p) => ({ ...p, ingredients: e.target.value }))
-                        }
-                        placeholder="Roasted Fox Nuts (Makhana), Cold-Pressed Oil, Spices"
-                        className="w-full px-3 py-2 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-4">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[11px] font-semibold text-neutral-700">
-                          Dietary:
-                        </span>
-                        {DIETARY_OPTIONS.map((tag) => {
-                          const checked = formState.dietary.includes(tag);
-                          return (
-                            <label
-                              key={tag}
-                              className="inline-flex items-center gap-1 text-xs text-neutral-700 cursor-pointer"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={(e) =>
-                                  setFormState((p) => ({
-                                    ...p,
-                                    dietary: e.target.checked
-                                      ? [...p.dietary, tag]
-                                      : p.dietary.filter((t) => t !== tag),
-                                  }))
-                                }
-                              />
-                              <span>{tag}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-
-                      <label className="inline-flex items-center gap-1.5 text-xs text-neutral-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formState.isBestSeller}
-                          onChange={(e) =>
-                            setFormState((p) => ({ ...p, isBestSeller: e.target.checked }))
-                          }
-                        />
-                        <span>Best Seller</span>
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 text-xs text-neutral-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formState.isNew}
-                          onChange={(e) =>
-                            setFormState((p) => ({ ...p, isNew: e.target.checked }))
-                          }
-                        />
-                        <span>New Launch</span>
-                      </label>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#EAE6DC]">
+              {/* Bottom Footer: Cancel + Save */}
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#EAE6DC]">
                 <button
                   type="button"
                   onClick={closeProductForm}
-                  className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] text-xs font-semibold text-neutral-700 cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-neutral-400 text-xs font-semibold text-neutral-700 whitespace-nowrap cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingForm || uploadingPrimary || uploadingGallery}
-                  className="px-5 py-2 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  className="px-5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
                 >
-                  {savingForm
-                    ? 'Saving...'
-                    : formMode === 'create'
-                      ? 'Create Product'
-                      : 'Save Product Changes'}
+                  {savingForm ? 'Saving...' : 'Save'}
                 </button>
               </div>
             </form>
