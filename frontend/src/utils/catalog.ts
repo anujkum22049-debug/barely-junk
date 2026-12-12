@@ -1,5 +1,6 @@
 import { BRAND_IMAGES, getProductById, PRODUCTS } from '../data/products';
 import { Order, PackSize, Product } from '../types';
+import { comparePackSizes } from '../../../shared/packSize.ts';
 import {
   isSafeProductImageValue,
   sanitizeSafeImageValue,
@@ -111,7 +112,7 @@ export function extractPackSizes(products: Product[]): PackSize[] {
       sizeSet.add(size);
     }
   }
-  return Array.from(sizeSet).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+  return Array.from(sizeSet).sort(comparePackSizes);
 }
 
 export function isProductInStock(product: Product): boolean {

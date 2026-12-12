@@ -111,11 +111,24 @@ describe('Phase 1 Admin Panel — Product Variant Availability & Serialization',
     ]);
 
     assert.equal(noneInStockOrAvailable.inStock, false);
+
+    const dynamicPacks = serializeProduct(
+      { ...baseProduct, defaultSize: '250g' },
+      [
+        { packSize: '1kg', pricePaise: 99900, mrpPaise: 119900, stockCount: 0, isAvailable: true },
+        { packSize: '500g', pricePaise: 54900, mrpPaise: 64900, stockCount: 0, isAvailable: true },
+        { packSize: '250g', pricePaise: 29900, mrpPaise: 34900, stockCount: 0, isAvailable: true },
+      ]
+    );
+    assert.equal(dynamicPacks.inStock, false);
+    assert.deepEqual(dynamicPacks.availableSizes, ['250g', '500g', '1kg']);
+    assert.equal(dynamicPacks.defaultSize, '250g');
+    assert.equal(dynamicPacks.prices['1kg']?.price, 999);
   });
 });
 
 describe('Phase 1 Admin Panel — Safe Product Validation & Delete Guard', () => {
-  it('validates complete 50g/100g/200g product creation payloads and partial detail patches', () => {
+  it('validates dynamic pack sizes with omitted stockCount on creation and partial detail patches', () => {
     const validCreate = createAdminProductSchema.safeParse({
       name: 'Himalayan Salt Makhana',
       shortName: 'Salted Makhana',
@@ -124,9 +137,9 @@ describe('Phase 1 Admin Panel — Safe Product Validation & Delete Guard', () =>
       shortDescription: 'Lightly roasted lotus seeds with pink salt.',
       fullDescription: 'Crisp slow-roasted fox nuts seasoned gently with Himalayan pink salt.',
       ingredients: 'Fox Nuts (85%), Olive Oil, Himalayan Pink Salt',
-      image: 'brand-makhana-bowl',
-      gallery: ['brand-makhana-bowl'],
-      defaultSize: '100g',
+      image: '/api/media/med_abc123',
+      gallery: ['/api/media/med_abc123'],
+      defaultSize: '250g',
       inStock: true,
       isActive: true,
       isBestSeller: false,
@@ -135,30 +148,33 @@ describe('Phase 1 Admin Panel — Safe Product Validation & Delete Guard', () =>
       dietary: ['Vegetarian', 'Gluten Free'],
       nutrition: [{ label: 'Energy', per100g: '360 kcal' }],
       variants: {
-        '50g': { price: 89, mrp: 110, stockCount: 50, isAvailable: true },
-        '100g': { price: 169, mrp: 199, stockCount: 75, isAvailable: true },
-        '200g': { price: 319, mrp: 369, stockCount: 30, isAvailable: false },
+        '50g': { price: 89, mrp: 110, isAvailable: true },
+        '100g': { price: 169, mrp: 199, isAvailable: true },
+        '250g': { price: 379, mrp: 429, isAvailable: true },
       },
     });
     assert.equal(validCreate.success, true);
+    if (validCreate.success) {
+      assert.equal(validCreate.data.variants['50g']?.stockCount, 0);
+      assert.equal(validCreate.data.variants['250g']?.stockCount, 0);
+    }
 
-    const missingVariant = createAdminProductSchema.safeParse({
+    const emptyVariants = createAdminProductSchema.safeParse({
       name: 'Incomplete Product',
       shortName: 'Incomplete',
       category: 'Makhana',
-      shortDescription: 'Missing 200g variant.',
-      fullDescription: 'Full description for incomplete test payload.',
+      shortDescription: 'Missing any variants.',
+      fullDescription: 'Full description for empty variants test payload.',
       ingredients: 'Fox Nuts',
-      variants: {
-        '50g': { price: 89, mrp: 110, stockCount: 10, isAvailable: true },
-        '100g': { price: 169, mrp: 199, stockCount: 10, isAvailable: true },
-      },
+      variants: {},
     });
-    assert.equal(missingVariant.success, false);
+    assert.equal(emptyVariants.success, false);
 
     const validPatch = patchProductSchema.safeParse({
       isActive: false,
+      subcategory: null,
       variantAvailability: { '50g': false, '100g': true },
+      removePackSizes: ['200g'],
       dietary: ['Vegetarian', 'High Protein'],
     });
     assert.equal(validPatch.success, true);
@@ -749,6 +765,26 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
       { variantId: 'v1', mode: 'adjust', quantity: 8, reason: 'Fresh batch received' }
     );
     assert.deepEqual(success, { variantId: 'v1', previousStock: 12, newStockCount: 20 });
+
+    let capturedAvailability: boolean | undefined;
+    const availabilityOnly = await adjustInventoryVariantWithGuard(
+      {
+        async getVariant(id) {
+          return { id, productId: 'p1', packSize: '100g', stockCount: 18, isAvailable: true };
+        },
+        async applyStockUpdateTx({ previousStock, quantity, nextIsAvailable }) {
+          capturedAvailability = nextIsAvailable;
+          return { newStockCount: previousStock + quantity };
+        },
+      },
+      { variantId: 'v1', mode: 'availability', quantity: 99, isAvailable: false }
+    );
+    assert.equal(capturedAvailability, false);
+    assert.deepEqual(availabilityOnly, {
+      variantId: 'v1',
+      previousStock: 18,
+      newStockCount: 18,
+    });
   });
 
   it('correlates order refund & refunding cancellation audit logs in buildRefundOrderSummaries', () => {
@@ -939,7 +975,11 @@ describe('Phase 1 & Final Admin Panel — Route Authorization & DB Fail-Safe Bou
         { method: 'GET', path: '/api/admin/customers/u1' },
         { method: 'GET', path: '/api/admin/audit-logs' },
         { method: 'GET', path: '/api/admin/inventory' },
+        { method: 'PATCH', path: '/api/admin/inventory/threshold' },
         { method: 'PATCH', path: '/api/admin/inventory/v1' },
+        { method: 'GET', path: '/api/admin/categories' },
+        { method: 'POST', path: '/api/admin/categories' },
+        { method: 'POST', path: '/api/admin/media' },
         { method: 'GET', path: '/api/admin/refunds' },
         { method: 'POST', path: '/api/admin/orders/o1/cancel' },
         { method: 'GET', path: '/api/admin/settings' },

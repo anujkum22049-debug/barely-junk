@@ -1,3 +1,4 @@
+import { comparePackSizes } from '../../../shared/packSize.ts';
 import { paiseToRupees } from '../../../shared/paymentMath.ts';
 import type {
   Address,
@@ -114,52 +115,46 @@ export function serializeProduct(
     isAvailable: boolean;
   }>
 ): Product {
-  const prices: Record<PackSize, { price: number; mrp: number }> = {
-    '50g': { price: 0, mrp: 0 },
-    '100g': { price: 0, mrp: 0 },
-    '200g': { price: 0, mrp: 0 },
-  };
-  const variantStock: Record<PackSize, number> = {
-    '50g': 0,
-    '100g': 0,
-    '200g': 0,
-  };
-  const variantAvailability: Record<PackSize, boolean> = {
-    '50g': true,
-    '100g': true,
-    '200g': true,
-  };
+  const prices: Record<PackSize, { price: number; mrp: number }> = {};
+  const variantStock: Record<PackSize, number> = {};
+  const variantAvailability: Record<PackSize, boolean> = {};
   const configuredSizes: PackSize[] = [];
   const inStockSizes: PackSize[] = [];
 
   for (const variant of variantRows) {
-    const size = variant.packSize as PackSize;
-    if (size === '50g' || size === '100g' || size === '200g') {
-      prices[size] = {
-        price: paiseToRupees(variant.pricePaise),
-        mrp: paiseToRupees(variant.mrpPaise),
-      };
-      variantStock[size] = Math.max(0, variant.stockCount);
-      variantAvailability[size] = Boolean(variant.isAvailable);
-      if (variant.isAvailable && variant.pricePaise > 0) {
-        configuredSizes.push(size);
-        if (variant.stockCount > 0) {
-          inStockSizes.push(size);
-        }
+    const size = (variant.packSize ?? '').trim() as PackSize;
+    if (!size) continue;
+    prices[size] = {
+      price: paiseToRupees(variant.pricePaise),
+      mrp: paiseToRupees(variant.mrpPaise),
+    };
+    variantStock[size] = Math.max(0, variant.stockCount);
+    variantAvailability[size] = Boolean(variant.isAvailable);
+    if (variant.isAvailable && variant.pricePaise > 0) {
+      if (!configuredSizes.includes(size)) configuredSizes.push(size);
+      if (variant.stockCount > 0 && !inStockSizes.includes(size)) {
+        inStockSizes.push(size);
       }
     }
   }
 
-  const sizeOrder: Record<PackSize, number> = { '50g': 1, '100g': 2, '200g': 3 };
-  configuredSizes.sort((a, b) => sizeOrder[a] - sizeOrder[b]);
-  inStockSizes.sort((a, b) => sizeOrder[a] - sizeOrder[b]);
+  configuredSizes.sort(comparePackSizes);
+  inStockSizes.sort(comparePackSizes);
+
+  const allVariantSizes = Object.keys(prices).sort(comparePackSizes);
+  const fallbackSize = (productRow.defaultSize || allVariantSizes[0] || '100g') as PackSize;
+  if (!prices[fallbackSize]) {
+    prices[fallbackSize] = { price: 0, mrp: 0 };
+  }
 
   const availableSizes: PackSize[] =
     inStockSizes.length > 0
       ? inStockSizes
       : configuredSizes.length > 0
         ? configuredSizes
-        : ['100g'];
+        : allVariantSizes.length > 0
+          ? allVariantSizes
+          : [fallbackSize];
 
   const hasVariantStock =
     variantRows.length === 0 ||

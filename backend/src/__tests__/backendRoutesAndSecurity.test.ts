@@ -167,7 +167,7 @@ describe('Serializers, Payment Guards & Public Review Aggregation', () => {
 
     assert.equal(outOfStock.inStock, false);
     assert.deepEqual(outOfStock.availableSizes, ['50g', '200g']);
-    assert.deepEqual(outOfStock.variantStock, { '50g': 0, '100g': 0, '200g': 0 });
+    assert.deepEqual(outOfStock.variantStock, { '50g': 0, '200g': 0 });
     assert.equal(outOfStock.prices['50g'].price, 79);
 
     const stocked = serializeProduct(
@@ -201,7 +201,7 @@ describe('Serializers, Payment Guards & Public Review Aggregation', () => {
     assert.equal(stocked.inStock, true);
     assert.deepEqual(stocked.availableSizes, ['50g', '200g']);
     assert.equal(stocked.defaultSize, '50g');
-    assert.deepEqual(stocked.variantStock, { '50g': 12, '100g': 0, '200g': 5 });
+    assert.deepEqual(stocked.variantStock, { '50g': 12, '200g': 5 });
   });
 
   it('serializes order shortage metadata cleanly', () => {

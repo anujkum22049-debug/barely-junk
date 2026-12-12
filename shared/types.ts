@@ -20,7 +20,7 @@ export type PageRoute =
 
 export type ProductCategory = string;
 
-export type PackSize = '50g' | '100g' | '200g';
+export type PackSize = string;
 
 export type DietaryTag = 'Vegetarian' | 'Gluten Free' | 'High Protein';
 
@@ -369,6 +369,7 @@ export interface AdminInventoryVariantItem {
   shortName: string;
   slug: string;
   category: string;
+  subcategory?: string;
   image: string;
   productInStock: boolean;
   productIsActive: boolean;
@@ -377,6 +378,40 @@ export interface AdminInventoryVariantItem {
   mrpRupees: number;
   stockCount: number;
   isAvailable: boolean;
+}
+
+export interface AdminCategoryItem {
+  id: string;
+  name: string;
+  subcategories: string[];
+  productCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StockHistoryActionType =
+  | 'add'
+  | 'remove'
+  | 'set'
+  | 'order_deducted'
+  | 'order_restored'
+  | 'availability';
+
+export interface AdminStockHistoryItem {
+  id: string;
+  productId: string;
+  productName: string;
+  subcategory?: string;
+  variantId: string;
+  packSize: PackSize;
+  previousStock: number;
+  changeAmount: number;
+  newStock: number;
+  actionType: StockHistoryActionType;
+  reason: string;
+  actorEmail?: string;
+  orderId?: string;
+  createdAt: string;
 }
 
 export interface AdminAuditLogItem {

@@ -16,7 +16,8 @@ describe('Phase 1 — Cart Initialization, OTP HTML Escaping & Production Refund
     assert.deepEqual(
       sanitizeStoredCartItems([
         { productId: '', packSize: '100g', quantity: 1 },
-        { productId: 'p1', packSize: '500g', quantity: 2 },
+        { productId: 'p1', packSize: '   ', quantity: 2 },
+        { productId: 'p1', packSize: 'x'.repeat(40), quantity: 2 },
         { productId: 'p1', packSize: '100g', quantity: 0 },
       ]),
       []
@@ -26,8 +27,12 @@ describe('Phase 1 — Cart Initialization, OTP HTML Escaping & Production Refund
       sanitizeStoredCartItems([
         { productId: 'makhana-sour-cream-onion', packSize: '100g', quantity: 2 },
         { productId: 'makhana-sour-cream-onion', packSize: '100g', quantity: 3 },
+        { productId: 'p1', packSize: '500g', quantity: 2 },
       ]),
-      [{ productId: 'makhana-sour-cream-onion', packSize: '100g', quantity: 5 }]
+      [
+        { productId: 'makhana-sour-cream-onion', packSize: '100g', quantity: 5 },
+        { productId: 'p1', packSize: '500g', quantity: 2 },
+      ]
     );
   });
 

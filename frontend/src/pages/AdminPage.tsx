@@ -4,12 +4,10 @@ import {
   Activity,
   AlertCircle,
   AlertTriangle,
-  Archive,
   Boxes,
   CheckCircle2,
   ChevronRight,
   ClipboardList,
-  Edit3,
   Eye,
   IndianRupee,
   LayoutDashboard,
@@ -17,18 +15,17 @@ import {
   Lock,
   MessageSquare,
   Package,
-  Plus,
   RefreshCw,
   RotateCcw,
   Settings,
   ShieldCheck,
   ShoppingBag,
-  Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
+import { AdminInventoryTab } from '../components/AdminInventoryTab';
+import { AdminProductsTab } from '../components/AdminProductsTab';
 import { AdminSystemHealthTab } from '../components/AdminSystemHealthTab';
-import { ProductImage } from '../components/ProductImage';
 import { StarRatingDisplay } from '../components/StarRating';
 import { useStore } from '../context/StoreContext';
 import { auth, googleAuthProvider } from '../lib/firebase';
@@ -37,11 +34,9 @@ import { ApiError } from '../services/apiClient';
 import { requestEmailOtp, stepUpAdminAuth } from '../services/authService';
 import {
   AdminReviewItem,
-  adjustAdminInventoryVariant,
   cancelAdminOrder,
-  createAdminProduct,
-  deleteAdminProduct,
   fetchAdminAuditLogs,
+  fetchAdminCategories,
   fetchAdminCustomerDetail,
   fetchAdminCustomers,
   fetchAdminInventory,
@@ -55,7 +50,6 @@ import {
   moderateAdminReview,
   resolveAdminOrderShortage,
   updateAdminOrderStatus,
-  updateAdminProduct,
   updateAdminStoreSettings,
 } from '../services/adminService';
 import { paiseToRupees, rupeesToPaise } from '../services/paymentService';
@@ -65,17 +59,16 @@ import {
 } from '../services/reviewService';
 import {
   AdminAuditLogItem,
+  AdminCategoryItem,
   AdminCustomerDetail,
   AdminCustomerSummary,
   AdminInventoryVariantItem,
   AdminOverviewMetrics,
   AdminPaginationMeta,
   AdminRefundOrderSummary,
-  DietaryTag,
-  NutritionRow,
+  AdminStockHistoryItem,
   Order,
   OrderStatus,
-  PackSize,
   Product,
   ReviewStatus,
   StoreSettings,
@@ -83,7 +76,6 @@ import {
 import {
   hydrateBackendOrderImages,
   hydrateBackendProduct,
-  resolveCatalogImage,
 } from '../utils/catalog';
 import { getOrderStatusMeta, getPaymentStatusMeta } from '../utils/orderStatus';
 
@@ -102,8 +94,8 @@ type AdminTab =
 const ADMIN_NAV_ITEMS: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
   { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
   { id: 'orders', label: 'Orders', icon: <Package className="w-4 h-4" /> },
+  { id: 'products', label: 'Products', icon: <ShoppingBag className="w-4 h-4" /> },
   { id: 'inventory', label: 'Inventory', icon: <Boxes className="w-4 h-4" /> },
-  { id: 'products', label: 'Products & Stock', icon: <ShoppingBag className="w-4 h-4" /> },
   { id: 'customers', label: 'Customers', icon: <Users className="w-4 h-4" /> },
   { id: 'refunds', label: 'Refunds', icon: <RotateCcw className="w-4 h-4" /> },
   { id: 'reviews', label: 'Rating Moderation', icon: <MessageSquare className="w-4 h-4" /> },
@@ -112,116 +104,7 @@ const ADMIN_NAV_ITEMS: { id: AdminTab; label: string; icon: React.ReactNode }[] 
   { id: 'system-health', label: 'System Health', icon: <Activity className="w-4 h-4" /> },
 ];
 
-const BUILTIN_IMAGE_KEYS = [
-  { key: 'makhana-sour-cream-onion', label: 'Sour Cream & Onion Makhana' },
-  { key: 'makhana-tangy-masala', label: 'Tangy Masala Makhana' },
-  { key: 'namkeen-chatpata-mix', label: 'Chatpata Mix Namkeen' },
-  { key: 'potato-chips-classic-salted', label: 'Classic Salted Potato Chips' },
-  { key: 'peri-peri-makhana', label: 'Peri Peri Makhana' },
-  { key: 'namkeen-masala-magic', label: 'Masala Magic Namkeen' },
-  { key: 'brand-makhana-bowl', label: 'Barely Junk Makhana Bowl' },
-];
 
-const CATEGORY_SUGGESTIONS = ['Makhana', 'Namkeen', 'Chips', 'Healthy Snacks'];
-const DIETARY_OPTIONS: DietaryTag[] = ['Vegetarian', 'Gluten Free', 'High Protein'];
-
-interface ProductDetailsDraft {
-  name: string;
-  shortName: string;
-  category: string;
-  subcategory: string;
-  shortDescription: string;
-  fullDescription: string;
-  ingredients: string;
-  image: string;
-  galleryText: string;
-  defaultSize: PackSize;
-  popularityScore: string;
-  isBestSeller: boolean;
-  isNew: boolean;
-  inStock: boolean;
-  isActive: boolean;
-  dietary: DietaryTag[];
-  nutrition: NutritionRow[];
-}
-
-interface NewProductVariantDraft {
-  price: string;
-  mrp: string;
-  stockCount: string;
-  isAvailable: boolean;
-}
-
-interface InventoryAdjustDraft {
-  mode: 'adjust' | 'set';
-  quantity: string;
-  isAvailable: boolean;
-  reason: string;
-}
-
-function createEmptyProductDetailsDraft(): ProductDetailsDraft {
-  return {
-    name: '',
-    shortName: '',
-    category: 'Makhana',
-    subcategory: '',
-    shortDescription: '',
-    fullDescription: '',
-    ingredients: '',
-    image: 'brand-makhana-bowl',
-    galleryText: 'brand-makhana-bowl',
-    defaultSize: '100g',
-    popularityScore: '85',
-    isBestSeller: false,
-    isNew: true,
-    inStock: true,
-    isActive: true,
-    dietary: ['Vegetarian'],
-    nutrition: [
-      { label: 'Energy', per100g: '410 kcal' },
-      { label: 'Protein', per100g: '9.5 g' },
-    ],
-  };
-}
-
-function createDefaultVariantDrafts(): Record<PackSize, NewProductVariantDraft> {
-  return {
-    '50g': { price: '59', mrp: '75', stockCount: '100', isAvailable: true },
-    '100g': { price: '99', mrp: '120', stockCount: '100', isAvailable: true },
-    '200g': { price: '185', mrp: '230', stockCount: '100', isAvailable: true },
-  };
-}
-
-function productToDetailsDraft(
-  product: Product,
-  rawImage?: string,
-  rawGallery?: string[]
-): ProductDetailsDraft {
-  const imageVal = rawImage ?? product.image;
-  const galleryVal = rawGallery && rawGallery.length > 0 ? rawGallery : product.gallery;
-  return {
-    name: product.name,
-    shortName: product.shortName,
-    category: product.category,
-    subcategory: product.subcategory ?? '',
-    shortDescription: product.shortDescription,
-    fullDescription: product.fullDescription,
-    ingredients: product.ingredients,
-    image: imageVal,
-    galleryText: galleryVal.join(', '),
-    defaultSize: product.defaultSize,
-    popularityScore: String(product.popularityScore ?? 80),
-    isBestSeller: Boolean(product.isBestSeller),
-    isNew: Boolean(product.isNew),
-    inStock: product.inStock !== false,
-    isActive: product.isActive !== false,
-    dietary: [...product.dietary],
-    nutrition:
-      product.nutrition.length > 0
-        ? product.nutrition.map((n) => ({ ...n }))
-        : [{ label: 'Energy', per100g: '400 kcal' }],
-  };
-}
 
 function formatDateTimeDisplay(iso: string): string {
   const parsed = new Date(iso);
@@ -276,7 +159,9 @@ export const AdminPage: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [inventoryVariants, setInventoryVariants] = useState<AdminInventoryVariantItem[]>([]);
   const [lowStockThreshold, setLowStockThreshold] = useState<number>(10);
+  const [stockHistory, setStockHistory] = useState<AdminStockHistoryItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<AdminCategoryItem[]>([]);
   const [refundSummaries, setRefundSummaries] = useState<AdminRefundOrderSummary[]>([]);
   const [reviews, setReviews] = useState<AdminReviewItem[]>([]);
   const [customers, setCustomers] = useState<AdminCustomerSummary[]>([]);
@@ -306,17 +191,6 @@ export const AdminPage: React.FC = () => {
     >
   >({});
 
-  // Inventory filter, search & per-variant draft state
-  const [inventoryFilter, setInventoryFilter] = useState<
-    'All' | 'LowStock' | 'OutOfStock' | 'Disabled'
-  >('All');
-  const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState('All');
-  const [inventorySearch, setInventorySearch] = useState('');
-  const [inventoryDrafts, setInventoryDrafts] = useState<Record<string, InventoryAdjustDraft>>(
-    {}
-  );
-  const [busyVariantId, setBusyVariantId] = useState<string | null>(null);
-
   // Refund filter, pagination & inline 2-step confirmation state
   const [refundFilter, setRefundFilter] = useState<'All' | 'Refundable' | 'Refunded'>('All');
   const [refundSearch, setRefundSearch] = useState('');
@@ -329,36 +203,9 @@ export const AdminPage: React.FC = () => {
   const [refundConfirmStep, setRefundConfirmStep] = useState(false);
   const [refundBusy, setRefundBusy] = useState(false);
 
-  // Product editing, filtering, creation & deletion state
-  const [productSearch, setProductSearch] = useState('');
-  const [productCategoryFilter, setProductCategoryFilter] = useState('All');
-  const [productActiveFilter, setProductActiveFilter] = useState<'All' | 'Active' | 'Archived'>(
-    'All'
-  );
-  const [priceDrafts, setPriceDrafts] = useState<
-    Record<string, Record<PackSize, { price: string; mrp: string }>>
-  >({});
-  const [stockDrafts, setStockDrafts] = useState<
-    Record<string, Record<PackSize, string>>
-  >({});
-  const [availabilityDrafts, setAvailabilityDrafts] = useState<
-    Record<string, Record<PackSize, boolean>>
-  >({});
   const [rawProductMedia, setRawProductMedia] = useState<
     Record<string, { image: string; gallery: string[] }>
   >({});
-  const [busyProductId, setBusyProductId] = useState<string | null>(null);
-  const [showCreateProduct, setShowCreateProduct] = useState(false);
-  const [createDraft, setCreateDraft] = useState<ProductDetailsDraft>(
-    createEmptyProductDetailsDraft
-  );
-  const [createVariantDrafts, setCreateVariantDrafts] = useState<
-    Record<PackSize, NewProductVariantDraft>
-  >(createDefaultVariantDrafts);
-  const [creatingProduct, setCreatingProduct] = useState(false);
-  const [editingProductId, setEditingProductId] = useState<string | null>(null);
-  const [editDetailsDraft, setEditDetailsDraft] = useState<ProductDetailsDraft | null>(null);
-  const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
 
   // Rating moderation filter & search state
   const [reviewFilter, setReviewFilter] = useState<'All' | ReviewStatus>('All');
@@ -481,65 +328,14 @@ export const AdminPage: React.FC = () => {
 
   const syncProductDraftsFromList = useCallback((rawList: Product[]) => {
     const rawMedia: Record<string, { image: string; gallery: string[] }> = {};
-    const drafts: Record<string, Record<PackSize, { price: string; mrp: string }>> = {};
-    const nextStockDrafts: Record<string, Record<PackSize, string>> = {};
-    const nextAvailabilityDrafts: Record<string, Record<PackSize, boolean>> = {};
-
     for (const raw of rawList) {
       rawMedia[raw.id] = {
         image: raw.image,
         gallery: Array.isArray(raw.gallery) ? [...raw.gallery] : [raw.image],
       };
-      drafts[raw.id] = {
-        '50g': {
-          price: String(raw.prices['50g']?.price ?? ''),
-          mrp: String(raw.prices['50g']?.mrp ?? ''),
-        },
-        '100g': {
-          price: String(raw.prices['100g']?.price ?? ''),
-          mrp: String(raw.prices['100g']?.mrp ?? ''),
-        },
-        '200g': {
-          price: String(raw.prices['200g']?.price ?? ''),
-          mrp: String(raw.prices['200g']?.mrp ?? ''),
-        },
-      };
-      nextStockDrafts[raw.id] = {
-        '50g': String(raw.variantStock?.['50g'] ?? 100),
-        '100g': String(raw.variantStock?.['100g'] ?? 100),
-        '200g': String(raw.variantStock?.['200g'] ?? 100),
-      };
-      nextAvailabilityDrafts[raw.id] = {
-        '50g': raw.variantAvailability?.['50g'] ?? true,
-        '100g': raw.variantAvailability?.['100g'] ?? true,
-        '200g': raw.variantAvailability?.['200g'] ?? true,
-      };
     }
-
     setRawProductMedia(rawMedia);
-    setPriceDrafts(drafts);
-    setStockDrafts(nextStockDrafts);
-    setAvailabilityDrafts(nextAvailabilityDrafts);
   }, []);
-
-  const syncInventoryDraftsFromList = useCallback(
-    (variants: AdminInventoryVariantItem[]) => {
-      setInventoryDrafts((prev) => {
-        const next: Record<string, InventoryAdjustDraft> = {};
-        for (const item of variants) {
-          const prior = prev[item.variantId];
-          next[item.variantId] = {
-            mode: prior?.mode ?? 'adjust',
-            quantity: prior?.quantity ?? '0',
-            isAvailable: item.isAvailable,
-            reason: prior?.reason ?? '',
-          };
-        }
-        return next;
-      });
-    },
-    []
-  );
 
   const initialLoadDoneRef = useRef(false);
 
@@ -553,6 +349,7 @@ export const AdminPage: React.FC = () => {
         ordersRes,
         inventoryRes,
         productsRes,
+        categoriesRes,
         refundsRes,
         reviewsRes,
         customersRes,
@@ -563,6 +360,7 @@ export const AdminPage: React.FC = () => {
         fetchAdminOrders({ page: 1, limit: 50 }),
         fetchAdminInventory(),
         fetchAdminProducts(),
+        fetchAdminCategories(),
         fetchAdminRefunds({ page: 1, limit: 50 }),
         fetchAdminReviews(),
         fetchAdminCustomers({ page: 1, limit: 50 }),
@@ -576,9 +374,10 @@ export const AdminPage: React.FC = () => {
       setOrdersPagination(ordersRes.pagination ?? null);
       setInventoryVariants(inventoryRes.variants);
       setLowStockThreshold(inventoryRes.lowStockThreshold);
-      syncInventoryDraftsFromList(inventoryRes.variants);
+      setStockHistory(inventoryRes.stockHistory ?? []);
       syncProductDraftsFromList(productsRes.products);
       setProducts(productsRes.products.map(hydrateBackendProduct));
+      setCategories(categoriesRes.categories);
       setRefundSummaries(
         refundsRes.refunds.map((entry) => ({
           ...entry,
@@ -608,7 +407,7 @@ export const AdminPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, syncInventoryDraftsFromList, syncProductDraftsFromList]);
+  }, [isAdmin, syncProductDraftsFromList]);
 
   useEffect(() => {
     void loadAllAdminData();
@@ -722,17 +521,23 @@ export const AdminPage: React.FC = () => {
   }, []);
 
   const refreshInventoryAndOverview = useCallback(() => {
-    void Promise.all([fetchAdminInventory(), fetchAdminOverview(), fetchAdminProducts()])
-      .then(([invRes, ovRes, prodRes]) => {
+    void Promise.all([
+      fetchAdminInventory(),
+      fetchAdminOverview(),
+      fetchAdminProducts(),
+      fetchAdminCategories(),
+    ])
+      .then(([invRes, ovRes, prodRes, catRes]) => {
         setInventoryVariants(invRes.variants);
         setLowStockThreshold(invRes.lowStockThreshold);
-        syncInventoryDraftsFromList(invRes.variants);
+        setStockHistory(invRes.stockHistory ?? []);
         setMetrics(ovRes.metrics);
         syncProductDraftsFromList(prodRes.products);
         setProducts(prodRes.products.map(hydrateBackendProduct));
+        setCategories(catRes.categories);
       })
       .catch(() => {});
-  }, [syncInventoryDraftsFromList, syncProductDraftsFromList]);
+  }, [syncProductDraftsFromList]);
 
   const refreshRefundSummaries = useCallback(() => {
     void fetchAdminRefunds({
@@ -781,62 +586,7 @@ export const AdminPage: React.FC = () => {
     });
   }, [orderFilter, orderSearch, orders, ordersPagination]);
 
-  const inventoryCategories = useMemo(() => {
-    return Array.from(new Set(inventoryVariants.map((v) => v.category))).sort();
-  }, [inventoryVariants]);
 
-  const filteredInventory = useMemo(() => {
-    const query = inventorySearch.trim().toLowerCase();
-    return inventoryVariants.filter((item) => {
-      if (inventoryFilter === 'OutOfStock' && item.stockCount > 0) return false;
-      if (
-        inventoryFilter === 'LowStock' &&
-        (item.stockCount <= 0 || item.stockCount > lowStockThreshold)
-      ) {
-        return false;
-      }
-      if (inventoryFilter === 'Disabled' && item.isAvailable) return false;
-      if (inventoryCategoryFilter !== 'All' && item.category !== inventoryCategoryFilter) {
-        return false;
-      }
-      if (!query) return true;
-      return (
-        item.productName.toLowerCase().includes(query) ||
-        item.shortName.toLowerCase().includes(query) ||
-        item.packSize.toLowerCase().includes(query) ||
-        item.category.toLowerCase().includes(query)
-      );
-    });
-  }, [
-    inventoryCategoryFilter,
-    inventoryFilter,
-    inventorySearch,
-    inventoryVariants,
-    lowStockThreshold,
-  ]);
-
-  const productCategories = useMemo(() => {
-    return Array.from(new Set(products.map((p) => p.category))).sort();
-  }, [products]);
-
-  const filteredProducts = useMemo(() => {
-    const query = productSearch.trim().toLowerCase();
-    return products.filter((p) => {
-      const isActive = p.isActive !== false;
-      if (productActiveFilter === 'Active' && !isActive) return false;
-      if (productActiveFilter === 'Archived' && isActive) return false;
-      if (productCategoryFilter !== 'All' && p.category !== productCategoryFilter) {
-        return false;
-      }
-      if (!query) return true;
-      return (
-        p.name.toLowerCase().includes(query) ||
-        p.shortName.toLowerCase().includes(query) ||
-        p.slug.toLowerCase().includes(query) ||
-        p.ingredients.toLowerCase().includes(query)
-      );
-    });
-  }, [productActiveFilter, productCategoryFilter, productSearch, products]);
 
   const filteredRefundSummaries = useMemo(() => {
     if (refundsPagination !== null) {
@@ -1163,365 +913,7 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const handleSaveInventoryVariant = async (variant: AdminInventoryVariantItem) => {
-    const draft = inventoryDrafts[variant.variantId];
-    if (!draft) return;
 
-    const quantityNum = Math.floor(Number(draft.quantity));
-    if (!Number.isFinite(quantityNum)) {
-      showToast('Enter a valid whole number for stock adjustment.');
-      return;
-    }
-    if (draft.mode === 'set' && quantityNum < 0) {
-      showToast('Exact stock count cannot be negative.');
-      return;
-    }
-    if (draft.mode === 'adjust' && variant.stockCount + quantityNum < 0) {
-      showToast(
-        `Cannot remove ${Math.abs(quantityNum)} units; only ${variant.stockCount} available.`
-      );
-      return;
-    }
-
-    setBusyVariantId(variant.variantId);
-    try {
-      const res = await adjustAdminInventoryVariant(variant.variantId, {
-        mode: draft.mode,
-        quantity: quantityNum,
-        isAvailable: draft.isAvailable,
-        reason: draft.reason.trim() || undefined,
-      });
-
-      setInventoryVariants((prev) =>
-        prev.map((v) => (v.variantId === variant.variantId ? res.variant : v))
-      );
-      setInventoryDrafts((prev) => ({
-        ...prev,
-        [variant.variantId]: {
-          mode: 'adjust',
-          quantity: '0',
-          isAvailable: res.variant.isAvailable,
-          reason: '',
-        },
-      }));
-      void refreshCatalog();
-      refreshInventoryAndOverview();
-      refreshAuditTrail();
-      showToast(
-        `${variant.shortName} (${variant.packSize}) stock updated: ${res.adjustment.previousStock} → ${res.adjustment.newStockCount}`
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to adjust inventory.');
-    } finally {
-      setBusyVariantId(null);
-    }
-  };
-
-  const handleToggleProductField = async (
-    product: Product,
-    patch: { inStock?: boolean; isActive?: boolean }
-  ) => {
-    setBusyProductId(product.id);
-    try {
-      const res = await updateAdminProduct(product.id, patch);
-      const rawUpdated = res.product;
-      const updated = hydrateBackendProduct(rawUpdated);
-      setProducts((prev) => prev.map((p) => (p.id === product.id ? updated : p)));
-      void refreshCatalog();
-      refreshInventoryAndOverview();
-      refreshAuditTrail();
-      showToast(
-        patch.isActive === false
-          ? `Archived ${updated.shortName} (hidden from storefront)`
-          : patch.isActive === true
-            ? `Restored ${updated.shortName} to storefront`
-            : patch.inStock === false
-              ? `Marked ${updated.shortName} Out of Stock on storefront`
-              : patch.inStock === true
-                ? `Marked ${updated.shortName} In Stock`
-                : `Updated ${updated.shortName}`
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to update product.');
-    } finally {
-      setBusyProductId(null);
-    }
-  };
-
-  const handleSaveProductPrices = async (productId: string) => {
-    const draft = priceDrafts[productId];
-    const stockDraft = stockDrafts[productId];
-    const availDraft = availabilityDrafts[productId];
-    if (!draft) return;
-
-    const pricesPatch: Partial<Product['prices']> = {};
-    const variantStockPatch: Partial<Record<PackSize, number>> = {};
-    const variantAvailPatch: Partial<Record<PackSize, boolean>> = {};
-
-    for (const size of ['50g', '100g', '200g'] as const) {
-      const price = Number(draft[size]?.price);
-      const mrp = Number(draft[size]?.mrp);
-      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(mrp) || mrp <= 0) {
-        showToast(`Enter valid positive prices for ${size}.`);
-        return;
-      }
-      pricesPatch[size] = { price, mrp: Math.max(price, mrp) };
-
-      if (stockDraft && stockDraft[size] !== undefined && stockDraft[size] !== '') {
-        const stockVal = Math.floor(Number(stockDraft[size]));
-        if (!Number.isFinite(stockVal) || stockVal < 0) {
-          showToast(`Enter a valid non-negative stock count for ${size}.`);
-          return;
-        }
-        variantStockPatch[size] = stockVal;
-      }
-
-      if (availDraft && availDraft[size] !== undefined) {
-        variantAvailPatch[size] = availDraft[size];
-      }
-    }
-
-    setBusyProductId(productId);
-    try {
-      const res = await updateAdminProduct(productId, {
-        prices: pricesPatch,
-        variantStock: variantStockPatch,
-        variantAvailability: variantAvailPatch,
-      });
-      const updated = hydrateBackendProduct(res.product);
-      setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
-      void refreshCatalog();
-      refreshInventoryAndOverview();
-      refreshAuditTrail();
-      showToast(`Saved pricing, stock & availability for ${updated.shortName}`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to save prices.');
-    } finally {
-      setBusyProductId(null);
-    }
-  };
-
-  const handleOpenEditDetails = (product: Product) => {
-    if (editingProductId === product.id) {
-      setEditingProductId(null);
-      setEditDetailsDraft(null);
-      return;
-    }
-    const rawMedia = rawProductMedia[product.id];
-    setEditingProductId(product.id);
-    setEditDetailsDraft(productToDetailsDraft(product, rawMedia?.image, rawMedia?.gallery));
-  };
-
-  const handleSaveProductDetails = async (productId: string) => {
-    if (!editDetailsDraft) return;
-    if (editDetailsDraft.name.trim().length < 2 || editDetailsDraft.shortName.trim().length < 2) {
-      showToast('Product name and short name must each be at least 2 characters.');
-      return;
-    }
-    if (editDetailsDraft.category.trim().length < 2) {
-      showToast('Please enter a valid product category.');
-      return;
-    }
-    if (
-      editDetailsDraft.shortDescription.trim().length < 5 ||
-      editDetailsDraft.fullDescription.trim().length < 5
-    ) {
-      showToast('Short and full descriptions must be at least 5 characters.');
-      return;
-    }
-    if (editDetailsDraft.ingredients.trim().length < 2) {
-      showToast('Please list product ingredients.');
-      return;
-    }
-
-    const imageKey = editDetailsDraft.image.trim() || 'brand-makhana-bowl';
-    const galleryList = editDetailsDraft.galleryText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const cleanedNutrition = editDetailsDraft.nutrition
-      .map((row) => ({ label: row.label.trim(), per100g: row.per100g.trim() }))
-      .filter((row) => row.label && row.per100g);
-
-    const score = Math.min(
-      1000,
-      Math.max(0, Math.round(Number(editDetailsDraft.popularityScore) || 80))
-    );
-
-    setBusyProductId(productId);
-    try {
-      const res = await updateAdminProduct(productId, {
-        name: editDetailsDraft.name.trim(),
-        shortName: editDetailsDraft.shortName.trim(),
-        category: editDetailsDraft.category.trim(),
-        subcategory: editDetailsDraft.subcategory.trim() || null,
-        shortDescription: editDetailsDraft.shortDescription.trim(),
-        fullDescription: editDetailsDraft.fullDescription.trim(),
-        ingredients: editDetailsDraft.ingredients.trim(),
-        image: imageKey,
-        gallery: galleryList.length > 0 ? galleryList : [imageKey],
-        defaultSize: editDetailsDraft.defaultSize,
-        popularityScore: score,
-        isBestSeller: editDetailsDraft.isBestSeller,
-        isNew: editDetailsDraft.isNew,
-        dietary: editDetailsDraft.dietary,
-        nutrition: cleanedNutrition,
-      });
-
-      const rawUpdated = res.product;
-      setRawProductMedia((prev) => ({
-        ...prev,
-        [productId]: { image: rawUpdated.image, gallery: [...rawUpdated.gallery] },
-      }));
-      const updated = hydrateBackendProduct(rawUpdated);
-      setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
-      setEditingProductId(null);
-      setEditDetailsDraft(null);
-      void refreshCatalog();
-      refreshInventoryAndOverview();
-      refreshAuditTrail();
-      showToast(`Saved full details for ${updated.shortName}`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to save product details.');
-    } finally {
-      setBusyProductId(null);
-    }
-  };
-
-  const handleCreateProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (createDraft.name.trim().length < 2 || createDraft.shortName.trim().length < 2) {
-      showToast('Enter product name and short name (at least 2 characters).');
-      return;
-    }
-    if (createDraft.category.trim().length < 2) {
-      showToast('Please provide a category.');
-      return;
-    }
-    if (
-      createDraft.shortDescription.trim().length < 5 ||
-      createDraft.fullDescription.trim().length < 5
-    ) {
-      showToast('Enter short and full descriptions (at least 5 characters).');
-      return;
-    }
-    if (createDraft.ingredients.trim().length < 2) {
-      showToast('Please enter ingredients.');
-      return;
-    }
-
-    const variantsPayload = {} as Record<
-      PackSize,
-      { price: number; mrp: number; stockCount: number; isAvailable: boolean }
-    >;
-
-    for (const size of ['50g', '100g', '200g'] as const) {
-      const vd = createVariantDrafts[size];
-      const price = Number(vd.price);
-      const mrp = Number(vd.mrp);
-      const stockCount = Math.floor(Number(vd.stockCount));
-      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(mrp) || mrp <= 0) {
-        showToast(`Enter valid positive prices for ${size}.`);
-        return;
-      }
-      if (!Number.isFinite(stockCount) || stockCount < 0) {
-        showToast(`Enter valid non-negative stock for ${size}.`);
-        return;
-      }
-      variantsPayload[size] = {
-        price,
-        mrp: Math.max(price, mrp),
-        stockCount,
-        isAvailable: vd.isAvailable,
-      };
-    }
-
-    const imageKey = createDraft.image.trim() || 'brand-makhana-bowl';
-    const galleryList = createDraft.galleryText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const cleanedNutrition = createDraft.nutrition
-      .map((row) => ({ label: row.label.trim(), per100g: row.per100g.trim() }))
-      .filter((row) => row.label && row.per100g);
-
-    setCreatingProduct(true);
-    try {
-      const res = await createAdminProduct({
-        name: createDraft.name.trim(),
-        shortName: createDraft.shortName.trim(),
-        category: createDraft.category.trim(),
-        subcategory: createDraft.subcategory.trim() || undefined,
-        shortDescription: createDraft.shortDescription.trim(),
-        fullDescription: createDraft.fullDescription.trim(),
-        ingredients: createDraft.ingredients.trim(),
-        image: imageKey,
-        gallery: galleryList.length > 0 ? galleryList : [imageKey],
-        defaultSize: createDraft.defaultSize,
-        inStock: createDraft.inStock,
-        isActive: createDraft.isActive,
-        isBestSeller: createDraft.isBestSeller,
-        isNew: createDraft.isNew,
-        popularityScore: Math.min(
-          1000,
-          Math.max(0, Math.round(Number(createDraft.popularityScore) || 80))
-        ),
-        dietary: createDraft.dietary,
-        nutrition: cleanedNutrition,
-        variants: variantsPayload,
-      });
-
-      const createdRaw = res.product;
-      const nextRawList = [
-        createdRaw,
-        ...products.map((p) => {
-          const media = rawProductMedia[p.id];
-          return media ? { ...p, image: media.image, gallery: media.gallery } : p;
-        }),
-      ];
-      syncProductDraftsFromList(nextRawList);
-      setProducts((prev) => [hydrateBackendProduct(createdRaw), ...prev]);
-      setShowCreateProduct(false);
-      setCreateDraft(createEmptyProductDetailsDraft());
-      setCreateVariantDrafts(createDefaultVariantDrafts());
-      void refreshCatalog();
-      refreshInventoryAndOverview();
-      refreshAuditTrail();
-      showToast(`Added ${createdRaw.shortName} to catalog`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to create product.');
-    } finally {
-      setCreatingProduct(false);
-    }
-  };
-
-  const handleDeleteProduct = async (product: Product) => {
-    setBusyProductId(product.id);
-    try {
-      await deleteAdminProduct(product.id);
-      setProducts((prev) => prev.filter((p) => p.id !== product.id));
-      setConfirmDeleteProductId(null);
-      if (editingProductId === product.id) {
-        setEditingProductId(null);
-        setEditDetailsDraft(null);
-      }
-      void refreshCatalog();
-      refreshInventoryAndOverview();
-      refreshAuditTrail();
-      showToast(`Permanently deleted ${product.shortName}`);
-    } catch (err) {
-      setConfirmDeleteProductId(null);
-      if (!openStepUpModalIfRequired(err)) {
-        showToast(
-          err instanceof Error
-            ? err.message
-            : 'Unable to delete product. Archive it instead if referenced by orders.'
-        );
-      }
-    } finally {
-      setBusyProductId(null);
-    }
-  };
 
   const handleViewCustomerOrders = async (customerId: string) => {
     if (selectedCustomerId === customerId) {
@@ -2082,7 +1474,6 @@ export const AdminPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            setInventoryFilter('LowStock');
                             setActiveTab('inventory');
                           }}
                           className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0"
@@ -2630,258 +2021,19 @@ export const AdminPage: React.FC = () => {
 
             {/* INVENTORY MANAGEMENT MODULE */}
             {activeTab === 'inventory' && (
-              <div className="space-y-4">
-                <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="font-display text-base font-bold text-[#1D3F1E]">
-                        Variant Inventory Control ({inventoryVariants.length} variants across {products.length} products)
-                      </h2>
-                      <p className="text-xs text-neutral-600 mt-0.5">
-                        Each product has 3 pack sizes (50g, 100g, 200g). Low-stock alert threshold is configured at {lowStockThreshold} units. Negative stock is blocked atomically.
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                      <span className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-semibold">
-                        Out of Stock: {inventoryVariants.filter((v) => v.stockCount <= 0).length}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-[#FDF5E4] text-[#7A4F0B] font-semibold">
-                        Low Stock:{' '}
-                        {
-                          inventoryVariants.filter(
-                            (v) => v.stockCount > 0 && v.stockCount <= lowStockThreshold
-                          ).length
-                        }
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#EAE6DC]">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(
-                        [
-                          { id: 'All', label: 'All Variants' },
-                          { id: 'LowStock', label: 'Low Stock' },
-                          { id: 'OutOfStock', label: 'Out of Stock' },
-                          { id: 'Disabled', label: 'Disabled' },
-                        ] as const
-                      ).map((tab) => {
-                        const active = inventoryFilter === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setInventoryFilter(tab.id)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
-                                : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35]'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                      <select
-                        aria-label="Filter inventory by category"
-                        value={inventoryCategoryFilter}
-                        onChange={(e) => setInventoryCategoryFilter(e.target.value)}
-                        className="px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                      >
-                        <option value="All">All Categories</option>
-                        {inventoryCategories.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
-
-                      <input
-                        type="search"
-                        value={inventorySearch}
-                        onChange={(e) => setInventorySearch(e.target.value)}
-                        placeholder="Search SKU, product, pack..."
-                        className="flex-1 sm:w-56 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {filteredInventory.length === 0 ? (
-                  <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center text-sm text-neutral-600">
-                    No matching inventory variants found.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {filteredInventory.map((variant) => {
-                      const draft = inventoryDrafts[variant.variantId] ?? {
-                        mode: 'adjust' as const,
-                        quantity: '0',
-                        isAvailable: variant.isAvailable,
-                        reason: '',
-                      };
-                      const isBusy = busyVariantId === variant.variantId;
-                      const isOos = variant.stockCount <= 0;
-                      const isLow = !isOos && variant.stockCount <= lowStockThreshold;
-
-                      return (
-                        <article
-                          key={variant.variantId}
-                          className="bg-white rounded-2xl border border-[#EAE5D9] p-4 space-y-3"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-11 h-11 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-1 shrink-0">
-                                <ProductImage
-                                  src={resolveCatalogImage(variant.image, variant.productId)}
-                                  alt={variant.productName}
-                                  className="w-full h-full object-contain mix-blend-multiply"
-                                />
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <h3 className="font-display text-sm font-bold text-[#1D3F1E] truncate">
-                                    {variant.productName}
-                                  </h3>
-                                  <span className="px-2 py-0.5 rounded-md bg-[#F6F3EA] text-[#1D3F1E] text-[11px] font-bold">
-                                    {variant.packSize}
-                                  </span>
-                                  {!variant.productIsActive && (
-                                    <span className="px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-600 text-[10px] font-semibold">
-                                      Archived Product
-                                    </span>
-                                  )}
-                                  {!variant.productInStock && (
-                                    <span className="px-2 py-0.5 rounded-md bg-[#FDF5E4] border border-[#EED9AF] text-[#7A4F0B] text-[10px] font-semibold">
-                                      Product Paused (Out of Stock)
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-xs text-neutral-500 tabular-nums">
-                                  {variant.category} · Price ₹{variant.priceRupees} (MRP ₹
-                                  {variant.mrpRupees})
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 tabular-nums">
-                              <span
-                                className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                                  isOos
-                                    ? 'bg-red-50 text-red-700 border border-red-200'
-                                    : isLow
-                                      ? 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]'
-                                      : 'bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2]'
-                                }`}
-                              >
-                                On hand: {variant.stockCount}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end pt-2 border-t border-[#EAE6DC]/70">
-                            <div className="sm:col-span-2">
-                              <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
-                                Action
-                              </label>
-                              <select
-                                value={draft.mode}
-                                onChange={(e) =>
-                                  setInventoryDrafts((prev) => ({
-                                    ...prev,
-                                    [variant.variantId]: {
-                                      ...draft,
-                                      mode: e.target.value as 'adjust' | 'set',
-                                      quantity:
-                                        e.target.value === 'set'
-                                          ? String(variant.stockCount)
-                                          : '0',
-                                    },
-                                  }))
-                                }
-                                className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg"
-                              >
-                                <option value="adjust">Adjust (+/-)</option>
-                                <option value="set">Set Exact</option>
-                              </select>
-                            </div>
-
-                            <div className="sm:col-span-2">
-                              <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
-                                {draft.mode === 'set' ? 'Exact Units' : 'Delta (+/-)'}
-                              </label>
-                              <input
-                                type="number"
-                                min={draft.mode === 'set' ? 0 : undefined}
-                                value={draft.quantity}
-                                onChange={(e) =>
-                                  setInventoryDrafts((prev) => ({
-                                    ...prev,
-                                    [variant.variantId]: { ...draft, quantity: e.target.value },
-                                  }))
-                                }
-                                className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums"
-                              />
-                            </div>
-
-                            <div className="sm:col-span-4">
-                              <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
-                                Adjustment Reason (Optional)
-                              </label>
-                              <input
-                                type="text"
-                                value={draft.reason}
-                                onChange={(e) =>
-                                  setInventoryDrafts((prev) => ({
-                                    ...prev,
-                                    [variant.variantId]: { ...draft, reason: e.target.value },
-                                  }))
-                                }
-                                placeholder="Fresh batch received / recount"
-                                className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg"
-                              />
-                            </div>
-
-                            <div className="sm:col-span-2 flex items-center h-8">
-                              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-700 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={draft.isAvailable}
-                                  onChange={(e) =>
-                                    setInventoryDrafts((prev) => ({
-                                      ...prev,
-                                      [variant.variantId]: {
-                                        ...draft,
-                                        isAvailable: e.target.checked,
-                                      },
-                                    }))
-                                  }
-                                />
-                                <span>Enabled</span>
-                              </label>
-                            </div>
-
-                            <div className="sm:col-span-2 flex justify-end">
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleSaveInventoryVariant(variant)}
-                                className="w-full sm:w-auto px-3.5 py-1.5 rounded-lg bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                              >
-                                {isBusy ? 'Saving...' : 'Update'}
-                              </button>
-                            </div>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <AdminInventoryTab
+                variants={inventoryVariants}
+                lowStockThreshold={lowStockThreshold}
+                stockHistory={stockHistory}
+                onVariantsChange={setInventoryVariants}
+                onThresholdChange={setLowStockThreshold}
+                onInventoryMutated={() => {
+                  void refreshCatalog();
+                  refreshInventoryAndOverview();
+                  refreshAuditTrail();
+                }}
+                showToast={showToast}
+              />
             )}
 
             {/* REFUNDS MODULE */}
@@ -3165,1207 +2317,28 @@ export const AdminPage: React.FC = () => {
               </div>
             )}
 
-            {/* PRODUCTS & STOCK MODULE */}
+            {/* PRODUCTS & CATEGORIES MODULE */}
             {activeTab === 'products' && (
-              <div className="space-y-4">
-                <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="font-display text-base font-bold text-[#1D3F1E]">
-                        Catalog &amp; Variants ({filteredProducts.length} of {products.length} products)
-                      </h2>
-                      <p className="text-xs text-neutral-600 mt-0.5">
-                        Add products, edit details &amp; variants, archive hidden SKUs, or delete unused drafts.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowCreateProduct((prev) => !prev)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{showCreateProduct ? 'Close Form' : 'Add Product'}</span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#EAE6DC]">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(['All', 'Active', 'Archived'] as const).map((statusTab) => {
-                        const active = productActiveFilter === statusTab;
-                        return (
-                          <button
-                            key={statusTab}
-                            type="button"
-                            onClick={() => setProductActiveFilter(statusTab)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
-                                : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35]'
-                            }`}
-                          >
-                            {statusTab}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                      <select
-                        aria-label="Filter products by category"
-                        value={productCategoryFilter}
-                        onChange={(e) => setProductCategoryFilter(e.target.value)}
-                        className="px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                      >
-                        <option value="All">All Categories</option>
-                        {productCategories.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
-
-                      <input
-                        type="search"
-                        value={productSearch}
-                        onChange={(e) => setProductSearch(e.target.value)}
-                        placeholder="Search products, ingredients..."
-                        className="flex-1 sm:w-60 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {showCreateProduct && (
-                  <form
-                    onSubmit={(e) => void handleCreateProduct(e)}
-                    className="bg-white rounded-2xl border border-[#3a6b35] p-5 space-y-4"
-                  >
-                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EAE6DC]">
-                      <h3 className="font-display text-base font-bold text-[#1D3F1E]">
-                        Create New Product
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => setShowCreateProduct(false)}
-                        className="text-xs font-semibold text-neutral-600 hover:text-[#1D3F1E] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Product Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={createDraft.name}
-                          onChange={(e) =>
-                            setCreateDraft((p) => ({ ...p, name: e.target.value }))
-                          }
-                          placeholder="Roasted Makhana (Mint Pudina)"
-                          className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Short Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={createDraft.shortName}
-                          onChange={(e) =>
-                            setCreateDraft((p) => ({ ...p, shortName: e.target.value }))
-                          }
-                          placeholder="Mint Pudina"
-                          className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Category *
-                        </label>
-                        <input
-                          type="text"
-                          list="admin-category-suggestions"
-                          required
-                          value={createDraft.category}
-                          onChange={(e) =>
-                            setCreateDraft((p) => ({ ...p, category: e.target.value }))
-                          }
-                          className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Subcategory
-                        </label>
-                        <input
-                          type="text"
-                          value={createDraft.subcategory}
-                          onChange={(e) =>
-                            setCreateDraft((p) => ({ ...p, subcategory: e.target.value }))
-                          }
-                          placeholder="Flavoured Makhana"
-                          className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Primary Image Key or URL *
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <div className="w-9 h-9 rounded-lg bg-[#FBF9F4] border border-[#EAE5D9] p-0.5 shrink-0">
-                            <ProductImage
-                              src={resolveCatalogImage(createDraft.image)}
-                              alt="Preview"
-                              className="w-full h-full object-contain mix-blend-multiply"
-                            />
-                          </div>
-                          <input
-                            type="text"
-                            list="admin-image-keys"
-                            value={createDraft.image}
-                            onChange={(e) =>
-                              setCreateDraft((p) => ({ ...p, image: e.target.value }))
-                            }
-                            className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Gallery Keys / URLs (comma-separated)
-                        </label>
-                        <input
-                          type="text"
-                          value={createDraft.galleryText}
-                          onChange={(e) =>
-                            setCreateDraft((p) => ({ ...p, galleryText: e.target.value }))
-                          }
-                          placeholder="brand-makhana-bowl, peri-peri-makhana"
-                          className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Short Description *
-                        </label>
-                        <textarea
-                          rows={2}
-                          required
-                          value={createDraft.shortDescription}
-                          onChange={(e) =>
-                            setCreateDraft((p) => ({
-                              ...p,
-                              shortDescription: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Ingredients *
-                        </label>
-                        <textarea
-                          rows={2}
-                          required
-                          value={createDraft.ingredients}
-                          onChange={(e) =>
-                            setCreateDraft((p) => ({ ...p, ingredients: e.target.value }))
-                          }
-                          className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                          Full Description *
-                        </label>
-                        <textarea
-                          rows={2}
-                          required
-                          value={createDraft.fullDescription}
-                          onChange={(e) =>
-                            setCreateDraft((p) => ({
-                              ...p,
-                              fullDescription: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Pack Variants for New Product */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#EAE6DC]/70">
-                      {(['50g', '100g', '200g'] as const).map((size) => (
-                        <div
-                          key={size}
-                          className="p-3 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] space-y-2"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-[#1D3F1E]">
-                              {size} Variant
-                            </span>
-                            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-700 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={createVariantDrafts[size].isAvailable}
-                                onChange={(e) =>
-                                  setCreateVariantDrafts((prev) => ({
-                                    ...prev,
-                                    [size]: { ...prev[size], isAvailable: e.target.checked },
-                                  }))
-                                }
-                              />
-                              <span>Enabled</span>
-                            </label>
-                          </div>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            <div>
-                              <span className="block text-[10px] text-neutral-500">Price ₹</span>
-                              <input
-                                type="number"
-                                min="1"
-                                value={createVariantDrafts[size].price}
-                                onChange={(e) =>
-                                  setCreateVariantDrafts((prev) => ({
-                                    ...prev,
-                                    [size]: { ...prev[size], price: e.target.value },
-                                  }))
-                                }
-                                className="w-full px-2 py-1 text-xs bg-white border border-[#EAE5D9] rounded-lg tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-neutral-500">MRP ₹</span>
-                              <input
-                                type="number"
-                                min="1"
-                                value={createVariantDrafts[size].mrp}
-                                onChange={(e) =>
-                                  setCreateVariantDrafts((prev) => ({
-                                    ...prev,
-                                    [size]: { ...prev[size], mrp: e.target.value },
-                                  }))
-                                }
-                                className="w-full px-2 py-1 text-xs bg-white border border-[#EAE5D9] rounded-lg tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-neutral-500">Stock</span>
-                              <input
-                                type="number"
-                                min="0"
-                                value={createVariantDrafts[size].stockCount}
-                                onChange={(e) =>
-                                  setCreateVariantDrafts((prev) => ({
-                                    ...prev,
-                                    [size]: { ...prev[size], stockCount: e.target.value },
-                                  }))
-                                }
-                                className="w-full px-2 py-1 text-xs bg-white border border-[#EAE5D9] rounded-lg tabular-nums"
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* Flags, Dietary Tags & Nutrition */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-[#EAE6DC]/70">
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-neutral-700">
-                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={createDraft.isActive}
-                              onChange={(e) =>
-                                setCreateDraft((p) => ({ ...p, isActive: e.target.checked }))
-                              }
-                            />
-                            <span>Active on Store</span>
-                          </label>
-                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={createDraft.inStock}
-                              onChange={(e) =>
-                                setCreateDraft((p) => ({ ...p, inStock: e.target.checked }))
-                              }
-                            />
-                            <span>In Stock</span>
-                          </label>
-                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={createDraft.isBestSeller}
-                              onChange={(e) =>
-                                setCreateDraft((p) => ({
-                                  ...p,
-                                  isBestSeller: e.target.checked,
-                                }))
-                              }
-                            />
-                            <span>Best Seller</span>
-                          </label>
-                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={createDraft.isNew}
-                              onChange={(e) =>
-                                setCreateDraft((p) => ({ ...p, isNew: e.target.checked }))
-                              }
-                            />
-                            <span>New Arrival</span>
-                          </label>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-3">
-                          <div>
-                            <label className="block text-[10px] font-semibold text-neutral-600 mb-0.5">
-                              Default Pack
-                            </label>
-                            <select
-                              value={createDraft.defaultSize}
-                              onChange={(e) =>
-                                setCreateDraft((p) => ({
-                                  ...p,
-                                  defaultSize: e.target.value as PackSize,
-                                }))
-                              }
-                              className="px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg"
-                            >
-                              <option value="50g">50g</option>
-                              <option value="100g">100g</option>
-                              <option value="200g">200g</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-neutral-600 mb-0.5">
-                              Popularity Score
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              max="1000"
-                              value={createDraft.popularityScore}
-                              onChange={(e) =>
-                                setCreateDraft((p) => ({
-                                  ...p,
-                                  popularityScore: e.target.value,
-                                }))
-                              }
-                              className="w-24 px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <span className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                            Dietary Tags
-                          </span>
-                          <div className="flex flex-wrap gap-3 text-xs">
-                            {DIETARY_OPTIONS.map((tag) => {
-                              const checked = createDraft.dietary.includes(tag);
-                              return (
-                                <label
-                                  key={tag}
-                                  className="inline-flex items-center gap-1.5 cursor-pointer"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={(e) =>
-                                      setCreateDraft((p) => ({
-                                        ...p,
-                                        dietary: e.target.checked
-                                          ? [...p.dietary, tag]
-                                          : p.dietary.filter((t) => t !== tag),
-                                      }))
-                                    }
-                                  />
-                                  <span>{tag}</span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-semibold text-neutral-700">
-                            Nutrition Facts (Per 100g)
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCreateDraft((p) => ({
-                                ...p,
-                                nutrition: [...p.nutrition, { label: '', per100g: '' }],
-                              }))
-                            }
-                            className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] cursor-pointer"
-                          >
-                            + Add Row
-                          </button>
-                        </div>
-                        <div className="space-y-1.5">
-                          {createDraft.nutrition.map((row, idx) => (
-                            <div key={idx} className="flex items-center gap-2">
-                              <input
-                                type="text"
-                                placeholder="Label (e.g. Energy)"
-                                value={row.label}
-                                onChange={(e) =>
-                                  setCreateDraft((p) => ({
-                                    ...p,
-                                    nutrition: p.nutrition.map((r, i) =>
-                                      i === idx ? { ...r, label: e.target.value } : r
-                                    ),
-                                  }))
-                                }
-                                className="flex-1 px-2.5 py-1 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg"
-                              />
-                              <input
-                                type="text"
-                                placeholder="Value (e.g. 412 kcal)"
-                                value={row.per100g}
-                                onChange={(e) =>
-                                  setCreateDraft((p) => ({
-                                    ...p,
-                                    nutrition: p.nutrition.map((r, i) =>
-                                      i === idx ? { ...r, per100g: e.target.value } : r
-                                    ),
-                                  }))
-                                }
-                                className="flex-1 px-2.5 py-1 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCreateDraft((p) => ({
-                                    ...p,
-                                    nutrition: p.nutrition.filter((_, i) => i !== idx),
-                                  }))
-                                }
-                                className="text-xs text-red-600 hover:text-red-800 px-1.5 cursor-pointer"
-                              >
-                                ×
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end gap-2 pt-2">
-                      <button
-                        type="submit"
-                        disabled={creatingProduct}
-                        className="px-5 py-2.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                      >
-                        {creatingProduct ? 'Creating Product...' : 'Create Product'}
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                <datalist id="admin-category-suggestions">
-                  {CATEGORY_SUGGESTIONS.map((cat) => (
-                    <option key={cat} value={cat} />
-                  ))}
-                </datalist>
-                <datalist id="admin-image-keys">
-                  {BUILTIN_IMAGE_KEYS.map((item) => (
-                    <option key={item.key} value={item.key}>
-                      {item.label}
-                    </option>
-                  ))}
-                </datalist>
-
-                {filteredProducts.length === 0 ? (
-                  <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center text-sm text-neutral-600">
-                    No matching products found.
-                  </div>
-                ) : (
-                  filteredProducts.map((product) => {
-                    const draft = priceDrafts[product.id];
-                    const isBusy = busyProductId === product.id;
-                    const inStock = product.inStock !== false;
-                    const isActive = product.isActive !== false;
-                    const hasVariantStock = (['50g', '100g', '200g'] as const).some(
-                      (size) =>
-                        (product.variantAvailability?.[size] ?? true) &&
-                        (product.prices[size]?.price ?? 0) > 0 &&
-                        (product.variantStock?.[size] ?? 0) > 0
-                    );
-                    const totalVariantUnits = (['50g', '100g', '200g'] as const).reduce(
-                      (sum, size) =>
-                        (product.variantAvailability?.[size] ?? true)
-                          ? sum + Math.max(0, product.variantStock?.[size] ?? 0)
-                          : sum,
-                      0
-                    );
-                    const isManuallyPausedWithStock = !inStock && hasVariantStock;
-                    const isEditingDetails =
-                      editingProductId === product.id && editDetailsDraft !== null;
-                    const isConfirmingDelete = confirmDeleteProductId === product.id;
-
-                    return (
-                      <article
-                        key={product.id}
-                        className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-4"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-12 h-12 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-1 shrink-0">
-                              <ProductImage
-                                src={product.image}
-                                alt={product.name}
-                                className="w-full h-full object-contain mix-blend-multiply"
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <h3 className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] truncate">
-                                {product.name}
-                              </h3>
-                              <p className="text-xs text-neutral-500">
-                                {product.category}
-                                {product.subcategory ? ` · ${product.subcategory}` : ''}
-                                {product.isBestSeller ? ' · Best Seller' : ''}
-                                {product.isNew ? ' · New' : ''}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => {
-                                if (!inStock && !hasVariantStock) {
-                                  showToast(
-                                    'All enabled pack sizes have 0 stock. Increase stock below and click Save Variants.'
-                                  );
-                                  return;
-                                }
-                                void handleToggleProductField(product, { inStock: !inStock });
-                              }}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                                inStock
-                                  ? 'bg-[#E3F2DF] text-[#1D3F1E] border-[#BADBB2]'
-                                  : isManuallyPausedWithStock
-                                    ? 'bg-[#FDF5E4] text-[#7A4F0B] border-[#EED9AF]'
-                                    : 'bg-red-50 text-red-700 border-red-200'
-                              }`}
-                            >
-                              {inStock
-                                ? 'In Stock'
-                                : isManuallyPausedWithStock
-                                  ? 'Out of Stock (Paused)'
-                                  : 'Out of Stock (0 units)'}
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleToggleProductField(product, { isActive: !isActive })
-                              }
-                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                                isActive
-                                  ? 'bg-[#FBF9F4] text-[#1D3F1E] border-[#EAE5D9]'
-                                  : 'bg-neutral-100 text-neutral-600 border-neutral-300'
-                              }`}
-                            >
-                              <Archive className="w-3.5 h-3.5" />
-                              <span>{isActive ? 'Archive' : 'Restore'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleOpenEditDetails(product)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#EAE5D9] bg-white hover:bg-[#FBF9F4] text-[#1D3F1E] transition-colors cursor-pointer"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              <span>{isEditingDetails ? 'Close Editor' : 'Edit Details'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                setConfirmDeleteProductId(isConfirmingDelete ? null : product.id)
-                              }
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Delete</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {isManuallyPausedWithStock && (
-                          <div className="rounded-xl bg-[#FDF5E4] border border-[#EED9AF] px-3.5 py-2.5 text-xs text-[#7A4F0B] flex flex-wrap items-center justify-between gap-2">
-                            <span>
-                              <strong>{totalVariantUnits} units</strong> are available in enabled pack sizes, but this product is manually paused as <strong>Out of Stock</strong> on the storefront.
-                            </span>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleToggleProductField(product, { inStock: true })
-                              }
-                              className="px-2.5 py-1 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
-                            >
-                              Mark In Stock Now
-                            </button>
-                          </div>
-                        )}
-
-                        {isConfirmingDelete && (
-                          <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-                            <p className="text-xs text-red-800">
-                              Permanently delete <strong>{product.name}</strong>? Products referenced by customer order history cannot be deleted and must be archived instead.
-                            </p>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleDeleteProduct(product)}
-                                className="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                              >
-                                Confirm Delete
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => setConfirmDeleteProductId(null)}
-                                className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-neutral-700 cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {isEditingDetails && editDetailsDraft && (
-                          <div className="pt-3 border-t border-[#EAE6DC]/70 bg-[#FBF9F4] rounded-xl p-4 space-y-3">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                              <div className="sm:col-span-2">
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Product Name
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editDetailsDraft.name}
-                                  onChange={(e) =>
-                                    setEditDetailsDraft((prev) =>
-                                      prev ? { ...prev, name: e.target.value } : prev
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Short Name
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editDetailsDraft.shortName}
-                                  onChange={(e) =>
-                                    setEditDetailsDraft((prev) =>
-                                      prev ? { ...prev, shortName: e.target.value } : prev
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Category
-                                </label>
-                                <input
-                                  type="text"
-                                  list="admin-category-suggestions"
-                                  value={editDetailsDraft.category}
-                                  onChange={(e) =>
-                                    setEditDetailsDraft((prev) =>
-                                      prev ? { ...prev, category: e.target.value } : prev
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Subcategory
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editDetailsDraft.subcategory}
-                                  onChange={(e) =>
-                                    setEditDetailsDraft((prev) =>
-                                      prev ? { ...prev, subcategory: e.target.value } : prev
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Primary Image Key / URL
-                                </label>
-                                <div className="flex items-center gap-2">
-                                  <div className="w-8 h-8 rounded-lg bg-white border border-[#EAE5D9] p-0.5 shrink-0">
-                                    <ProductImage
-                                      src={resolveCatalogImage(editDetailsDraft.image, product.id)}
-                                      alt="Preview"
-                                      className="w-full h-full object-contain mix-blend-multiply"
-                                    />
-                                  </div>
-                                  <input
-                                    type="text"
-                                    list="admin-image-keys"
-                                    value={editDetailsDraft.image}
-                                    onChange={(e) =>
-                                      setEditDetailsDraft((prev) =>
-                                        prev ? { ...prev, image: e.target.value } : prev
-                                      )
-                                    }
-                                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                  />
-                                </div>
-                              </div>
-                              <div className="sm:col-span-2">
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Gallery Keys / URLs (comma-separated)
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editDetailsDraft.galleryText}
-                                  onChange={(e) =>
-                                    setEditDetailsDraft((prev) =>
-                                      prev ? { ...prev, galleryText: e.target.value } : prev
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div>
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Short Description
-                                </label>
-                                <textarea
-                                  rows={2}
-                                  value={editDetailsDraft.shortDescription}
-                                  onChange={(e) =>
-                                    setEditDetailsDraft((prev) =>
-                                      prev
-                                        ? { ...prev, shortDescription: e.target.value }
-                                        : prev
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Ingredients
-                                </label>
-                                <textarea
-                                  rows={2}
-                                  value={editDetailsDraft.ingredients}
-                                  onChange={(e) =>
-                                    setEditDetailsDraft((prev) =>
-                                      prev ? { ...prev, ingredients: e.target.value } : prev
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                />
-                              </div>
-                              <div className="sm:col-span-2">
-                                <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                  Full Description
-                                </label>
-                                <textarea
-                                  rows={2}
-                                  value={editDetailsDraft.fullDescription}
-                                  onChange={(e) =>
-                                    setEditDetailsDraft((prev) =>
-                                      prev
-                                        ? { ...prev, fullDescription: e.target.value }
-                                        : prev
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                              <div className="space-y-2.5">
-                                <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-neutral-700">
-                                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={editDetailsDraft.isBestSeller}
-                                      onChange={(e) =>
-                                        setEditDetailsDraft((prev) =>
-                                          prev
-                                            ? { ...prev, isBestSeller: e.target.checked }
-                                            : prev
-                                        )
-                                      }
-                                    />
-                                    <span>Best Seller</span>
-                                  </label>
-                                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={editDetailsDraft.isNew}
-                                      onChange={(e) =>
-                                        setEditDetailsDraft((prev) =>
-                                          prev ? { ...prev, isNew: e.target.checked } : prev
-                                        )
-                                      }
-                                    />
-                                    <span>New Arrival</span>
-                                  </label>
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-[11px] text-neutral-600">
-                                      Default Pack:
-                                    </span>
-                                    <select
-                                      value={editDetailsDraft.defaultSize}
-                                      onChange={(e) =>
-                                        setEditDetailsDraft((prev) =>
-                                          prev
-                                            ? {
-                                                ...prev,
-                                                defaultSize: e.target.value as PackSize,
-                                              }
-                                            : prev
-                                        )
-                                      }
-                                      className="px-2 py-1 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                    >
-                                      <option value="50g">50g</option>
-                                      <option value="100g">100g</option>
-                                      <option value="200g">200g</option>
-                                    </select>
-                                  </div>
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-[11px] text-neutral-600">Score:</span>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="1000"
-                                      value={editDetailsDraft.popularityScore}
-                                      onChange={(e) =>
-                                        setEditDetailsDraft((prev) =>
-                                          prev
-                                            ? { ...prev, popularityScore: e.target.value }
-                                            : prev
-                                        )
-                                      }
-                                      className="w-16 px-2 py-1 text-xs bg-white border border-[#EAE5D9] rounded-lg tabular-nums"
-                                    />
-                                  </div>
-                                </div>
-
-                                <div>
-                                  <span className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                    Dietary Tags
-                                  </span>
-                                  <div className="flex flex-wrap gap-3 text-xs">
-                                    {DIETARY_OPTIONS.map((tag) => {
-                                      const checked = editDetailsDraft.dietary.includes(tag);
-                                      return (
-                                        <label
-                                          key={tag}
-                                          className="inline-flex items-center gap-1.5 cursor-pointer"
-                                        >
-                                          <input
-                                            type="checkbox"
-                                            checked={checked}
-                                            onChange={(e) =>
-                                              setEditDetailsDraft((prev) =>
-                                                prev
-                                                  ? {
-                                                      ...prev,
-                                                      dietary: e.target.checked
-                                                        ? [...prev.dietary, tag]
-                                                        : prev.dietary.filter((t) => t !== tag),
-                                                    }
-                                                  : prev
-                                              )
-                                            }
-                                          />
-                                          <span>{tag}</span>
-                                        </label>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="space-y-1.5">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-[11px] font-semibold text-neutral-700">
-                                    Nutrition Facts (Per 100g)
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEditDetailsDraft((prev) =>
-                                        prev
-                                          ? {
-                                              ...prev,
-                                              nutrition: [
-                                                ...prev.nutrition,
-                                                { label: '', per100g: '' },
-                                              ],
-                                            }
-                                          : prev
-                                      )
-                                    }
-                                    className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] cursor-pointer"
-                                  >
-                                    + Add Row
-                                  </button>
-                                </div>
-                                {editDetailsDraft.nutrition.map((row, idx) => (
-                                  <div key={idx} className="flex items-center gap-2">
-                                    <input
-                                      type="text"
-                                      value={row.label}
-                                      onChange={(e) =>
-                                        setEditDetailsDraft((prev) =>
-                                          prev
-                                            ? {
-                                                ...prev,
-                                                nutrition: prev.nutrition.map((r, i) =>
-                                                  i === idx ? { ...r, label: e.target.value } : r
-                                                ),
-                                              }
-                                            : prev
-                                        )
-                                      }
-                                      className="flex-1 px-2 py-1 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                    />
-                                    <input
-                                      type="text"
-                                      value={row.per100g}
-                                      onChange={(e) =>
-                                        setEditDetailsDraft((prev) =>
-                                          prev
-                                            ? {
-                                                ...prev,
-                                                nutrition: prev.nutrition.map((r, i) =>
-                                                  i === idx
-                                                    ? { ...r, per100g: e.target.value }
-                                                    : r
-                                                ),
-                                              }
-                                            : prev
-                                        )
-                                      }
-                                      className="flex-1 px-2 py-1 text-xs bg-white border border-[#EAE5D9] rounded-lg"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setEditDetailsDraft((prev) =>
-                                          prev
-                                            ? {
-                                                ...prev,
-                                                nutrition: prev.nutrition.filter(
-                                                  (_, i) => i !== idx
-                                                ),
-                                              }
-                                            : prev
-                                        )
-                                      }
-                                      className="text-xs text-red-600 px-1.5 cursor-pointer"
-                                    >
-                                      ×
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="flex justify-end gap-2 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingProductId(null);
-                                  setEditDetailsDraft(null);
-                                }}
-                                className="px-3 py-1.5 rounded-lg border border-[#EAE5D9] bg-white text-xs font-semibold text-neutral-700 cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleSaveProductDetails(product.id)}
-                                className="px-4 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                              >
-                                Save Product Details
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {draft && (
-                          <div className="pt-3 border-t border-[#EAE6DC]/70 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-                            {(['50g', '100g', '200g'] as const).map((size) => {
-                              const variantEnabled =
-                                availabilityDrafts[product.id]?.[size] ?? true;
-                              return (
-                                <div key={size} className="space-y-1">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-bold text-[#1D3F1E]">
-                                      {size} Pack
-                                    </span>
-                                    <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-neutral-600 cursor-pointer">
-                                      <input
-                                        type="checkbox"
-                                        checked={variantEnabled}
-                                        onChange={(e) =>
-                                          setAvailabilityDrafts((prev) => ({
-                                            ...prev,
-                                            [product.id]: {
-                                              ...(prev[product.id] ?? {
-                                                '50g': true,
-                                                '100g': true,
-                                                '200g': true,
-                                              }),
-                                              [size]: e.target.checked,
-                                            },
-                                          }))
-                                        }
-                                      />
-                                      <span>Enabled</span>
-                                    </label>
-                                  </div>
-                                  <div className="grid grid-cols-3 gap-1.5">
-                                    <div>
-                                      <span className="block text-[10px] text-neutral-500">
-                                        Price ₹
-                                      </span>
-                                      <input
-                                        type="number"
-                                        min="1"
-                                        aria-label={`${product.shortName} ${size} selling price`}
-                                        value={draft[size].price}
-                                        onChange={(e) =>
-                                          setPriceDrafts((prev) => ({
-                                            ...prev,
-                                            [product.id]: {
-                                              ...prev[product.id],
-                                              [size]: {
-                                                ...prev[product.id][size],
-                                                price: e.target.value,
-                                              },
-                                            },
-                                          }))
-                                        }
-                                        className="w-full px-2 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums focus:outline-none focus:border-[#3a6b35]"
-                                      />
-                                    </div>
-                                    <div>
-                                      <span className="block text-[10px] text-neutral-500">
-                                        MRP ₹
-                                      </span>
-                                      <input
-                                        type="number"
-                                        min="1"
-                                        aria-label={`${product.shortName} ${size} MRP`}
-                                        value={draft[size].mrp}
-                                        onChange={(e) =>
-                                          setPriceDrafts((prev) => ({
-                                            ...prev,
-                                            [product.id]: {
-                                              ...prev[product.id],
-                                              [size]: {
-                                                ...prev[product.id][size],
-                                                mrp: e.target.value,
-                                              },
-                                            },
-                                          }))
-                                        }
-                                        className="w-full px-2 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums text-neutral-500 focus:outline-none focus:border-[#3a6b35]"
-                                      />
-                                    </div>
-                                    <div>
-                                      <span className="block text-[10px] text-neutral-500">
-                                        Stock
-                                      </span>
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        aria-label={`${product.shortName} ${size} stock count`}
-                                        value={stockDrafts[product.id]?.[size] ?? '0'}
-                                        onChange={(e) =>
-                                          setStockDrafts((prev) => ({
-                                            ...prev,
-                                            [product.id]: {
-                                              ...(prev[product.id] ?? {
-                                                '50g': '0',
-                                                '100g': '0',
-                                                '200g': '0',
-                                              }),
-                                              [size]: e.target.value,
-                                            },
-                                          }))
-                                        }
-                                        className="w-full px-2 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums text-[#1D3F1E] focus:outline-none focus:border-[#3a6b35]"
-                                      />
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleSaveProductPrices(product.id)}
-                              className="px-4 py-2 rounded-lg bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
-                            >
-                              Save Variants
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })
-                )}
-              </div>
+              <AdminProductsTab
+                products={products}
+                rawProductMedia={rawProductMedia}
+                categories={categories}
+                onCategoriesChange={setCategories}
+                onProductsChange={setProducts}
+                onRawMediaUpdate={(productId, image, gallery) =>
+                  setRawProductMedia((prev) => ({
+                    ...prev,
+                    [productId]: { image, gallery },
+                  }))
+                }
+                onCatalogMutated={() => {
+                  void refreshCatalog();
+                  refreshInventoryAndOverview();
+                  refreshAuditTrail();
+                }}
+                onReauthRequired={openStepUpModalIfRequired}
+                showToast={showToast}
+              />
             )}
 
             {/* CUSTOMERS DIRECTORY MODULE */}

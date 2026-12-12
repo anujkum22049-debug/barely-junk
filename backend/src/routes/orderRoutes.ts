@@ -39,6 +39,7 @@ import {
 import { logError, logSecurityEvent, logWarn } from '../services/logger.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
 import { serializeOrder } from '../services/serializers.ts';
+import { recordStockHistoryEntry } from '../services/stockHistory.ts';
 import {
   getActiveStoreSettings,
   serializeStoreSettingsRow,
@@ -101,7 +102,7 @@ const addressSnapshotSchema = z.object({
 
 const checkoutItemSchema = z.object({
   productId: z.string().trim().min(1).max(128),
-  packSize: z.enum(['50g', '100g', '200g']),
+  packSize: z.string().trim().min(1).max(32),
   quantity: z.number().int().min(1).max(25),
 });
 
@@ -137,11 +138,14 @@ interface PricedCartLine {
   productId: string;
   variantId: string;
   name: string;
+  subcategory: string | null;
   image: string;
-  packSize: '50g' | '100g' | '200g';
+  packSize: PackSize;
   quantity: number;
   unitPricePaise: number;
   lineTotalPaise: number;
+  previousStock?: number;
+  newStock?: number;
 }
 
 export function computeOrderPricingBreakdown(
@@ -249,6 +253,9 @@ async function priceAndReserveCartItems(
       );
     }
 
+    let reservedPrevStock: number | undefined;
+    let reservedNextStock: number | undefined;
+
     if (options.reserveStock) {
       const decremented = await cols.productVariants.findOneAndUpdate(
         { id: variantRow.id, stockCount: { $gte: item.quantity } },
@@ -269,6 +276,8 @@ async function priceAndReserveCartItems(
           `Only ${freshVariant?.stockCount ?? 0} packs of ${productRow.shortName} (${item.packSize}) remain in stock.`
         );
       }
+      reservedNextStock = Math.max(0, decremented.stockCount);
+      reservedPrevStock = reservedNextStock + item.quantity;
     } else if (variantRow.stockCount < item.quantity) {
       throw new CheckoutValidationError(
         `Only ${variantRow.stockCount} packs of ${productRow.shortName} (${item.packSize}) remain in stock.`
@@ -282,11 +291,14 @@ async function priceAndReserveCartItems(
       productId: productRow.id,
       variantId: variantRow.id,
       name: productRow.name,
+      subcategory: productRow.subcategory ?? null,
       image: productRow.imageKey,
       packSize: item.packSize,
       quantity: item.quantity,
       unitPricePaise: variantRow.pricePaise,
       lineTotalPaise,
+      previousStock: reservedPrevStock,
+      newStock: reservedNextStock,
     });
   }
 
@@ -303,20 +315,51 @@ async function priceAndReserveCartItems(
 
 async function restoreOrderItemsStock(
   session: ClientSession | undefined,
-  orderId: string
+  orderId: string,
+  reason = 'Order payment failed or expired'
 ): Promise<void> {
   const cols = await getCols();
   const itemsToRestore = await cols.orderItems
     .find({ orderId }, { session, projection: { _id: 0 } })
     .toArray();
 
+  const productSubById = new Map<string, string | null>();
+
   for (const item of itemsToRestore) {
     if (item.variantId && item.quantity > 0) {
-      await cols.productVariants.updateOne(
+      const updated = await cols.productVariants.findOneAndUpdate(
         { id: item.variantId },
         { $inc: { stockCount: item.quantity } },
-        { session }
+        { session, returnDocument: 'after', projection: { _id: 0, stockCount: 1 } }
       );
+      if (updated) {
+        let sub = productSubById.get(item.productId);
+        if (sub === undefined) {
+          const prod = await cols.products.findOne(
+            { id: item.productId },
+            { session, projection: { _id: 0, subcategory: 1 } }
+          );
+          sub = prod?.subcategory ?? null;
+          productSubById.set(item.productId, sub);
+        }
+        const nextStock = Math.max(0, updated.stockCount);
+        await recordStockHistoryEntry(
+          session,
+          {
+            productId: item.productId,
+            productName: item.productNameSnapshot,
+            subcategory: sub,
+            variantId: item.variantId,
+            packSize: item.packSize,
+            previousStock: Math.max(0, nextStock - item.quantity),
+            newStock: nextStock,
+            actionType: 'order_restored',
+            reason,
+            orderId,
+          },
+          cols
+        );
+      }
     }
   }
 }
@@ -365,6 +408,28 @@ async function reallocateInventoryForLateCapture(
         if (claimed) {
           totalReserved += take;
           remainingToReserve -= take;
+          const prod = await cols.products.findOne(
+            { id: item.productId },
+            { session, projection: { _id: 0, subcategory: 1 } }
+          );
+          const nextStock = Math.max(0, claimed.stockCount);
+          await recordStockHistoryEntry(
+            session,
+            {
+              productId: item.productId,
+              productName: item.productNameSnapshot,
+              subcategory: prod?.subcategory ?? null,
+              variantId: item.variantId,
+              packSize: item.packSize,
+              previousStock: nextStock + take,
+              newStock: nextStock,
+              actionType: 'order_deducted',
+              reason: `Late payment capture stock allocation (${orderId})`,
+              orderId,
+              createdAt: nowIso,
+            },
+            cols
+          );
           break;
         }
       }
@@ -431,7 +496,7 @@ async function compensateFailedGatewayOrderCreation(
       { session }
     );
 
-    await restoreOrderItemsStock(session, orderId);
+    await restoreOrderItemsStock(session, orderId, 'Gateway order creation failed');
   });
 }
 
@@ -540,7 +605,7 @@ export function createMongoExpiryStore(): OnlineCheckoutExpiryStore {
           }
 
           // 3. Restore stock ONLY after both atomic claims succeed
-          await restoreOrderItemsStock(session, orderId);
+          await restoreOrderItemsStock(session, orderId, 'Online checkout reservation expired');
           return true;
         });
       } catch (err) {
@@ -1010,11 +1075,36 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
                       : item.quantity;
 
                   if (qtyToRestore > 0) {
-                    await cols.productVariants.updateOne(
+                    const updatedVar = await cols.productVariants.findOneAndUpdate(
                       { id: item.variantId },
                       { $inc: { stockCount: qtyToRestore } },
-                      { session }
+                      { session, returnDocument: 'after', projection: { _id: 0, stockCount: 1 } }
                     );
+                    if (updatedVar) {
+                      const prod = await cols.products.findOne(
+                        { id: item.productId },
+                        { session, projection: { _id: 0, subcategory: 1 } }
+                      );
+                      const nextStock = Math.max(0, updatedVar.stockCount);
+                      await recordStockHistoryEntry(
+                        session,
+                        {
+                          productId: item.productId,
+                          productName: item.productNameSnapshot,
+                          subcategory: prod?.subcategory ?? null,
+                          variantId: item.variantId,
+                          packSize: item.packSize,
+                          previousStock: Math.max(0, nextStock - qtyToRestore),
+                          newStock: nextStock,
+                          actionType: 'order_restored',
+                          reason: `Customer cancelled order (${targetOrderId})`,
+                          actorEmail: req.auth?.user.email ?? null,
+                          orderId: targetOrderId,
+                          createdAt: nowIso,
+                        },
+                        cols
+                      );
+                    }
                     restoredUnits += qtyToRestore;
                   }
                 }
@@ -1400,6 +1490,29 @@ router.post(
             })),
             { session }
           );
+
+          for (const line of pricing.lines) {
+            if (line.previousStock !== undefined && line.newStock !== undefined) {
+              await recordStockHistoryEntry(
+                session,
+                {
+                  productId: line.productId,
+                  productName: line.name,
+                  subcategory: line.subcategory,
+                  variantId: line.variantId,
+                  packSize: line.packSize,
+                  previousStock: line.previousStock,
+                  newStock: line.newStock,
+                  actionType: 'order_deducted',
+                  reason: `Order checkout (${orderId})`,
+                  actorEmail: req.auth?.user.email ?? null,
+                  orderId,
+                  createdAt: nowIso,
+                },
+                cols
+              );
+            }
+          }
         }
 
         await cols.payments.insertOne(
@@ -1867,7 +1980,11 @@ router.post(
           );
 
           if (releasedClaim) {
-            await restoreOrderItemsStock(session, orderId);
+            await restoreOrderItemsStock(
+              session,
+              orderId,
+              `Payment ${gatewayStatus.toLowerCase()} (${orderId})`
+            );
           } else {
             await cols.orders.updateOne(
               { id: orderId },
@@ -2129,7 +2246,7 @@ async function createMongoWebhookStore(
       );
     },
     async restoreOrderInventory(orderId) {
-      await restoreOrderItemsStock(session, orderId);
+      await restoreOrderItemsStock(session, orderId, `Cashfree webhook payment failed (${orderId})`);
     },
     async getOrderInventoryStatus(orderId) {
       const ord = await cols.orders.findOne(

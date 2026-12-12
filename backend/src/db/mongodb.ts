@@ -499,6 +499,40 @@ export async function ensureMongoIndexes(): Promise<void> {
           { lastVisitedAt: -1 },
           { name: 'idx_store_visits_last_visited' }
         ),
+
+        // 23. categories
+        cols.categories.createIndex(
+          { id: 1 },
+          { unique: true, name: 'idx_categories_id_unique' }
+        ),
+        cols.categories.createIndex(
+          { name: 1 },
+          { unique: true, name: 'idx_categories_name_unique' }
+        ),
+
+        // 24. media_assets
+        cols.mediaAssets.createIndex(
+          { id: 1 },
+          { unique: true, name: 'idx_media_assets_id_unique' }
+        ),
+        cols.mediaAssets.createIndex(
+          { sha256: 1 },
+          { name: 'idx_media_assets_sha256' }
+        ),
+
+        // 25. stock_history
+        cols.stockHistory.createIndex(
+          { id: 1 },
+          { unique: true, name: 'idx_stock_history_id_unique' }
+        ),
+        cols.stockHistory.createIndex(
+          { createdAt: -1 },
+          { name: 'idx_stock_history_created_at' }
+        ),
+        cols.stockHistory.createIndex(
+          { variantId: 1, createdAt: -1 },
+          { name: 'idx_stock_history_variant_created' }
+        ),
       ]);
     })().catch((err) => {
       indexesPromise = null;

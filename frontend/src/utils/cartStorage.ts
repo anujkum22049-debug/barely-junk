@@ -1,6 +1,10 @@
 import type { CartItem, PackSize } from '../types.ts';
 
-const VALID_PACK_SIZES = new Set<PackSize>(['50g', '100g', '200g']);
+function isValidPackSizeLabel(value: unknown): value is PackSize {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length >= 1 && trimmed.length <= 32;
+}
 
 export function sanitizeStoredCartItems(raw: unknown): CartItem[] {
   if (!Array.isArray(raw)) return [];
@@ -10,9 +14,9 @@ export function sanitizeStoredCartItems(raw: unknown): CartItem[] {
     if (!entry || typeof entry !== 'object') continue;
     const item = entry as Partial<CartItem>;
     const productId = typeof item.productId === 'string' ? item.productId.trim() : '';
-    const packSize = item.packSize;
+    const packSize = isValidPackSizeLabel(item.packSize) ? item.packSize.trim() : '';
     const qtyRaw = typeof item.quantity === 'number' ? item.quantity : Number(item.quantity);
-    if (!productId || !packSize || !VALID_PACK_SIZES.has(packSize)) continue;
+    if (!productId || !packSize) continue;
     if (!Number.isFinite(qtyRaw) || qtyRaw < 1) continue;
 
     const quantity = Math.min(25, Math.max(1, Math.round(qtyRaw)));

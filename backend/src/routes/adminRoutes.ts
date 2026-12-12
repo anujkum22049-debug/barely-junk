@@ -3,6 +3,7 @@ import { Router } from 'express';
 import type { ClientSession } from 'mongodb';
 import { z } from 'zod';
 import { isSafeProductImageValue } from '../../../shared/imageValidation.ts';
+import { comparePackSizes, normalizePackSizeLabel } from '../../../shared/packSize.ts';
 import {
   deriveRefundState,
   paiseToRupees,
@@ -27,6 +28,7 @@ import type {
 } from '../../../shared/types.ts';
 import type {
   AdminAuditLogDoc,
+  CategoryDoc,
   OrderDoc,
   OrderItemDoc,
   PaymentDoc,
@@ -54,9 +56,16 @@ import {
   requireAuth,
   requireRecentAdminAuth,
 } from '../middleware/auth.ts';
+import {
+  ensureCategoryAndSubcategoryExist,
+  listAdminCategories,
+  normalizeSubcategoryList,
+} from '../services/categories.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
 import { serializeOrder, serializeProduct, serializeReview } from '../services/serializers.ts';
+import { listRecentStockHistory, recordStockHistoryEntry } from '../services/stockHistory.ts';
 import {
+  DEFAULT_STORE_SETTINGS,
   getActiveStoreSettings,
   serializeStoreSettingsRow,
   STORE_SETTINGS_ROW_ID,
@@ -398,7 +407,7 @@ export function computeAdminOverviewMetrics(input: {
         productId: parent.id,
         productName: parent.name,
         shortName: parent.shortName,
-        packSize: (v.packSize === '50g' || v.packSize === '200g' ? v.packSize : '100g') as PackSize,
+        packSize: v.packSize as PackSize,
         stockCount: Math.max(0, v.stockCount),
         isAvailable: Boolean(v.isAvailable),
         isActive: Boolean(parent.isActive),
@@ -653,7 +662,7 @@ export function computeAdminOverviewFromAggregates(input: {
         productId: parent.id,
         productName: parent.name,
         shortName: parent.shortName,
-        packSize: (v.packSize === '50g' || v.packSize === '200g' ? v.packSize : '100g') as PackSize,
+        packSize: v.packSize as PackSize,
         stockCount: Math.max(0, v.stockCount),
         isAvailable: Boolean(v.isAvailable),
         isActive: Boolean(parent.isActive),
@@ -1025,8 +1034,8 @@ export async function resolveRefundGatewayExecution(input: {
 }
 
 export const adjustInventoryVariantSchema = z.object({
-  mode: z.enum(['set', 'adjust']).default('set'),
-  quantity: z.number().int().min(-100000).max(100000),
+  mode: z.enum(['set', 'adjust', 'availability']).default('set'),
+  quantity: z.number().int().min(-100000).max(100000).default(0),
   isAvailable: z.boolean().optional(),
   reason: z.string().trim().max(200).optional(),
 });
@@ -1043,7 +1052,7 @@ export interface InventoryAdjustStore {
     variantId: string;
     productId: string;
     packSize: string;
-    mode: 'set' | 'adjust';
+    mode: 'set' | 'adjust' | 'availability';
     quantity: number;
     previousStock: number;
     nextIsAvailable?: boolean;
@@ -1068,7 +1077,7 @@ export async function adjustInventoryVariantWithGuard(
   store: InventoryAdjustStore,
   input: {
     variantId: string;
-    mode: 'set' | 'adjust';
+    mode: 'set' | 'adjust' | 'availability';
     quantity: number;
     isAvailable?: boolean;
     reason?: string;
@@ -1099,7 +1108,7 @@ export async function adjustInventoryVariantWithGuard(
     productId: existing.productId,
     packSize: existing.packSize,
     mode: input.mode,
-    quantity: input.quantity,
+    quantity: input.mode === 'availability' ? 0 : input.quantity,
     previousStock: existing.stockCount,
     nextIsAvailable: input.isAvailable,
     reason: input.reason,
@@ -1968,11 +1977,36 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
                       : item.quantity;
 
                   if (qtyToRestore > 0) {
-                    await cols.productVariants.updateOne(
+                    const updatedVar = await cols.productVariants.findOneAndUpdate(
                       { id: item.variantId },
                       { $inc: { stockCount: qtyToRestore } },
-                      { session }
+                      { session, returnDocument: 'after', projection: { _id: 0, stockCount: 1 } }
                     );
+                    if (updatedVar) {
+                      const prod = await cols.products.findOne(
+                        { id: item.productId },
+                        { session, projection: { _id: 0, subcategory: 1 } }
+                      );
+                      const nextStock = Math.max(0, updatedVar.stockCount);
+                      await recordStockHistoryEntry(
+                        session,
+                        {
+                          productId: item.productId,
+                          productName: item.productNameSnapshot,
+                          subcategory: prod?.subcategory ?? null,
+                          variantId: item.variantId,
+                          packSize: item.packSize,
+                          previousStock: Math.max(0, nextStock - qtyToRestore),
+                          newStock: nextStock,
+                          actionType: 'order_restored',
+                          reason: `Admin cancelled order (${targetOrderId}): ${reason}`,
+                          actorEmail: req.auth?.user.email ?? null,
+                          orderId: targetOrderId,
+                          createdAt: nowIso,
+                        },
+                        cols
+                      );
+                    }
                     restoredUnits += qtyToRestore;
                   }
                 }
@@ -2170,6 +2204,30 @@ router.post('/orders/:id/resolve-shortage', async (req: AuthRequest, res, next) 
             `Need ${item.shortageQty} more units of ${item.name} (${item.packSize}); only ${fresh?.stockCount ?? 0} currently in stock.`
           );
         }
+
+        const prod = await cols.products.findOne(
+          { id: item.productId },
+          { session, projection: { _id: 0, subcategory: 1 } }
+        );
+        const nextStock = Math.max(0, decremented.stockCount);
+        await recordStockHistoryEntry(
+          session,
+          {
+            productId: item.productId,
+            productName: item.name,
+            subcategory: prod?.subcategory ?? null,
+            variantId: targetVariantId,
+            packSize: item.packSize,
+            previousStock: nextStock + item.shortageQty,
+            newStock: nextStock,
+            actionType: 'order_deducted',
+            reason: `Allocated shortage stock (${orderId})`,
+            actorEmail: req.auth?.user.email ?? null,
+            orderId,
+            createdAt: nowIso,
+          },
+          cols
+        );
       }
 
       const ord = await cols.orders.findOneAndUpdate(
@@ -2425,11 +2483,36 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
             ? Math.max(0, shortageEntry.reservedQty)
             : item.quantity;
           if (qtyToRestore > 0) {
-            await cols.productVariants.updateOne(
+            const updatedVar = await cols.productVariants.findOneAndUpdate(
               { id: item.variantId },
               { $inc: { stockCount: qtyToRestore } },
-              { session }
+              { session, returnDocument: 'after', projection: { _id: 0, stockCount: 1 } }
             );
+            if (updatedVar) {
+              const prod = await cols.products.findOne(
+                { id: item.productId },
+                { session, projection: { _id: 0, subcategory: 1 } }
+              );
+              const nextStock = Math.max(0, updatedVar.stockCount);
+              await recordStockHistoryEntry(
+                session,
+                {
+                  productId: item.productId,
+                  productName: item.productNameSnapshot,
+                  subcategory: prod?.subcategory ?? null,
+                  variantId: item.variantId,
+                  packSize: item.packSize,
+                  previousStock: Math.max(0, nextStock - qtyToRestore),
+                  newStock: nextStock,
+                  actionType: 'order_restored',
+                  reason: `Full refund shortage stock release (${orderId})`,
+                  actorEmail: req.auth?.user.email ?? null,
+                  orderId,
+                  createdAt: nowIso,
+                },
+                cols
+              );
+            }
           }
         }
 
@@ -2524,7 +2607,515 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
 });
 
 // ---------------------------------------------------------------------------
-// Admin Products & Stock Management
+// Admin Compressed Image Upload (Stored Deduplicated in MongoDB media_assets)
+// ---------------------------------------------------------------------------
+
+const ALLOWED_MEDIA_MIME_TYPES = new Set([
+  'image/webp',
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/gif',
+  'image/avif',
+]);
+
+const uploadAdminMediaSchema = z.object({
+  mimeType: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .refine((val) => ALLOWED_MEDIA_MIME_TYPES.has(val), {
+      message: 'Image must be PNG, JPG, JPEG, WebP, GIF, or AVIF.',
+    }),
+  dataBase64: z
+    .string()
+    .trim()
+    .min(16, 'Compressed image payload is empty.')
+    .max(700_000, 'Compressed image payload exceeds maximum allowed size.'),
+});
+
+router.post('/media', async (req: AuthRequest, res, next) => {
+  try {
+    const parsed = uploadAdminMediaSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid image upload payload.',
+      });
+      return;
+    }
+
+    const cleanBase64 = parsed.data.dataBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '');
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0 || buffer.length > 450 * 1024) {
+      res.status(400).json({
+        code: 'IMAGE_TOO_LARGE',
+        message: 'Compressed image must be non-empty and under 450 KB.',
+      });
+      return;
+    }
+
+    const mimeType = parsed.data.mimeType === 'image/jpg' ? 'image/jpeg' : parsed.data.mimeType;
+    const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+    const cols = await getCols();
+
+    const existing = await cols.mediaAssets.findOne(
+      { sha256 },
+      { projection: { _id: 0, id: 1, mimeType: 1, sizeBytes: 1 } }
+    );
+    if (existing) {
+      res.json({
+        id: existing.id,
+        url: `/api/media/${existing.id}`,
+        mimeType: existing.mimeType,
+        sizeBytes: existing.sizeBytes,
+        deduplicated: true,
+      });
+      return;
+    }
+
+    const id = `med_${crypto.randomBytes(10).toString('hex')}`;
+    const nowIso = new Date().toISOString();
+    await cols.mediaAssets.insertOne({
+      id,
+      sha256,
+      mimeType,
+      dataBase64: buffer.toString('base64'),
+      sizeBytes: buffer.length,
+      uploadedByUserId: req.auth!.user.id,
+      createdAt: nowIso,
+    });
+
+    res.status(201).json({
+      id,
+      url: `/api/media/${id}`,
+      mimeType,
+      sizeBytes: buffer.length,
+      deduplicated: false,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Admin Category & Subcategory Management
+// ---------------------------------------------------------------------------
+
+const categoryNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Category name must be at least 2 characters.')
+  .max(60, 'Category name must be 60 characters or fewer.');
+
+const subcategoryNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Subcategory name is required.')
+  .max(60, 'Subcategory name must be 60 characters or fewer.');
+
+router.get('/categories', async (_req, res, next) => {
+  try {
+    const categories = await listAdminCategories();
+    res.json({ categories });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/categories', async (req: AuthRequest, res, next) => {
+  try {
+    const schema = z.object({
+      name: categoryNameSchema,
+      subcategories: z.array(subcategoryNameSchema).max(40).optional().default([]),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid category payload.',
+      });
+      return;
+    }
+
+    const cols = await getCols();
+    const cleanName = parsed.data.name.trim();
+    const existingAll = await cols.categories.find({}, { projection: { _id: 0 } }).toArray();
+    if (existingAll.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+      res.status(409).json({
+        code: 'CATEGORY_EXISTS',
+        message: `Category "${cleanName}" already exists.`,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const slugPart = slugifyProductText(cleanName) || crypto.randomBytes(3).toString('hex');
+    const idCandidate = `cat_${slugPart}`;
+    const id = existingAll.some((c) => c.id === idCandidate)
+      ? `${idCandidate}_${crypto.randomBytes(2).toString('hex')}`
+      : idCandidate;
+    const cleanSubs = normalizeSubcategoryList(parsed.data.subcategories);
+
+    const doc: CategoryDoc = {
+      id,
+      name: cleanName,
+      subcategories: cleanSubs,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    await runMongoTransaction(async (session) => {
+      await cols.categories.insertOne(doc, { session });
+      await recordAdminAudit(
+        session,
+        req,
+        'category.created',
+        'product',
+        id,
+        { name: cleanName, subcategories: cleanSubs },
+        nowIso
+      );
+    });
+
+    res.status(201).json({
+      category: {
+        ...doc,
+        productCount: 0,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/categories/:id', async (req: AuthRequest, res, next) => {
+  try {
+    const categoryId = (req.params.id ?? '').trim();
+    const parsed = z.object({ name: categoryNameSchema }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid category name.',
+      });
+      return;
+    }
+
+    const cols = await getCols();
+    const allCats = await cols.categories.find({}, { projection: { _id: 0 } }).toArray();
+    const existing = allCats.find((c) => c.id === categoryId);
+    if (!existing) {
+      res.status(404).json({ code: 'CATEGORY_NOT_FOUND', message: 'Category not found.' });
+      return;
+    }
+
+    const nextName = parsed.data.name.trim();
+    const conflict = allCats.find(
+      (c) => c.id !== categoryId && c.name.trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (conflict) {
+      res.status(409).json({
+        code: 'CATEGORY_EXISTS',
+        message: `Category "${nextName}" already exists.`,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    await runMongoTransaction(async (session) => {
+      await cols.categories.updateOne(
+        { id: categoryId },
+        { $set: { name: nextName, updatedAt: nowIso } },
+        { session }
+      );
+      if (existing.name !== nextName) {
+        await cols.products.updateMany(
+          { category: existing.name },
+          { $set: { category: nextName, updatedAt: nowIso } },
+          { session }
+        );
+      }
+      await recordAdminAudit(
+        session,
+        req,
+        'category.updated',
+        'product',
+        categoryId,
+        { previousName: existing.name, nextName },
+        nowIso
+      );
+    });
+
+    const categories = await listAdminCategories(cols);
+    const updated = categories.find((c) => c.id === categoryId);
+    res.json({ category: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/categories/:id', async (req: AuthRequest, res, next) => {
+  try {
+    const categoryId = (req.params.id ?? '').trim();
+    const cols = await getCols();
+    const existing = await cols.categories.findOne(
+      { id: categoryId },
+      { projection: { _id: 0 } }
+    );
+    if (!existing) {
+      res.status(404).json({ code: 'CATEGORY_NOT_FOUND', message: 'Category not found.' });
+      return;
+    }
+
+    const productCount = await cols.products.countDocuments({
+      category: existing.name,
+    });
+    if (productCount > 0) {
+      res.status(409).json({
+        code: 'CATEGORY_IN_USE',
+        message: `Cannot delete "${existing.name}" because ${productCount} product(s) still use it. Move or delete those products first.`,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    await runMongoTransaction(async (session) => {
+      await cols.categories.deleteOne({ id: categoryId }, { session });
+      await recordAdminAudit(
+        session,
+        req,
+        'category.deleted',
+        'product',
+        categoryId,
+        { name: existing.name },
+        nowIso
+      );
+    });
+
+    res.json({ deleted: true, categoryId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/categories/:id/subcategories', async (req: AuthRequest, res, next) => {
+  try {
+    const categoryId = (req.params.id ?? '').trim();
+    const parsed = z.object({ name: subcategoryNameSchema }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Subcategory name is required.',
+      });
+      return;
+    }
+
+    const cols = await getCols();
+    const existing = await cols.categories.findOne(
+      { id: categoryId },
+      { projection: { _id: 0 } }
+    );
+    if (!existing) {
+      res.status(404).json({ code: 'CATEGORY_NOT_FOUND', message: 'Category not found.' });
+      return;
+    }
+
+    const subName = parsed.data.name.trim();
+    if (existing.subcategories.some((s) => s.trim().toLowerCase() === subName.toLowerCase())) {
+      res.status(409).json({
+        code: 'SUBCATEGORY_EXISTS',
+        message: `Subcategory "${subName}" already exists under ${existing.name}.`,
+      });
+      return;
+    }
+
+    const nextSubs = normalizeSubcategoryList([...existing.subcategories, subName]);
+    const nowIso = new Date().toISOString();
+    await runMongoTransaction(async (session) => {
+      await cols.categories.updateOne(
+        { id: categoryId },
+        { $set: { subcategories: nextSubs, updatedAt: nowIso } },
+        { session }
+      );
+      await recordAdminAudit(
+        session,
+        req,
+        'subcategory.created',
+        'product',
+        categoryId,
+        { categoryName: existing.name, subcategory: subName },
+        nowIso
+      );
+    });
+
+    const categories = await listAdminCategories(cols);
+    res.status(201).json({ category: categories.find((c) => c.id === categoryId) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/categories/:id/subcategories', async (req: AuthRequest, res, next) => {
+  try {
+    const categoryId = (req.params.id ?? '').trim();
+    const parsed = z
+      .object({
+        oldName: subcategoryNameSchema,
+        newName: subcategoryNameSchema,
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Both old and new subcategory names are required.',
+      });
+      return;
+    }
+
+    const cols = await getCols();
+    const existing = await cols.categories.findOne(
+      { id: categoryId },
+      { projection: { _id: 0 } }
+    );
+    if (!existing) {
+      res.status(404).json({ code: 'CATEGORY_NOT_FOUND', message: 'Category not found.' });
+      return;
+    }
+
+    const oldClean = parsed.data.oldName.trim();
+    const newClean = parsed.data.newName.trim();
+    const oldIndex = existing.subcategories.findIndex(
+      (s) => s.trim().toLowerCase() === oldClean.toLowerCase()
+    );
+    if (oldIndex === -1) {
+      res.status(404).json({
+        code: 'SUBCATEGORY_NOT_FOUND',
+        message: `Subcategory "${oldClean}" not found in ${existing.name}.`,
+      });
+      return;
+    }
+
+    const duplicate = existing.subcategories.some(
+      (s, idx) => idx !== oldIndex && s.trim().toLowerCase() === newClean.toLowerCase()
+    );
+    if (duplicate) {
+      res.status(409).json({
+        code: 'SUBCATEGORY_EXISTS',
+        message: `Subcategory "${newClean}" already exists under ${existing.name}.`,
+      });
+      return;
+    }
+
+    const actualOldName = existing.subcategories[oldIndex];
+    const replaced = existing.subcategories.map((s, idx) => (idx === oldIndex ? newClean : s));
+    const nextSubs = normalizeSubcategoryList(replaced);
+    const nowIso = new Date().toISOString();
+
+    await runMongoTransaction(async (session) => {
+      await cols.categories.updateOne(
+        { id: categoryId },
+        { $set: { subcategories: nextSubs, updatedAt: nowIso } },
+        { session }
+      );
+      await cols.products.updateMany(
+        { category: existing.name, subcategory: actualOldName },
+        { $set: { subcategory: newClean, updatedAt: nowIso } },
+        { session }
+      );
+      await recordAdminAudit(
+        session,
+        req,
+        'subcategory.updated',
+        'product',
+        categoryId,
+        { categoryName: existing.name, previousName: actualOldName, nextName: newClean },
+        nowIso
+      );
+    });
+
+    const categories = await listAdminCategories(cols);
+    res.json({ category: categories.find((c) => c.id === categoryId) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/categories/:id/subcategories', async (req: AuthRequest, res, next) => {
+  try {
+    const categoryId = (req.params.id ?? '').trim();
+    const rawName =
+      typeof req.body?.name === 'string'
+        ? req.body.name
+        : typeof req.query.name === 'string'
+          ? req.query.name
+          : '';
+    const parsed = subcategoryNameSchema.safeParse(rawName);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: 'Subcategory name is required.',
+      });
+      return;
+    }
+
+    const cols = await getCols();
+    const existing = await cols.categories.findOne(
+      { id: categoryId },
+      { projection: { _id: 0 } }
+    );
+    if (!existing) {
+      res.status(404).json({ code: 'CATEGORY_NOT_FOUND', message: 'Category not found.' });
+      return;
+    }
+
+    const targetClean = parsed.data.trim();
+    const match = existing.subcategories.find(
+      (s) => s.trim().toLowerCase() === targetClean.toLowerCase()
+    );
+    if (!match) {
+      res.status(404).json({
+        code: 'SUBCATEGORY_NOT_FOUND',
+        message: `Subcategory "${targetClean}" not found.`,
+      });
+      return;
+    }
+
+    const nextSubs = existing.subcategories.filter(
+      (s) => s.trim().toLowerCase() !== targetClean.toLowerCase()
+    );
+    const nowIso = new Date().toISOString();
+
+    await runMongoTransaction(async (session) => {
+      await cols.categories.updateOne(
+        { id: categoryId },
+        { $set: { subcategories: nextSubs, updatedAt: nowIso } },
+        { session }
+      );
+      await cols.products.updateMany(
+        { category: existing.name, subcategory: match },
+        { $set: { subcategory: null, updatedAt: nowIso } },
+        { session }
+      );
+      await recordAdminAudit(
+        session,
+        req,
+        'subcategory.deleted',
+        'product',
+        categoryId,
+        { categoryName: existing.name, subcategory: match },
+        nowIso
+      );
+    });
+
+    const categories = await listAdminCategories(cols);
+    res.json({ category: categories.find((c) => c.id === categoryId) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Admin Products Management
 // ---------------------------------------------------------------------------
 
 router.get('/products', async (_req, res, next) => {
@@ -2553,7 +3144,11 @@ router.get('/products', async (_req, res, next) => {
   }
 });
 
-const packSizeSchema = z.enum(['50g', '100g', '200g']);
+const packSizeSchema = z
+  .string()
+  .trim()
+  .min(1, 'Pack size is required.')
+  .max(32, 'Pack size must be 32 characters or fewer.');
 const dietaryTagSchema = z.enum(['Vegetarian', 'Gluten Free', 'High Protein']);
 const nutritionRowSchema = z.object({
   label: z.string().trim().min(1).max(60),
@@ -2562,7 +3157,7 @@ const nutritionRowSchema = z.object({
 const variantCreateSchema = z.object({
   price: z.number().positive(),
   mrp: z.number().positive(),
-  stockCount: z.number().int().min(0).max(100000).default(100),
+  stockCount: z.number().int().min(0).max(100000).default(0),
   isAvailable: z.boolean().default(true),
 });
 
@@ -2580,7 +3175,7 @@ export const createAdminProductSchema = z.object({
     .min(1)
     .max(500)
     .refine(isSafeProductImageValue, {
-      message: 'Product image must be a built-in key, /assets path, https URL, or raster image data URI.',
+      message: 'Product image must be an uploaded image, built-in key, /assets path, or https URL.',
     })
     .default('brand-makhana-bowl'),
   gallery: z
@@ -2591,12 +3186,12 @@ export const createAdminProductSchema = z.object({
         .min(1)
         .max(500)
         .refine(isSafeProductImageValue, {
-          message: 'Gallery image must be a built-in key, /assets path, https URL, or raster image data URI.',
+          message: 'Gallery image must be an uploaded image, built-in key, /assets path, or https URL.',
         })
     )
     .max(10)
     .optional(),
-  defaultSize: packSizeSchema.default('100g'),
+  defaultSize: packSizeSchema.optional(),
   inStock: z.boolean().default(true),
   isActive: z.boolean().default(true),
   isBestSeller: z.boolean().default(false),
@@ -2604,11 +3199,11 @@ export const createAdminProductSchema = z.object({
   popularityScore: z.number().int().min(0).max(1000).default(80),
   dietary: z.array(dietaryTagSchema).max(10).default(['Vegetarian']),
   nutrition: z.array(nutritionRowSchema).max(20).default([]),
-  variants: z.object({
-    '50g': variantCreateSchema,
-    '100g': variantCreateSchema,
-    '200g': variantCreateSchema,
-  }),
+  variants: z
+    .record(packSizeSchema, variantCreateSchema)
+    .refine((val) => Object.keys(val).length >= 1, {
+      message: 'At least one pack size variant is required.',
+    }),
 });
 
 router.post('/products', async (req: AuthRequest, res, next) => {
@@ -2641,13 +3236,34 @@ router.post('/products', async (req: AuthRequest, res, next) => {
       data.gallery && data.gallery.length > 0 ? data.gallery : [imageKey];
     const nowIso = new Date().toISOString();
 
+    const variantEntries = new Map<string, z.infer<typeof variantCreateSchema>>();
+    for (const [rawSize, variantVal] of Object.entries(data.variants)) {
+      const normalizedSize = normalizePackSizeLabel(rawSize);
+      if (!normalizedSize) continue;
+      variantEntries.set(normalizedSize, variantVal);
+    }
+
+    if (variantEntries.size === 0) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: 'At least one valid pack size is required.',
+      });
+      return;
+    }
+
+    const sortedSizes = Array.from(variantEntries.keys()).sort(comparePackSizes);
+    const requestedDefault = data.defaultSize ? normalizePackSizeLabel(data.defaultSize) : '';
+    const resolvedDefaultSize = sortedSizes.includes(requestedDefault)
+      ? requestedDefault
+      : sortedSizes[0];
+
     const created = await runMongoTransaction(async (session) => {
       const prodDoc = {
         id: productId,
         slug: productSlug,
         name: data.name,
         shortName: data.shortName,
-        category: data.category,
+        category: data.category.trim(),
         subcategory: data.subcategory?.trim() || null,
         inStock: data.inStock,
         isActive: data.isActive,
@@ -2656,7 +3272,7 @@ router.post('/products', async (req: AuthRequest, res, next) => {
         ingredients: data.ingredients,
         imageKey,
         galleryKeysJson: JSON.stringify(galleryKeys),
-        defaultSize: data.defaultSize,
+        defaultSize: resolvedDefaultSize,
         isBestSeller: data.isBestSeller,
         popularityScore: data.popularityScore,
         isNew: data.isNew,
@@ -2667,21 +3283,49 @@ router.post('/products', async (req: AuthRequest, res, next) => {
       };
       await cols.products.insertOne(prodDoc, { session });
 
-      const insertedVariants: ProductVariantDoc[] = (['50g', '100g', '200g'] as const).map(
-        (size) => {
-          const v = data.variants[size];
-          return {
-            id: `${productId}__${size}`,
-            productId,
-            packSize: size,
-            pricePaise: rupeesToPaise(v.price),
-            mrpPaise: rupeesToPaise(Math.max(v.mrp, v.price)),
-            stockCount: v.stockCount,
-            isAvailable: v.isAvailable,
-          };
-        }
+      await ensureCategoryAndSubcategoryExist(
+        session,
+        prodDoc.category,
+        prodDoc.subcategory,
+        cols,
+        nowIso
       );
+
+      const insertedVariants: ProductVariantDoc[] = sortedSizes.map((size) => {
+        const v = variantEntries.get(size)!;
+        return {
+          id: `${productId}__${size}`,
+          productId,
+          packSize: size,
+          pricePaise: rupeesToPaise(v.price),
+          mrpPaise: rupeesToPaise(Math.max(v.mrp, v.price)),
+          stockCount: v.stockCount,
+          isAvailable: v.isAvailable,
+        };
+      });
       await cols.productVariants.insertMany(insertedVariants, { session });
+
+      for (const variant of insertedVariants) {
+        if (variant.stockCount > 0) {
+          await recordStockHistoryEntry(
+            session,
+            {
+              productId,
+              productName: prodDoc.name,
+              subcategory: prodDoc.subcategory,
+              variantId: variant.id,
+              packSize: variant.packSize,
+              previousStock: 0,
+              newStock: variant.stockCount,
+              actionType: 'add',
+              reason: 'Initial stock on product creation',
+              actorEmail: req.auth?.user.email ?? null,
+              createdAt: nowIso,
+            },
+            cols
+          );
+        }
+      }
 
       await recordAdminAudit(
         session,
@@ -2691,7 +3335,9 @@ router.post('/products', async (req: AuthRequest, res, next) => {
         productId,
         {
           name: data.name,
-          category: data.category,
+          category: prodDoc.category,
+          subcategory: prodDoc.subcategory,
+          packSizes: sortedSizes,
           isActive: data.isActive,
           inStock: data.inStock,
         },
@@ -2725,7 +3371,7 @@ export const patchProductSchema = z.object({
     .min(1)
     .max(500)
     .refine(isSafeProductImageValue, {
-      message: 'Product image must be a built-in key, /assets path, https URL, or raster image data URI.',
+      message: 'Product image must be an uploaded image, built-in key, /assets path, or https URL.',
     })
     .optional(),
   gallery: z
@@ -2736,7 +3382,7 @@ export const patchProductSchema = z.object({
         .min(1)
         .max(500)
         .refine(isSafeProductImageValue, {
-          message: 'Gallery image must be a built-in key, /assets path, https URL, or raster image data URI.',
+          message: 'Gallery image must be an uploaded image, built-in key, /assets path, or https URL.',
         })
     )
     .max(10)
@@ -2748,26 +3394,18 @@ export const patchProductSchema = z.object({
   dietary: z.array(dietaryTagSchema).max(10).optional(),
   nutrition: z.array(nutritionRowSchema).max(20).optional(),
   prices: z
-    .object({
-      '50g': z.object({ price: z.number().positive(), mrp: z.number().positive() }).optional(),
-      '100g': z.object({ price: z.number().positive(), mrp: z.number().positive() }).optional(),
-      '200g': z.object({ price: z.number().positive(), mrp: z.number().positive() }).optional(),
-    })
+    .record(
+      packSizeSchema,
+      z.object({ price: z.number().positive(), mrp: z.number().positive() })
+    )
     .optional(),
   variantStock: z
-    .object({
-      '50g': z.number().int().min(0).max(100000).optional(),
-      '100g': z.number().int().min(0).max(100000).optional(),
-      '200g': z.number().int().min(0).max(100000).optional(),
-    })
+    .record(packSizeSchema, z.number().int().min(0).max(100000))
     .optional(),
   variantAvailability: z
-    .object({
-      '50g': z.boolean().optional(),
-      '100g': z.boolean().optional(),
-      '200g': z.boolean().optional(),
-    })
+    .record(packSizeSchema, z.boolean())
     .optional(),
+  removePackSizes: z.array(packSizeSchema).max(20).optional(),
 });
 
 router.patch('/products/:id', async (req: AuthRequest, res, next) => {
@@ -2794,7 +3432,52 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
 
     const data = parsed.data;
     const nowIso = new Date().toISOString();
+
+    const normalizedRemoveSet = new Set(
+      (data.removePackSizes ?? []).map((s) => normalizePackSizeLabel(s)).filter(Boolean)
+    );
+    const touchedSizes = new Set<string>();
+    for (const s of Object.keys(data.prices ?? {})) {
+      const clean = normalizePackSizeLabel(s);
+      if (clean && !normalizedRemoveSet.has(clean)) touchedSizes.add(clean);
+    }
+    for (const s of Object.keys(data.variantStock ?? {})) {
+      const clean = normalizePackSizeLabel(s);
+      if (clean && !normalizedRemoveSet.has(clean)) touchedSizes.add(clean);
+    }
+    for (const s of Object.keys(data.variantAvailability ?? {})) {
+      const clean = normalizePackSizeLabel(s);
+      if (clean && !normalizedRemoveSet.has(clean)) touchedSizes.add(clean);
+    }
+
+    if (normalizedRemoveSet.size > 0) {
+      const currentVariants = await cols.productVariants
+        .find({ productId }, { projection: { _id: 0, packSize: 1 } })
+        .toArray();
+      const afterSizes = new Set(currentVariants.map((v) => v.packSize));
+      for (const s of touchedSizes) afterSizes.add(s);
+      for (const rem of normalizedRemoveSet) afterSizes.delete(rem);
+      if (afterSizes.size === 0) {
+        res.status(400).json({
+          code: 'CANNOT_REMOVE_LAST_VARIANT',
+          message: 'A product must keep at least one pack size.',
+        });
+        return;
+      }
+    }
+
     const updated = await runMongoTransaction(async (session) => {
+      const existingVariantsInTx = await cols.productVariants
+        .find({ productId }, { session, projection: { _id: 0 } })
+        .toArray();
+      const existingVarBySize = new Map(
+        existingVariantsInTx.map((v) => [v.packSize, v])
+      );
+
+      const nextCategory = data.category !== undefined ? data.category.trim() : existing.category;
+      const nextSubcategory =
+        data.subcategory !== undefined ? data.subcategory?.trim() || null : existing.subcategory;
+
       const prod = await cols.products.findOneAndUpdate(
         { id: productId },
         {
@@ -2803,10 +3486,8 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
             ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
             ...(data.name !== undefined ? { name: data.name } : {}),
             ...(data.shortName !== undefined ? { shortName: data.shortName } : {}),
-            ...(data.category !== undefined ? { category: data.category } : {}),
-            ...(data.subcategory !== undefined
-              ? { subcategory: data.subcategory?.trim() || null }
-              : {}),
+            ...(data.category !== undefined ? { category: nextCategory } : {}),
+            ...(data.subcategory !== undefined ? { subcategory: nextSubcategory } : {}),
             ...(data.shortDescription !== undefined
               ? { shortDescription: data.shortDescription }
               : {}),
@@ -2818,7 +3499,9 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
             ...(data.gallery !== undefined
               ? { galleryKeysJson: JSON.stringify(data.gallery) }
               : {}),
-            ...(data.defaultSize !== undefined ? { defaultSize: data.defaultSize } : {}),
+            ...(data.defaultSize !== undefined
+              ? { defaultSize: normalizePackSizeLabel(data.defaultSize) }
+              : {}),
             ...(data.isBestSeller !== undefined ? { isBestSeller: data.isBestSeller } : {}),
             ...(data.isNew !== undefined ? { isNew: data.isNew } : {}),
             ...(data.popularityScore !== undefined
@@ -2836,10 +3519,28 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
         { session, returnDocument: 'after', projection: { _id: 0 } }
       );
 
-      for (const size of ['50g', '100g', '200g'] as const) {
+      if (data.category !== undefined || data.subcategory !== undefined) {
+        await ensureCategoryAndSubcategoryExist(
+          session,
+          nextCategory,
+          nextSubcategory,
+          cols,
+          nowIso
+        );
+      }
+
+      if (normalizedRemoveSet.size > 0) {
+        await cols.productVariants.deleteMany(
+          { productId, packSize: { $in: Array.from(normalizedRemoveSet) } },
+          { session }
+        );
+      }
+
+      for (const size of Array.from(touchedSizes).sort(comparePackSizes)) {
         const priceUpdate = data.prices?.[size];
         const stockUpdate = data.variantStock?.[size];
         const availUpdate = data.variantAvailability?.[size];
+        const priorVariant = existingVarBySize.get(size);
 
         if (priceUpdate) {
           await cols.productVariants.updateOne(
@@ -2849,7 +3550,7 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
                 id: `${productId}__${size}`,
                 productId,
                 packSize: size,
-                ...(stockUpdate === undefined ? { stockCount: 100 } : {}),
+                ...(stockUpdate === undefined ? { stockCount: 0 } : {}),
                 ...(availUpdate === undefined ? { isAvailable: true } : {}),
               },
               $set: {
@@ -2873,17 +3574,57 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
             { session }
           );
         }
+
+        if (stockUpdate !== undefined) {
+          const prevStock = priorVariant ? Math.max(0, priorVariant.stockCount) : 0;
+          if (prevStock !== stockUpdate) {
+            await recordStockHistoryEntry(
+              session,
+              {
+                productId,
+                productName: prod?.name ?? existing.name,
+                subcategory: nextSubcategory,
+                variantId: priorVariant?.id ?? `${productId}__${size}`,
+                packSize: size,
+                previousStock: prevStock,
+                newStock: stockUpdate,
+                actionType: 'set',
+                reason: 'Updated via product catalog',
+                actorEmail: req.auth?.user.email ?? null,
+                createdAt: nowIso,
+              },
+              cols
+            );
+          }
+        }
       }
 
+      const currentVariantsAfter = await cols.productVariants
+        .find({ productId }, { session, projection: { _id: 0 } })
+        .toArray();
+
       let finalProduct = prod!;
+      const remainingPackSizes = currentVariantsAfter.map((v) => v.packSize).sort(comparePackSizes);
+      if (
+        remainingPackSizes.length > 0 &&
+        !remainingPackSizes.includes(finalProduct.defaultSize)
+      ) {
+        const patchedDefault = await cols.products.findOneAndUpdate(
+          { id: productId },
+          { $set: { defaultSize: remainingPackSizes[0], updatedAt: nowIso } },
+          { session, returnDocument: 'after', projection: { _id: 0 } }
+        );
+        if (patchedDefault) {
+          finalProduct = patchedDefault;
+        }
+      }
+
       if (
         shouldAutoRestoreProductInStock({
           explicitInStock: data.inStock,
           updatedVariantStockOrAvailability:
             data.variantStock !== undefined || data.variantAvailability !== undefined,
-          variants: await cols.productVariants
-            .find({ productId }, { session, projection: { _id: 0 } })
-            .toArray(),
+          variants: currentVariantsAfter,
         }) &&
         !finalProduct.inStock
       ) {
@@ -3144,50 +3885,145 @@ router.patch('/reviews/:id', async (req: AuthRequest, res, next) => {
 router.get('/inventory', async (_req, res, next) => {
   try {
     const cols = await getCols();
-    const [variantRows, productRows, activeSettings] = await Promise.all([
+    const [variantRows, productRows, activeSettings, stockHistory] = await Promise.all([
       cols.productVariants.find({}, { projection: { _id: 0 } }).toArray(),
       cols.products.find({}, { projection: { _id: 0 } }).toArray(),
       getActiveStoreSettings(),
+      listRecentStockHistory(150, cols),
     ]);
 
     const productById = new Map(productRows.map((p) => [p.id, p]));
-    const sizeOrder: Record<PackSize, number> = { '50g': 1, '100g': 2, '200g': 3 };
 
     const variants: AdminInventoryVariantItem[] = variantRows
-      .map((v) => {
+      .flatMap((v): AdminInventoryVariantItem[] => {
         const parent = productById.get(v.productId);
-        if (!parent) return null;
-        const packSize = (
-          v.packSize === '50g' || v.packSize === '200g' ? v.packSize : '100g'
-        ) as PackSize;
-        return {
-          variantId: v.id,
-          productId: parent.id,
-          productName: parent.name,
-          shortName: parent.shortName,
-          slug: parent.slug,
-          category: parent.category,
-          image: parent.imageKey,
-          productInStock: Boolean(parent.inStock),
-          productIsActive: Boolean(parent.isActive),
-          packSize,
-          priceRupees: paiseToRupees(v.pricePaise),
-          mrpRupees: paiseToRupees(v.mrpPaise),
-          stockCount: Math.max(0, v.stockCount),
-          isAvailable: Boolean(v.isAvailable),
-        };
+        if (!parent) return [];
+        return [
+          {
+            variantId: v.id,
+            productId: parent.id,
+            productName: parent.name,
+            shortName: parent.shortName,
+            slug: parent.slug,
+            category: parent.category,
+            subcategory: parent.subcategory ?? undefined,
+            image: parent.imageKey,
+            productInStock: Boolean(parent.inStock),
+            productIsActive: Boolean(parent.isActive),
+            packSize: v.packSize as PackSize,
+            priceRupees: paiseToRupees(v.pricePaise),
+            mrpRupees: paiseToRupees(v.mrpPaise),
+            stockCount: Math.max(0, v.stockCount),
+            isAvailable: Boolean(v.isAvailable),
+          },
+        ];
       })
-      .filter((item): item is AdminInventoryVariantItem => item !== null)
       .sort((a, b) => {
         const byName = a.productName.localeCompare(b.productName);
         if (byName !== 0) return byName;
-        return sizeOrder[a.packSize] - sizeOrder[b.packSize];
+        return comparePackSizes(a.packSize, b.packSize);
       });
 
     res.json({
       variants,
       lowStockThreshold: activeSettings.settings.lowStockThreshold,
+      stockHistory,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/inventory/threshold', async (req: AuthRequest, res, next) => {
+  try {
+    const schema = z.object({
+      lowStockThreshold: z
+        .number()
+        .int('Threshold must be a whole number.')
+        .min(1, 'Low stock limit must be at least 1.')
+        .max(1000, 'Low stock limit must be 1000 or fewer.'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid low stock threshold.',
+      });
+      return;
+    }
+
+    const cols = await getCols();
+    const nowIso = new Date().toISOString();
+    const nextThreshold = parsed.data.lowStockThreshold;
+    const defaults = DEFAULT_STORE_SETTINGS;
+
+    const updated = await runMongoTransaction(async (session) => {
+      const existing = await cols.storeSettings.findOne(
+        { id: STORE_SETTINGS_ROW_ID },
+        { session, projection: { _id: 0 } }
+      );
+      if (!existing) {
+        const inserted = {
+          id: STORE_SETTINGS_ROW_ID,
+          storeName: defaults.storeName,
+          supportEmail: defaults.supportEmail,
+          supportPhone: defaults.supportPhone,
+          supportHours: defaults.supportHours,
+          deliveryFeePaise: rupeesToPaise(defaults.deliveryFeeRupees),
+          freeDeliveryThresholdPaise: rupeesToPaise(defaults.freeDeliveryThresholdRupees),
+          handlingFeePaise: rupeesToPaise(defaults.handlingFeeRupees),
+          minOrderValuePaise: rupeesToPaise(defaults.minOrderValueRupees),
+          onlineReservationTtlMinutes: defaults.onlineReservationTtlMinutes,
+          lowStockThreshold: nextThreshold,
+          estimatedDispatchHours: defaults.estimatedDispatchHours,
+          enableOnlinePayment: defaults.enableOnlinePayment,
+          enableCod: false,
+          isStoreOpen: defaults.isStoreOpen,
+          closureNotice: defaults.closureNotice,
+          legalEntityName: defaults.legalEntityName ?? '',
+          businessAddress: defaults.businessAddress ?? '',
+          gstin: defaults.gstin ?? '',
+          fssaiLicense: defaults.fssaiLicense ?? '',
+          grievanceOfficerName: defaults.grievanceOfficerName ?? '',
+          grievanceOfficerEmail: defaults.grievanceOfficerEmail ?? '',
+          gstEnabled: Boolean(defaults.gstEnabled),
+          gstRateBps: Math.round((defaults.gstRatePercent ?? 0) * 100),
+          hsnCode: defaults.hsnCode ?? '',
+          pricesIncludeGst: defaults.pricesIncludeGst ?? true,
+          serviceabilityMode: defaults.serviceabilityMode ?? 'all',
+          serviceablePincodesText: defaults.serviceablePincodesText ?? '',
+          updatedByEmail: req.auth!.user.email,
+          updatedAt: nowIso,
+        };
+        await cols.storeSettings.insertOne(inserted, { session });
+      } else {
+        await cols.storeSettings.updateOne(
+          { id: STORE_SETTINGS_ROW_ID },
+          {
+            $set: {
+              lowStockThreshold: nextThreshold,
+              updatedByEmail: req.auth!.user.email,
+              updatedAt: nowIso,
+            },
+          },
+          { session }
+        );
+      }
+
+      await recordAdminAudit(
+        session,
+        req,
+        'inventory.threshold_updated',
+        'settings',
+        STORE_SETTINGS_ROW_ID,
+        { lowStockThreshold: nextThreshold },
+        nowIso
+      );
+
+      return nextThreshold;
+    });
+
+    res.json({ lowStockThreshold: updated });
   } catch (err) {
     next(err);
   }
@@ -3202,6 +4038,14 @@ router.patch('/inventory/:variantId', async (req: AuthRequest, res, next) => {
       res.status(400).json({
         code: 'VALIDATION_ERROR',
         message: parsed.error.issues[0]?.message || 'Invalid inventory update payload.',
+      });
+      return;
+    }
+
+    if (parsed.data.mode === 'availability' && parsed.data.isAvailable === undefined) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: 'Availability status is required.',
       });
       return;
     }
@@ -3230,20 +4074,27 @@ router.patch('/inventory/:variantId', async (req: AuthRequest, res, next) => {
             const minRequired = mode === 'adjust' && quantity < 0 ? Math.abs(quantity) : 0;
             const filter =
               minRequired > 0 ? { id, stockCount: { $gte: minRequired } } : { id };
+
             const updateDoc =
-              mode === 'set'
+              mode === 'availability'
                 ? {
                     $set: {
-                      stockCount: quantity,
-                      ...(nextIsAvailable !== undefined ? { isAvailable: nextIsAvailable } : {}),
+                      isAvailable: Boolean(nextIsAvailable),
                     },
                   }
-                : {
-                    $inc: { stockCount: quantity },
-                    ...(nextIsAvailable !== undefined
-                      ? { $set: { isAvailable: nextIsAvailable } }
-                      : {}),
-                  };
+                : mode === 'set'
+                  ? {
+                      $set: {
+                        stockCount: quantity,
+                        ...(nextIsAvailable !== undefined ? { isAvailable: nextIsAvailable } : {}),
+                      },
+                    }
+                  : {
+                      $inc: { stockCount: quantity },
+                      ...(nextIsAvailable !== undefined
+                        ? { $set: { isAvailable: nextIsAvailable } }
+                        : {}),
+                    };
 
             const updated = await cols.productVariants.findOneAndUpdate(
               filter,
@@ -3275,10 +4126,47 @@ router.patch('/inventory/:variantId', async (req: AuthRequest, res, next) => {
               );
             }
 
+            if (mode !== 'availability' && previousStock !== updated.stockCount) {
+              const parentProduct = await cols.products.findOne(
+                { id: productId },
+                { session, projection: { _id: 0, name: 1, subcategory: 1 } }
+              );
+              const actionType =
+                mode === 'set'
+                  ? 'set'
+                  : updated.stockCount > previousStock
+                    ? 'add'
+                    : 'remove';
+              const defaultReason =
+                actionType === 'add'
+                  ? 'Stock added'
+                  : actionType === 'remove'
+                    ? 'Stock removed'
+                    : 'Quantity updated';
+
+              await recordStockHistoryEntry(
+                session,
+                {
+                  productId,
+                  productName: parentProduct?.name ?? productId,
+                  subcategory: parentProduct?.subcategory ?? null,
+                  variantId: id,
+                  packSize,
+                  previousStock,
+                  newStock: updated.stockCount,
+                  actionType,
+                  reason: reason?.trim() || defaultReason,
+                  actorEmail: req.auth?.user.email ?? null,
+                  createdAt: nowIso,
+                },
+                cols
+              );
+            }
+
             await recordAdminAudit(
               session,
               req,
-              'inventory.adjusted',
+              mode === 'availability' ? 'inventory.availability_toggled' : 'inventory.adjusted',
               'inventory',
               id,
               {
@@ -3288,7 +4176,7 @@ router.patch('/inventory/:variantId', async (req: AuthRequest, res, next) => {
                 quantity,
                 previousStock,
                 newStockCount: updated.stockCount,
-                isAvailable: nextIsAvailable,
+                isAvailable: nextIsAvailable ?? updated.isAvailable,
                 reason: reason ?? null,
               },
               nowIso
@@ -3324,6 +4212,7 @@ router.patch('/inventory/:variantId', async (req: AuthRequest, res, next) => {
         shortName: parent.shortName,
         slug: parent.slug,
         category: parent.category,
+        subcategory: parent.subcategory ?? undefined,
         image: parent.imageKey,
         productInStock: Boolean(parent.inStock),
         productIsActive: Boolean(parent.isActive),

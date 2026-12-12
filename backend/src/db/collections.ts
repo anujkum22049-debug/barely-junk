@@ -23,6 +23,9 @@ export const COLLECTION_NAMES = {
   systemAlerts: 'system_alerts',
   backupRecords: 'backup_records',
   storeVisits: 'store_visits',
+  categories: 'categories',
+  mediaAssets: 'media_assets',
+  stockHistory: 'stock_history',
 } as const;
 
 export interface UserDoc {
@@ -351,6 +354,41 @@ export interface StoreVisitDoc {
   lastPath: string;
 }
 
+export interface CategoryDoc {
+  id: string;
+  name: string;
+  subcategories: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MediaAssetDoc {
+  id: string;
+  sha256: string;
+  mimeType: string;
+  dataBase64: string;
+  sizeBytes: number;
+  uploadedByUserId: string;
+  createdAt: string;
+}
+
+export interface StockHistoryDoc {
+  id: string;
+  productId: string;
+  productName: string;
+  subcategory: string | null;
+  variantId: string;
+  packSize: string;
+  previousStock: number;
+  changeAmount: number;
+  newStock: number;
+  actionType: string;
+  reason: string;
+  actorEmail: string | null;
+  orderId: string | null;
+  createdAt: string;
+}
+
 export interface MongoCollections {
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
@@ -374,6 +412,9 @@ export interface MongoCollections {
   systemAlerts: Collection<SystemAlertDoc>;
   backupRecords: Collection<BackupRecordDoc>;
   storeVisits: Collection<StoreVisitDoc>;
+  categories: Collection<CategoryDoc>;
+  mediaAssets: Collection<MediaAssetDoc>;
+  stockHistory: Collection<StockHistoryDoc>;
 }
 
 export function getMongoCollections(db: Db): MongoCollections {
@@ -402,5 +443,8 @@ export function getMongoCollections(db: Db): MongoCollections {
     systemAlerts: db.collection<SystemAlertDoc>(COLLECTION_NAMES.systemAlerts),
     backupRecords: db.collection<BackupRecordDoc>(COLLECTION_NAMES.backupRecords),
     storeVisits: db.collection<StoreVisitDoc>(COLLECTION_NAMES.storeVisits),
+    categories: db.collection<CategoryDoc>(COLLECTION_NAMES.categories),
+    mediaAssets: db.collection<MediaAssetDoc>(COLLECTION_NAMES.mediaAssets),
+    stockHistory: db.collection<StockHistoryDoc>(COLLECTION_NAMES.stockHistory),
   };
 }

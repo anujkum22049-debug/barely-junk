@@ -1,7 +1,8 @@
 export const SAFE_DATA_IMAGE_RE =
-  /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+  /^data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i;
 export const SAFE_CATALOG_KEY_RE = /^[a-z0-9-]+$/i;
 export const SAFE_LOCAL_ASSET_RE = /^\/assets\/[a-zA-Z0-9/_.-]+$/;
+export const SAFE_UPLOADED_MEDIA_RE = /^\/api\/media\/[a-zA-Z0-9_-]{6,128}$/;
 
 export function isBlockedInternalHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -34,6 +35,7 @@ export function isSafeProductImageValue(raw: string): boolean {
   if (!value || value.length > 500) return false;
   if (SAFE_CATALOG_KEY_RE.test(value)) return true;
   if (SAFE_LOCAL_ASSET_RE.test(value) && !value.includes('..')) return true;
+  if (SAFE_UPLOADED_MEDIA_RE.test(value)) return true;
   if (SAFE_DATA_IMAGE_RE.test(value)) return true;
   if (value.startsWith('https://')) {
     try {
@@ -52,6 +54,9 @@ export function sanitizeSafeImageValue(imageOrKey: string, fallback: string): st
     return fallback;
   }
   if (SAFE_LOCAL_ASSET_RE.test(value) && !value.includes('..')) {
+    return value;
+  }
+  if (SAFE_UPLOADED_MEDIA_RE.test(value)) {
     return value;
   }
   if (SAFE_DATA_IMAGE_RE.test(value)) {

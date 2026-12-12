@@ -2,6 +2,7 @@ import { apiRequest } from './apiClient';
 import {
   AdminAuditLogItem,
   AdminBackupRecordItem,
+  AdminCategoryItem,
   AdminCleanupRunItem,
   AdminCustomerDetail,
   AdminCustomerSummary,
@@ -9,6 +10,7 @@ import {
   AdminOverviewMetrics,
   AdminPaginationMeta,
   AdminRefundOrderSummary,
+  AdminStockHistoryItem,
   AdminSystemAlertItem,
   AdminSystemHealthSnapshot,
   BackupProvider,
@@ -33,8 +35,8 @@ export interface AdminReviewItem extends ProductReview {
 export interface CreateAdminProductVariantInput {
   price: number;
   mrp: number;
-  stockCount: number;
-  isAvailable: boolean;
+  stockCount?: number;
+  isAvailable?: boolean;
 }
 
 export interface CreateAdminProductRequest {
@@ -47,7 +49,7 @@ export interface CreateAdminProductRequest {
   ingredients: string;
   image: string;
   gallery?: string[];
-  defaultSize: PackSize;
+  defaultSize?: PackSize;
   inStock: boolean;
   isActive: boolean;
   isBestSeller: boolean;
@@ -232,6 +234,7 @@ export function updateAdminProduct(
     prices?: Partial<Product['prices']>;
     variantStock?: Partial<Record<PackSize, number>>;
     variantAvailability?: Partial<Record<PackSize, boolean>>;
+    removePackSizes?: PackSize[];
   }
 ): Promise<{ product: Product }> {
   return apiRequest<{ product: Product }>(
@@ -250,6 +253,105 @@ export function deleteAdminProduct(
     `/api/admin/products/${encodeURIComponent(productId)}`,
     {
       method: 'DELETE',
+    }
+  );
+}
+
+export function uploadAdminMedia(payload: {
+  mimeType: string;
+  dataBase64: string;
+}): Promise<{
+  id: string;
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+  deduplicated: boolean;
+}> {
+  return apiRequest('/api/admin/media', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function fetchAdminCategories(
+  signal?: AbortSignal
+): Promise<{ categories: AdminCategoryItem[] }> {
+  return apiRequest<{ categories: AdminCategoryItem[] }>('/api/admin/categories', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function createAdminCategory(payload: {
+  name: string;
+  subcategories?: string[];
+}): Promise<{ category: AdminCategoryItem }> {
+  return apiRequest<{ category: AdminCategoryItem }>('/api/admin/categories', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function renameAdminCategory(
+  categoryId: string,
+  name: string
+): Promise<{ category: AdminCategoryItem }> {
+  return apiRequest<{ category: AdminCategoryItem }>(
+    `/api/admin/categories/${encodeURIComponent(categoryId)}`,
+    {
+      method: 'PATCH',
+      body: { name },
+    }
+  );
+}
+
+export function deleteAdminCategory(
+  categoryId: string
+): Promise<{ deleted: true; categoryId: string }> {
+  return apiRequest<{ deleted: true; categoryId: string }>(
+    `/api/admin/categories/${encodeURIComponent(categoryId)}`,
+    {
+      method: 'DELETE',
+    }
+  );
+}
+
+export function addAdminSubcategory(
+  categoryId: string,
+  name: string
+): Promise<{ category: AdminCategoryItem }> {
+  return apiRequest<{ category: AdminCategoryItem }>(
+    `/api/admin/categories/${encodeURIComponent(categoryId)}/subcategories`,
+    {
+      method: 'POST',
+      body: { name },
+    }
+  );
+}
+
+export function renameAdminSubcategory(
+  categoryId: string,
+  oldName: string,
+  newName: string
+): Promise<{ category: AdminCategoryItem }> {
+  return apiRequest<{ category: AdminCategoryItem }>(
+    `/api/admin/categories/${encodeURIComponent(categoryId)}/subcategories`,
+    {
+      method: 'PATCH',
+      body: { oldName, newName },
+    }
+  );
+}
+
+export function deleteAdminSubcategory(
+  categoryId: string,
+  name: string
+): Promise<{ category: AdminCategoryItem }> {
+  return apiRequest<{ category: AdminCategoryItem }>(
+    `/api/admin/categories/${encodeURIComponent(categoryId)}/subcategories`,
+    {
+      method: 'DELETE',
+      body: { name },
     }
   );
 }
@@ -287,21 +389,35 @@ export function moderateAdminReview(
 
 export function fetchAdminInventory(
   signal?: AbortSignal
-): Promise<{ variants: AdminInventoryVariantItem[]; lowStockThreshold: number }> {
-  return apiRequest<{ variants: AdminInventoryVariantItem[]; lowStockThreshold: number }>(
-    '/api/admin/inventory',
-    {
-      method: 'GET',
-      signal,
-    }
-  );
+): Promise<{
+  variants: AdminInventoryVariantItem[];
+  lowStockThreshold: number;
+  stockHistory: AdminStockHistoryItem[];
+}> {
+  return apiRequest<{
+    variants: AdminInventoryVariantItem[];
+    lowStockThreshold: number;
+    stockHistory: AdminStockHistoryItem[];
+  }>('/api/admin/inventory', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function updateAdminInventoryThreshold(
+  lowStockThreshold: number
+): Promise<{ lowStockThreshold: number }> {
+  return apiRequest<{ lowStockThreshold: number }>('/api/admin/inventory/threshold', {
+    method: 'PATCH',
+    body: { lowStockThreshold },
+  });
 }
 
 export function adjustAdminInventoryVariant(
   variantId: string,
   payload: {
-    mode: 'set' | 'adjust';
-    quantity: number;
+    mode: 'set' | 'adjust' | 'availability';
+    quantity?: number;
     isAvailable?: boolean;
     reason?: string;
   }

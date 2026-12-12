@@ -225,6 +225,42 @@ export async function reverseGeocodeCoordinates(
 }
 
 // ---------------------------------------------------------------------------
+// Public Compressed Media Asset Serving
+// ---------------------------------------------------------------------------
+
+const MEDIA_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
+
+router.get('/media/:id', async (req, res) => {
+  const id = (req.params.id ?? '').trim();
+  if (!MEDIA_ID_RE.test(id)) {
+    res.status(400).json({ code: 'INVALID_MEDIA_ID', message: 'Invalid media ID.' });
+    return;
+  }
+
+  try {
+    const cols = await getCols();
+    const asset = await cols.mediaAssets.findOne(
+      { id },
+      { projection: { _id: 0, mimeType: 1, dataBase64: 1 } }
+    );
+    if (!asset) {
+      res.status(404).json({ code: 'MEDIA_NOT_FOUND', message: 'Image not found.' });
+      return;
+    }
+
+    const buffer = Buffer.from(asset.dataBase64, 'base64');
+    res.setHeader('Content-Type', asset.mimeType || 'image/webp');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(buffer);
+  } catch (error) {
+    logError('store.media_fetch_failed', error);
+    res.status(500).json({ code: 'MEDIA_FETCH_ERROR', message: 'Unable to load image.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Public Store Settings, Catalog & Approved Reviews
 // ---------------------------------------------------------------------------
 
@@ -658,7 +694,7 @@ router.delete('/addresses/:id', requireAuth, async (req: AuthRequest, res, next)
 
 const cartItemInputSchema = z.object({
   productId: z.string().trim().min(1).max(128),
-  packSize: z.enum(['50g', '100g', '200g']),
+  packSize: z.string().trim().min(1).max(32),
   quantity: z.number().int().min(1).max(25),
 });
 
