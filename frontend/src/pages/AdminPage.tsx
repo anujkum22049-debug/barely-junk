@@ -6,7 +6,9 @@ import {
   AlertTriangle,
   Boxes,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   ClipboardList,
   Eye,
   IndianRupee,
@@ -17,6 +19,7 @@ import {
   Package,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings,
   ShieldCheck,
   ShoppingBag,
@@ -539,12 +542,39 @@ export const AdminPage: React.FC = () => {
       .catch(() => {});
   }, [syncProductDraftsFromList]);
 
+  const refreshAdminOrdersList = useCallback(() => {
+    void fetchAdminOrders({
+      page: ordersPage,
+      limit: 50,
+      status: orderFilter,
+      search: orderSearch,
+    })
+      .then((res) => {
+        setOrders(res.orders.map(hydrateBackendOrderImages));
+        setOrdersPagination(res.pagination ?? null);
+      })
+      .catch(() => {});
+  }, [orderFilter, orderSearch, ordersPage]);
+
   useEffect(() => {
     if (!isAdmin || !initialLoadDoneRef.current) return;
-    if (activeTab !== 'inventory' && activeTab !== 'overview') return;
+    if (
+      activeTab !== 'inventory' &&
+      activeTab !== 'overview' &&
+      activeTab !== 'orders'
+    ) {
+      return;
+    }
 
-    const syncLiveInventory = () => {
+    const syncLiveTab = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      if (activeTab === 'orders') {
+        refreshAdminOrdersList();
+        void fetchAdminOverview()
+          .then((ovRes) => setMetrics(ovRes.metrics))
+          .catch(() => {});
         return;
       }
       void Promise.all([fetchAdminInventory(), fetchAdminOverview()])
@@ -557,15 +587,15 @@ export const AdminPage: React.FC = () => {
         .catch(() => {});
     };
 
-    syncLiveInventory();
-    const intervalId = window.setInterval(syncLiveInventory, 15000);
-    window.addEventListener('focus', syncLiveInventory);
+    syncLiveTab();
+    const intervalId = window.setInterval(syncLiveTab, 15000);
+    window.addEventListener('focus', syncLiveTab);
 
     return () => {
       window.clearInterval(intervalId);
-      window.removeEventListener('focus', syncLiveInventory);
+      window.removeEventListener('focus', syncLiveTab);
     };
-  }, [activeTab, isAdmin]);
+  }, [activeTab, isAdmin, refreshAdminOrdersList]);
 
   const refreshRefundSummaries = useCallback(() => {
     void fetchAdminRefunds({
@@ -819,6 +849,7 @@ export const AdminPage: React.FC = () => {
         },
       }));
       void refreshOrders();
+      refreshAdminOrdersList();
       void refreshMyReviews();
       void fetchAdminOverview().then((r) => setMetrics(r.metrics));
       refreshAuditTrail();
@@ -839,6 +870,7 @@ export const AdminPage: React.FC = () => {
       refreshInventoryAndOverview();
       refreshAuditTrail();
       void refreshOrders();
+      refreshAdminOrdersList();
       showToast(`Allocated inventory for Order #${orderId}`);
     } catch (err) {
       showToast(
@@ -871,6 +903,7 @@ export const AdminPage: React.FC = () => {
       setCancelOrderId(null);
       setCancelReasonInput('');
       void refreshOrders();
+      refreshAdminOrdersList();
       void refreshCatalog();
       refreshInventoryAndOverview();
       refreshRefundSummaries();
@@ -1545,50 +1578,55 @@ export const AdminPage: React.FC = () => {
             {/* ORDERS MODULE */}
             {activeTab === 'orders' && (
               <div className="space-y-4">
-                <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-3">
+                  {/* Single clean row of all 7 status filters on desktop */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
                       [
-                        'All',
-                        'Order Placed',
-                        'Processing',
-                        'Dispatched',
-                        'Completed',
-                        'Cancelled',
-                        'Shortages',
+                        { value: 'All', label: 'All' },
+                        { value: 'Order Placed', label: 'Order Placed' },
+                        { value: 'Processing', label: 'Processing' },
+                        { value: 'Dispatched', label: 'Dispatched' },
+                        { value: 'Completed', label: 'Completed' },
+                        { value: 'Cancelled', label: 'Cancelled' },
+                        { value: 'Shortages', label: 'Shortage' },
                       ] as const
                     ).map((statusTab) => {
-                      const active = orderFilter === statusTab;
+                      const active = orderFilter === statusTab.value;
                       return (
                         <button
-                          key={statusTab}
+                          key={statusTab.value}
                           type="button"
                           onClick={() => {
-                            setOrderFilter(statusTab);
+                            setOrderFilter(statusTab.value);
                             setOrdersPage(1);
                           }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                             active
                               ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
                               : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#3a6b35]'
                           }`}
                         >
-                          {statusTab}
+                          {statusTab.label}
                         </button>
                       );
                     })}
                   </div>
 
-                  <input
-                    type="search"
-                    value={orderSearch}
-                    onChange={(e) => {
-                      setOrderSearch(e.target.value);
-                      setOrdersPage(1);
-                    }}
-                    placeholder="Search Order ID, email, or Cashfree ID..."
-                    className="w-full sm:w-72 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
-                  />
+                  {/* Clean search box below status filters */}
+                  <div className="relative max-w-md">
+                    <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={orderSearch}
+                      onChange={(e) => {
+                        setOrderSearch(e.target.value);
+                        setOrdersPage(1);
+                      }}
+                      placeholder="Search Order ID, customer name, email, or Cashfree ID..."
+                      className="w-full pl-9 pr-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                    />
+                  </div>
                 </div>
 
                 {filteredOrders.length === 0 ? (
@@ -1596,7 +1634,7 @@ export const AdminPage: React.FC = () => {
                     No matching orders found.
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-3.5">
                     {filteredOrders.map((order) => {
                       const statusMeta = getOrderStatusMeta(order.status);
                       const paymentStatus =
@@ -1616,21 +1654,44 @@ export const AdminPage: React.FC = () => {
                         order.inventoryStatus === 'reserved' &&
                         (paymentStatus === 'Paid' || paymentStatus === 'Partially Refunded');
                       const isCancellingThis = cancelOrderId === order.id;
+                      const totalItemCount = order.items.reduce(
+                        (sum, item) => sum + item.quantity,
+                        0
+                      );
+                      const formattedDateTime = order.createdAt
+                        ? formatDateTimeDisplay(order.createdAt)
+                        : order.placedAt;
+
+                      const currentTracking = {
+                        trackingCourier:
+                          trackingDrafts[order.id]?.trackingCourier ??
+                          order.trackingCourier ??
+                          '',
+                        trackingNumber:
+                          trackingDrafts[order.id]?.trackingNumber ??
+                          order.trackingNumber ??
+                          '',
+                        trackingUrl:
+                          trackingDrafts[order.id]?.trackingUrl ??
+                          order.trackingUrl ??
+                          '',
+                      };
 
                       return (
                         <article
                           key={order.id}
-                          className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-3"
+                          className="bg-white rounded-2xl border border-[#EAE5D9] overflow-hidden"
                         >
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div className="min-w-0">
+                          {/* Header Row: Order ID + Status + Customer/Email/Date-Time | Amount */}
+                          <div className="px-4 sm:px-5 py-3.5 bg-[#FBF9F4]/80 border-b border-[#EAE5D9] flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-display text-sm sm:text-base font-extrabold text-[#1D3F1E] tabular-nums">
                                   Order #{order.id}
                                 </span>
                                 {isTestOrder && (
-                                  <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-amber-800 text-[10.5px] font-bold uppercase tracking-wider">
-                                    TEST ORDER
+                                  <span className="text-[11px] font-bold text-amber-800">
+                                    · TEST ORDER
                                   </span>
                                 )}
                                 <span
@@ -1644,359 +1705,440 @@ export const AdminPage: React.FC = () => {
                                   {paymentMeta.label}
                                 </span>
                                 {order.inventoryStatus === 'released' && (
-                                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-neutral-100 text-neutral-600">
-                                    Stock Released
+                                  <span className="text-[11px] font-medium text-neutral-500">
+                                    · Stock Released
                                   </span>
                                 )}
                                 {order.inventoryStatus === 'not_deducted' && (
-                                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-neutral-100 text-neutral-600">
-                                    Stock Not Deducted
+                                  <span className="text-[11px] font-medium text-neutral-500">
+                                    · Stock Not Deducted
                                   </span>
                                 )}
                               </div>
-                              <p className="text-xs text-neutral-600 mt-1">
+                              <p className="text-xs text-neutral-600 tabular-nums">
                                 {order.customerName || order.address.fullName} ·{' '}
-                                {order.customerEmail || 'Customer'} · {order.placedAt}
+                                {order.customerEmail || 'Customer'} · {formattedDateTime}
                               </p>
                             </div>
 
-                            <div className="text-right tabular-nums">
-                              <p className="font-display text-base font-extrabold text-[#1D3F1E]">
+                            <div className="text-right tabular-nums shrink-0">
+                              <p className="font-display text-base sm:text-lg font-extrabold text-[#1D3F1E]">
                                 ₹{order.total}
                               </p>
                               <p className="text-[11px] text-neutral-500">
-                                {isTestOrder ? 'Test Checkout (Not Charged)' : order.paymentMethod}
+                                {isTestOrder
+                                  ? 'Test Checkout (Not Charged)'
+                                  : order.paymentMethod}
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#EAE6DC]/70">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <label
-                                htmlFor={`status-${order.id}`}
-                                className="text-xs font-semibold text-neutral-700"
-                              >
-                                Fulfillment:
-                              </label>
-                              <select
-                                id={`status-${order.id}`}
-                                value={order.status}
-                                disabled={isBusy || isCancelled}
-                                onChange={(e) =>
-                                  void handleOrderStatusChange(
-                                    order.id,
-                                    e.target.value as OrderStatus
-                                  )
-                                }
-                                className="px-2.5 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] text-xs font-semibold text-[#1D3F1E] focus:outline-none focus:border-[#3a6b35] disabled:opacity-60"
-                              >
-                                <option value="Order Placed">Order Placed</option>
-                                <option value="Processing" disabled={!canFulfill}>
-                                  Processing
-                                </option>
-                                <option value="Dispatched" disabled={!canFulfill}>
-                                  Dispatched
-                                </option>
-                                <option value="Completed" disabled={!canFulfill}>
-                                  Completed
-                                </option>
-                                {isCancelled && <option value="Cancelled">Cancelled</option>}
-                              </select>
+                          {/* Middle Row: Ordered Items Preview on Left | Order Details Toggle & Total Item Count on Right */}
+                          <div className="px-4 sm:px-5 py-3.5 space-y-3">
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                              <div className="space-y-1 text-xs sm:text-[13px] font-medium text-[#1D3F1E]">
+                                {order.items.map((item, idx) => (
+                                  <div
+                                    key={`${order.id}-preview-${idx}`}
+                                    className="tabular-nums"
+                                  >
+                                    {item.name} ({item.packSize}){' '}
+                                    <span className="text-neutral-500 font-semibold">
+                                      × {item.quantity}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
 
-                              {!isCancelled && order.status !== 'Completed' && (
+                              <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedOrderId(isExpanded ? null : order.id)
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] transition-colors cursor-pointer"
+                                >
+                                  <span>
+                                    {isExpanded ? 'Hide Details' : 'Order Details'}
+                                  </span>
+                                  {isExpanded ? (
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <span className="text-xs font-semibold text-neutral-600 tabular-nums">
+                                  Total item{totalItemCount === 1 ? '' : 's'}:{' '}
+                                  <strong className="text-[#1D3F1E]">{totalItemCount}</strong>
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Fulfillment Controls */}
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#EAE6DC]/70">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label
+                                  htmlFor={`status-${order.id}`}
+                                  className="text-xs font-semibold text-neutral-700"
+                                >
+                                  Fulfillment:
+                                </label>
+                                <select
+                                  id={`status-${order.id}`}
+                                  value={order.status}
+                                  disabled={isBusy || isCancelled}
+                                  onChange={(e) =>
+                                    void handleOrderStatusChange(
+                                      order.id,
+                                      e.target.value as OrderStatus
+                                    )
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] text-xs font-semibold text-[#1D3F1E] focus:outline-none focus:border-[#3a6b35] disabled:opacity-60"
+                                >
+                                  <option value="Order Placed">Order Placed</option>
+                                  <option value="Processing" disabled={!canFulfill}>
+                                    Processing
+                                  </option>
+                                  <option value="Dispatched" disabled={!canFulfill}>
+                                    Dispatched
+                                  </option>
+                                  <option value="Completed" disabled={!canFulfill}>
+                                    Completed
+                                  </option>
+                                  {isCancelled && <option value="Cancelled">Cancelled</option>}
+                                </select>
+
+                                {!isCancelled && order.status !== 'Completed' && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      isCancellingThis
+                                        ? setCancelOrderId(null)
+                                        : handleOpenCancelOrder(order)
+                                    }
+                                    className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isCancellingThis ? 'Close Cancel' : 'Cancel Order'}
+                                  </button>
+                                )}
+                              </div>
+
+                              {order.trackingNumber && (
+                                <span className="text-[11px] text-neutral-500 tabular-nums">
+                                  Tracking: {order.trackingCourier ? `${order.trackingCourier} · ` : ''}
+                                  <strong className="text-[#1D3F1E]">
+                                    {order.trackingNumber}
+                                  </strong>
+                                </span>
+                              )}
+                            </div>
+
+                            {isCancelled && order.cancellationReason && (
+                              <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
+                                <span className="font-bold">Cancelled:</span>{' '}
+                                {order.cancellationReason}
+                                {order.cancelledAt
+                                  ? ` · ${formatDateTimeDisplay(order.cancelledAt)}`
+                                  : ''}
+                              </div>
+                            )}
+
+                            {isCancellingThis && (
+                              <form
+                                onSubmit={(e) => void handleConfirmCancelOrder(e, order.id)}
+                                className="rounded-xl bg-red-50/70 border border-red-200 p-3.5 space-y-2.5"
+                              >
+                                <p className="text-xs font-bold text-red-800">
+                                  {isTestOrder
+                                    ? `Cancel Test Order #${order.id} (No Inventory Deducted)`
+                                    : `Cancel Order #${order.id} & Restore Reserved Inventory`}
+                                </p>
+                                <input
+                                  type="text"
+                                  required
+                                  value={cancelReasonInput}
+                                  onChange={(e) => setCancelReasonInput(e.target.value)}
+                                  placeholder="Reason for cancellation (required, min 3 chars)..."
+                                  className="w-full px-3 py-1.5 text-xs bg-white border border-red-200 rounded-lg focus:outline-none focus:border-red-400"
+                                />
+                                {!isTestOrder &&
+                                  order.paymentMethod === 'Online Payment' &&
+                                  (paymentStatus === 'Paid' ||
+                                    paymentStatus === 'Partially Refunded') && (
+                                    <label className="inline-flex items-center gap-2 text-xs text-red-900 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={cancelRefundRemaining}
+                                        onChange={(e) =>
+                                          setCancelRefundRemaining(e.target.checked)
+                                        }
+                                      />
+                                      <span>
+                                        Automatically refund remaining online payment balance via
+                                        Cashfree
+                                      </span>
+                                    </label>
+                                  )}
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="submit"
+                                    disabled={cancelBusy}
+                                    className="px-3.5 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                                  >
+                                    {cancelBusy ? 'Cancelling...' : 'Confirm Cancel Order'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={cancelBusy}
+                                    onClick={() => setCancelOrderId(null)}
+                                    className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-neutral-700 cursor-pointer"
+                                  >
+                                    Dismiss
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+
+                            {order.inventoryStatus === 'shortage' && !isCancelled && (
+                              <div className="rounded-xl bg-[#FDF5E4] border border-[#EED9AF] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="text-xs text-[#7A4F0B] space-y-0.5">
+                                  <p className="font-bold">
+                                    Late Payment Inventory Shortage — Dispatch Blocked
+                                  </p>
+                                  <p>
+                                    {(order.stockShortage ?? [])
+                                      .map(
+                                        (s) =>
+                                          `${s.name} (${s.packSize}): short ${s.shortageQty} of ${s.requestedQty}`
+                                      )
+                                      .join(' · ') ||
+                                      'Restock product variants and click Allocate Stock to fulfill.'}
+                                  </p>
+                                </div>
                                 <button
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() =>
-                                    isCancellingThis
-                                      ? setCancelOrderId(null)
-                                      : handleOpenCancelOrder(order)
-                                  }
-                                  className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                  onClick={() => void handleResolveOrderShortage(order.id)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
                                 >
-                                  {isCancellingThis ? 'Close Cancel' : 'Cancel Order'}
+                                  Allocate Stock
                                 </button>
-                              )}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedOrderId(isExpanded ? null : order.id)
-                              }
-                              className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer"
-                            >
-                              {isExpanded
-                                ? 'Hide Details'
-                                : `View Details (${order.items.length})`}
-                            </button>
+                              </div>
+                            )}
                           </div>
 
-                          {isCancelled && order.cancellationReason && (
-                            <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
-                              <span className="font-bold">Cancelled:</span> {order.cancellationReason}
-                              {order.cancelledAt ? ` · ${formatDateTimeDisplay(order.cancelledAt)}` : ''}
-                            </div>
-                          )}
-
-                          {isCancellingThis && (
-                            <form
-                              onSubmit={(e) => void handleConfirmCancelOrder(e, order.id)}
-                              className="rounded-xl bg-red-50/70 border border-red-200 p-3.5 space-y-2.5"
-                            >
-                              <p className="text-xs font-bold text-red-800">
-                                {isTestOrder
-                                  ? `Cancel Test Order #${order.id} (No Inventory Deducted)`
-                                  : `Cancel Order #${order.id} & Restore Reserved Inventory`}
-                              </p>
-                              <input
-                                type="text"
-                                required
-                                value={cancelReasonInput}
-                                onChange={(e) => setCancelReasonInput(e.target.value)}
-                                placeholder="Reason for cancellation (required, min 3 chars)..."
-                                className="w-full px-3 py-1.5 text-xs bg-white border border-red-200 rounded-lg focus:outline-none focus:border-red-400"
-                              />
-                              {!isTestOrder &&
-                                order.paymentMethod === 'Online Payment' &&
-                                (paymentStatus === 'Paid' ||
-                                  paymentStatus === 'Partially Refunded') && (
-                                  <label className="inline-flex items-center gap-2 text-xs text-red-900 cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={cancelRefundRemaining}
-                                      onChange={(e) => setCancelRefundRemaining(e.target.checked)}
-                                    />
-                                    <span>
-                                      Automatically refund remaining online payment balance via Cashfree
-                                    </span>
-                                  </label>
-                                )}
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="submit"
-                                  disabled={cancelBusy}
-                                  className="px-3.5 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                                >
-                                  {cancelBusy ? 'Cancelling...' : 'Confirm Cancel Order'}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={cancelBusy}
-                                  onClick={() => setCancelOrderId(null)}
-                                  className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-neutral-700 cursor-pointer"
-                                >
-                                  Dismiss
-                                </button>
-                              </div>
-                            </form>
-                          )}
-
-                          {order.inventoryStatus === 'shortage' && !isCancelled && (
-                            <div className="rounded-xl bg-[#FDF5E4] border border-[#EED9AF] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-                              <div className="text-xs text-[#7A4F0B] space-y-0.5">
-                                <p className="font-bold">
-                                  Late Payment Inventory Shortage — Dispatch Blocked
-                                </p>
-                                <p>
-                                  {(order.stockShortage ?? [])
-                                    .map(
-                                      (s) =>
-                                        `${s.name} (${s.packSize}): short ${s.shortageQty} of ${s.requestedQty}`
-                                    )
-                                    .join(' · ') ||
-                                    'Restock product variants and click Allocate Stock to fulfill.'}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleResolveOrderShortage(order.id)}
-                                className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                              >
-                                Allocate Stock
-                              </button>
-                            </div>
-                          )}
-
+                          {/* Expanded Order Details + Shipment Tracking */}
                           {isExpanded && (
-                            <div className="pt-2 border-t border-[#EAE6DC]/60 space-y-2 text-xs text-neutral-700">
-                              {order.items.map((item, idx) => (
-                                <div
-                                  key={`${order.id}-item-${idx}`}
-                                  className="flex items-center justify-between gap-3"
-                                >
-                                  <span>
-                                    {item.name} ({item.packSize}) × {item.quantity}
-                                  </span>
-                                  <span className="font-semibold tabular-nums">
-                                    ₹{item.unitPrice * item.quantity}
+                            <div className="px-4 sm:px-5 py-4 bg-[#FBF9F4]/60 border-t border-[#EAE5D9] space-y-4 text-xs text-neutral-700">
+                              {/* Itemized Price Breakdown */}
+                              <div className="space-y-1.5">
+                                {order.items.map((item, idx) => (
+                                  <div
+                                    key={`${order.id}-item-${idx}`}
+                                    className="flex flex-wrap items-center justify-between gap-2"
+                                  >
+                                    <span className="font-medium text-[#1D3F1E]">
+                                      {item.name} ({item.packSize})
+                                    </span>
+                                    <span className="tabular-nums text-neutral-600">
+                                      ₹{item.unitPrice} × {item.quantity} ={' '}
+                                      <strong className="text-[#1D3F1E]">
+                                        ₹{item.unitPrice * item.quantity}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                ))}
+
+                                <div className="pt-2 border-t border-[#EAE5D9] flex flex-wrap items-center justify-between gap-2 text-neutral-600 tabular-nums">
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                                    <span>Subtotal: ₹{order.subtotal}</span>
+                                    {(order.tax ?? 0) > 0 && (
+                                      <span>
+                                        GST ({order.gstRatePercent ?? 0}%{' '}
+                                        {order.gstMode === 'inclusive' ? 'incl.' : 'excl.'}): ₹
+                                        {order.tax}
+                                      </span>
+                                    )}
+                                    <span>Handling: ₹{order.handlingFee ?? 0}</span>
+                                    <span>Delivery: ₹{order.deliveryFee}</span>
+                                  </div>
+                                  <span className="text-sm font-extrabold text-[#1D3F1E]">
+                                    Total: ₹{order.total}
                                   </span>
                                 </div>
-                              ))}
-                              <div className="pt-1.5 border-t border-[#EAE6DC]/50 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-neutral-600 tabular-nums">
-                                <span>Subtotal: ₹{order.subtotal}</span>
-                                {(order.tax ?? 0) > 0 && (
-                                  <span>
-                                    GST ({order.gstRatePercent ?? 0}%{' '}
-                                    {order.gstMode === 'inclusive' ? 'incl.' : 'excl.'}): ₹
-                                    {order.tax}
-                                  </span>
-                                )}
-                                <span>Handling: ₹{order.handlingFee ?? 0}</span>
-                                <span>Delivery: ₹{order.deliveryFee}</span>
-                                <span className="font-bold text-[#1D3F1E]">Total: ₹{order.total}</span>
                               </div>
-                              {isTestOrder && (
-                                <p className="text-[11px] font-semibold text-amber-800">
-                                  Historical Test Order · Payment Status: NOT CHARGED · Inventory: Not deducted
-                                </p>
-                              )}
-                              {(order.payment?.cashfreeOrderId || order.payment?.cashfreePaymentId) && (
-                                <p className="text-[11px] text-neutral-500 tabular-nums">
-                                  Cashfree Order: {order.payment?.cashfreeOrderId || '—'} · Payment:{' '}
-                                  {order.payment?.cashfreePaymentId || '—'}
-                                </p>
-                              )}
-                              {(order.payment?.razorpayOrderId || order.payment?.razorpayPaymentId) && (
-                                <p className="text-[11px] text-neutral-500 tabular-nums">
-                                  Legacy Order Ref: {order.payment?.razorpayOrderId || '—'} · Payment:{' '}
-                                  {order.payment?.razorpayPaymentId || '—'}
-                                </p>
-                              )}
-                              <p className="text-[11px] text-neutral-500">
-                                Ship to: {order.address.houseBuilding}, {order.address.streetArea},{' '}
-                                {order.address.city}, {order.address.state} - {order.address.pincode}{' '}
-                                ({order.address.phone})
-                              </p>
 
+                              {/* Shipping Address & Payment IDs */}
+                              <div className="pt-2 border-t border-[#EAE5D9]/70 space-y-1 text-[11px] text-neutral-600">
+                                <p>
+                                  <strong className="text-[#1D3F1E]">Ship to:</strong>{' '}
+                                  {order.address.houseBuilding}, {order.address.streetArea},{' '}
+                                  {order.address.city}, {order.address.state} -{' '}
+                                  {order.address.pincode} ({order.address.phone})
+                                </p>
+                                {isTestOrder && (
+                                  <p className="font-semibold text-amber-800">
+                                    Historical Test Order · Payment Status: NOT CHARGED ·
+                                    Inventory: Not deducted
+                                  </p>
+                                )}
+                                {(order.payment?.cashfreeOrderId ||
+                                  order.payment?.cashfreePaymentId) && (
+                                  <p className="tabular-nums">
+                                    Cashfree Order: {order.payment?.cashfreeOrderId || '—'} ·
+                                    Payment: {order.payment?.cashfreePaymentId || '—'}
+                                  </p>
+                                )}
+                                {(order.payment?.razorpayOrderId ||
+                                  order.payment?.razorpayPaymentId) && (
+                                  <p className="tabular-nums">
+                                    Legacy Order Ref: {order.payment?.razorpayOrderId || '—'}{' '}
+                                    · Payment: {order.payment?.razorpayPaymentId || '—'}
+                                  </p>
+                                )}
+                              </div>
+
+                              {/* Shipment Tracking Box */}
                               {!isCancelled && (
-                                <div className="mt-2 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-3 space-y-2">
+                                <div className="pt-3 border-t border-[#EAE5D9] space-y-2.5">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#1D3F1E]">
-                                      Shipment Tracking &amp; Dispatch Details
+                                    <span className="text-xs font-bold text-[#1D3F1E]">
+                                      Shipment Tracking
                                     </span>
                                     {order.dispatchedAt && (
-                                      <span className="text-[11px] text-neutral-500">
+                                      <span className="text-[11px] text-neutral-500 tabular-nums">
                                         Dispatched: {formatDateTimeDisplay(order.dispatchedAt)}
                                       </span>
                                     )}
                                   </div>
-                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                    <input
-                                      type="text"
-                                      maxLength={80}
-                                      placeholder="Courier (e.g. Delhivery)"
-                                      value={
-                                        trackingDrafts[order.id]?.trackingCourier ??
-                                        order.trackingCourier ??
-                                        ''
-                                      }
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        setTrackingDrafts((prev) => ({
-                                          ...prev,
-                                          [order.id]: {
-                                            trackingCourier: val,
-                                            trackingNumber:
-                                              prev[order.id]?.trackingNumber ??
-                                              order.trackingNumber ??
-                                              '',
-                                            trackingUrl:
-                                              prev[order.id]?.trackingUrl ??
-                                              order.trackingUrl ??
-                                              '',
-                                          },
-                                        }));
-                                      }}
-                                      className="px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                                    />
-                                    <input
-                                      type="text"
-                                      maxLength={80}
-                                      placeholder="Tracking / AWB Number"
-                                      value={
-                                        trackingDrafts[order.id]?.trackingNumber ??
-                                        order.trackingNumber ??
-                                        ''
-                                      }
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        setTrackingDrafts((prev) => ({
-                                          ...prev,
-                                          [order.id]: {
-                                            trackingCourier:
-                                              prev[order.id]?.trackingCourier ??
-                                              order.trackingCourier ??
-                                              '',
-                                            trackingNumber: val,
-                                            trackingUrl:
-                                              prev[order.id]?.trackingUrl ??
-                                              order.trackingUrl ??
-                                              '',
-                                          },
-                                        }));
-                                      }}
-                                      className="px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                                    />
-                                    <input
-                                      type="url"
-                                      maxLength={300}
-                                      placeholder="Tracking URL (https://...)"
-                                      value={
-                                        trackingDrafts[order.id]?.trackingUrl ??
-                                        order.trackingUrl ??
-                                        ''
-                                      }
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        setTrackingDrafts((prev) => ({
-                                          ...prev,
-                                          [order.id]: {
-                                            trackingCourier:
-                                              prev[order.id]?.trackingCourier ??
-                                              order.trackingCourier ??
-                                              '',
-                                            trackingNumber:
-                                              prev[order.id]?.trackingNumber ??
-                                              order.trackingNumber ??
-                                              '',
-                                            trackingUrl: val,
-                                          },
-                                        }));
-                                      }}
-                                      className="px-2.5 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
-                                    />
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                    <div>
+                                      <label
+                                        htmlFor={`track-courier-${order.id}`}
+                                        className="block text-[11px] font-semibold text-neutral-700 mb-1"
+                                      >
+                                        Courier Name <span className="text-red-600">*</span>
+                                      </label>
+                                      <input
+                                        id={`track-courier-${order.id}`}
+                                        type="text"
+                                        maxLength={80}
+                                        placeholder="e.g. Delhivery"
+                                        value={currentTracking.trackingCourier}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setTrackingDrafts((prev) => ({
+                                            ...prev,
+                                            [order.id]: {
+                                              ...currentTracking,
+                                              trackingCourier: val,
+                                            },
+                                          }));
+                                        }}
+                                        className="w-full px-3 py-2 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label
+                                        htmlFor={`track-no-${order.id}`}
+                                        className="block text-[11px] font-semibold text-neutral-700 mb-1"
+                                      >
+                                        Tracking No. <span className="text-red-600">*</span>
+                                      </label>
+                                      <input
+                                        id={`track-no-${order.id}`}
+                                        type="text"
+                                        maxLength={80}
+                                        placeholder="Tracking / AWB number"
+                                        value={currentTracking.trackingNumber}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setTrackingDrafts((prev) => ({
+                                            ...prev,
+                                            [order.id]: {
+                                              ...currentTracking,
+                                              trackingNumber: val,
+                                            },
+                                          }));
+                                        }}
+                                        className="w-full px-3 py-2 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label
+                                        htmlFor={`track-url-${order.id}`}
+                                        className="block text-[11px] font-semibold text-neutral-700 mb-1"
+                                      >
+                                        Tracking URL
+                                      </label>
+                                      <input
+                                        id={`track-url-${order.id}`}
+                                        type="url"
+                                        maxLength={300}
+                                        placeholder="https://..."
+                                        value={currentTracking.trackingUrl}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setTrackingDrafts((prev) => ({
+                                            ...prev,
+                                            [order.id]: {
+                                              ...currentTracking,
+                                              trackingUrl: val,
+                                            },
+                                          }));
+                                        }}
+                                        className="w-full px-3 py-2 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                                      />
+                                    </div>
                                   </div>
-                                  <div className="flex flex-wrap items-center gap-2">
+
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                    <span className="text-[11px] text-neutral-500">
+                                      {!canFulfill
+                                        ? 'Payment must be verified and stock reserved before dispatch.'
+                                        : order.status === 'Dispatched' ||
+                                            order.status === 'Completed'
+                                          ? 'Updates tracking info for this order.'
+                                          : 'Updates tracking info and marks order as Dispatched.'}
+                                    </span>
                                     <button
                                       type="button"
                                       disabled={isBusy || !canFulfill}
                                       onClick={() => {
-                                        const draft = trackingDrafts[order.id] ?? {
-                                          trackingCourier: order.trackingCourier ?? '',
-                                          trackingNumber: order.trackingNumber ?? '',
-                                          trackingUrl: order.trackingUrl ?? '',
-                                        };
+                                        const courier =
+                                          currentTracking.trackingCourier.trim();
+                                        const number = currentTracking.trackingNumber.trim();
+                                        const url = currentTracking.trackingUrl.trim();
+                                        if (!courier || !number) {
+                                          showToast(
+                                            'Enter both Courier Name and Tracking No. before updating.'
+                                          );
+                                          return;
+                                        }
+                                        if (url && !/^https?:\/\/\S+/i.test(url)) {
+                                          showToast(
+                                            'Tracking URL must start with http:// or https://'
+                                          );
+                                          return;
+                                        }
                                         const targetStatus: OrderStatus =
-                                          order.status === 'Completed' ? 'Completed' : 'Dispatched';
-                                        void handleOrderStatusChange(
-                                          order.id,
-                                          targetStatus,
-                                          draft
-                                        );
+                                          order.status === 'Completed'
+                                            ? 'Completed'
+                                            : 'Dispatched';
+                                        void handleOrderStatusChange(order.id, targetStatus, {
+                                          trackingCourier: courier,
+                                          trackingNumber: number,
+                                          trackingUrl: url,
+                                        });
                                       }}
-                                      className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                      className="px-5 py-2 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
                                     >
-                                      {order.status === 'Dispatched' || order.status === 'Completed'
-                                        ? 'Update Tracking Info'
-                                        : 'Save Tracking & Mark Dispatched'}
+                                      {isBusy ? 'Updating...' : 'Update'}
                                     </button>
-                                    {!canFulfill && (
-                                      <span className="text-[11px] text-neutral-500">
-                                        Order must have verified payment &amp; reserved stock before dispatch.
-                                      </span>
-                                    )}
                                   </div>
                                 </div>
                               )}
