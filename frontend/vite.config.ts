@@ -183,6 +183,19 @@ export default defineConfig(() => {
         '@': FRONTEND_ROOT,
       },
     },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'motion/react',
+        'firebase/app',
+        'firebase/auth',
+      ],
+    },
     server: {
       port: 5173,
       allowedHosts: [
