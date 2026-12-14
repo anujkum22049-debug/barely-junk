@@ -8,19 +8,48 @@
   --color-brand-green: #3a6b35;
   --color-brand-green-dark: #2c5228;
   --color-brand-green-soft: #e8f0e6;
-  --color-ink: #171717;
+  --color-ink: #101410;
+  --color-mint-studio: #F5F8EF;
+  --color-mint-accent: #DAE7C7;
+  --color-forest: #08482D;
+  --color-forest-hover: #063822;
+  --color-sage-border: #D6E1C8;
+  --color-sage-surface: #ECF2E3;
+}
+
+:root {
+  --background: #F5F8EF;
+  --foreground: #101410;
+  --card: #FFFFFF;
+  --card-foreground: #101410;
+  --primary: #08482D;
+  --primary-foreground: #FFFFFF;
+  --secondary: #DAE7C7;
+  --secondary-foreground: #08482D;
+  --muted: #ECF2E3;
+  --muted-foreground: #5E5E61;
+  --border: #D6E1C8;
+  --ring: #08482D;
+  --radius: 0.75rem;
 }
 
 @layer base {
   html,
   body {
     overflow-x: clip;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
   }
 
   html {
     font-family: var(--font-sans);
-    background-color: #FBF9F4;
-    color: #171717;
+    background-color: var(--background);
+    color: var(--foreground);
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -50,6 +79,62 @@
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+.font-note {
+  font-family: "Caveat", cursive;
+}
+
+@keyframes bj-stroke-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.bj-draw-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: bj-stroke-draw 0.85s cubic-bezier(0.16, 1, 0.3, 1) 0.45s forwards;
+}
+
+@keyframes bj-shiny-sweep {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+.bj-shiny-text {
+  background-image: linear-gradient(
+    115deg,
+    #08482d 0%,
+    #08482d 42%,
+    #4c9159 50%,
+    #08482d 58%,
+    #08482d 100%
+  );
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: bj-shiny-sweep 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bj-draw-path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .bj-shiny-text {
+    animation: none;
+    background-image: none;
+    color: #08482d;
+  }
 }
 
 @media print {

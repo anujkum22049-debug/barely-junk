@@ -1,9 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
+import { motion } from 'motion/react';
 import { Footer } from '../components/Footer';
+import { SPRING_TACTILE } from '../components/MotionPrimitives';
 import { OfflineCatalogBanner } from '../components/OfflineIndicator';
 import { ProductCard } from '../components/ProductCard';
 import { ProductFilterDrawer } from '../components/ProductFilterDrawer';
+import { BlurText } from '../components/reactbits/BlurText';
+import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import { Separator } from '../components/ui/separator';
 import { useStore } from '../context/StoreContext';
 import { PackSize } from '../types';
 import { buildCategoryTree, extractPackSizes } from '../utils/catalog';
@@ -20,12 +26,67 @@ export const ShopPage: React.FC = () => {
   const [selectedPackSizes, setSelectedPackSizes] = useState<PackSize[]>([]);
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
+  const categoryNavRef = useRef<HTMLElement>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, startScrollLeft: 0, moved: false });
+
   const categories = useMemo(
     () => buildCategoryTree(products).map((node) => node.name),
     [products]
   );
 
   const packSizeOptions = useMemo(() => extractPackSizes(products), [products]);
+
+  const handleCategoryPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = categoryNavRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    dragStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      moved: false,
+    };
+  };
+
+  const handleCategoryPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const state = dragStateRef.current;
+    if (!state.active) return;
+    const el = categoryNavRef.current;
+    if (!el) return;
+    const dx = e.clientX - state.startX;
+    if (Math.abs(dx) >= 6) {
+      state.moved = true;
+    }
+    if (state.moved) {
+      el.scrollLeft = state.startScrollLeft - dx;
+    }
+  };
+
+  const handleCategoryPointerEnd = () => {
+    if (!dragStateRef.current.active) return;
+    dragStateRef.current.active = false;
+    window.setTimeout(() => {
+      dragStateRef.current.moved = false;
+    }, 0);
+  };
+
+  const handleSelectCategory = (
+    categoryName: string,
+    buttonEl: HTMLButtonElement
+  ) => {
+    if (dragStateRef.current.moved) return;
+    setShopCategory(categoryName);
+    buttonEl.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'nearest',
+      block: 'nearest',
+    });
+  };
 
   const clearAll = () => {
     setShopCategory('All');
@@ -74,56 +135,90 @@ export const ShopPage: React.FC = () => {
     selectedPackSizes.length === 1 ? selectedPackSizes[0] : undefined;
 
   return (
-    <div className="bg-[#FBF9F4] flex flex-col min-h-[calc(100vh-4rem)]">
-      <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 pb-8 sm:pt-6 sm:pb-10">
+    <div className="bg-[#F5F8EF] flex flex-col min-h-[calc(100vh-4rem)] min-w-0 w-full overflow-x-clip">
+      <div className="flex-1 min-w-0 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 pb-10 sm:pt-4 sm:pb-12">
         <OfflineCatalogBanner />
-        {/* Page Heading */}
-        <div className="mb-2.5 sm:mb-3.5">
-          <h1 className="font-display text-2xl sm:text-4xl font-extrabold text-[#152815] tracking-tight text-balance">
-            Categories
-          </h1>
+
+        {/* Editorial Title + Unboxed Metadata + Subtle Handwritten Signature */}
+        <div className="mb-3 sm:mb-3.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h1 className="font-display font-extrabold text-[#101410] tracking-[-0.035em] text-[clamp(1.75rem,4.5vw,2.65rem)] leading-[1.06] text-balance">
+              <BlurText text="Categories" baseDelay={0} delayStep={0.05} />
+            </h1>
+            <span
+              aria-hidden="true"
+              className="hidden sm:inline-block font-note font-semibold text-[22px] text-[#08482D] -rotate-[4deg] select-none"
+            >
+              Freshly roasted &amp; sealed
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[13.5px] sm:text-[14.5px] text-[#5E5E61]">
+            <span>Clean ingredients</span>
+            <span aria-hidden="true">·</span>
+            <span>Roasted fresh</span>
+            <span aria-hidden="true">·</span>
+            <span>Everyday snacks</span>
+          </div>
         </div>
 
-        {/* Horizontal Main Category Filter Controls */}
-        <nav
-          aria-label="Product categories"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar mb-3"
-        >
-          {['All', ...categories].map((categoryName) => {
-            const active = shopCategory === categoryName;
-            return (
-              <button
-                key={categoryName}
-                type="button"
-                onClick={() => setShopCategory(categoryName)}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-[#3a6b35] border-[#3a6b35] text-white'
-                    : 'bg-white border-[#EAE5D9] text-neutral-700 hover:border-[#CBB891] hover:text-[#1D3F1E]'
-                }`}
-              >
-                {categoryName}
-              </button>
-            );
-          })}
-        </nav>
+        {/* Smooth Scrollable Category Strip (Touch swipe + mouse drag, zero arrow overlays) */}
+        <div className="min-w-0 w-full mb-2.5 sm:mb-3">
+          <nav
+            ref={categoryNavRef}
+            aria-label="Product categories"
+            onPointerDown={handleCategoryPointerDown}
+            onPointerMove={handleCategoryPointerMove}
+            onPointerUp={handleCategoryPointerEnd}
+            onPointerCancel={handleCategoryPointerEnd}
+            onPointerLeave={handleCategoryPointerEnd}
+            className="flex items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x overscroll-x-contain py-0.5 pr-4 w-full min-w-0 select-none md:cursor-grab md:active:cursor-grabbing"
+          >
+            {['All', ...categories].map((categoryName) => {
+              const active = shopCategory === categoryName;
+              return (
+                <button
+                  key={categoryName}
+                  type="button"
+                  onClick={(e) => handleSelectCategory(categoryName, e.currentTarget)}
+                  className={`relative h-10 px-5 rounded-full text-[13.5px] font-display font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+                    active
+                      ? 'border-[#08482D] text-white shadow-[0_8px_18px_-10px_rgba(8,72,45,0.45)]'
+                      : 'bg-white border-[#D6E1C8] text-[#101410]/80 hover:border-[#08482D]/45 hover:text-[#08482D]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="shop-category-active"
+                      transition={SPRING_TACTILE}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-full bg-[#08482D]"
+                    />
+                  )}
+                  <span className="relative z-10">{categoryName}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
 
-        {/* Product Count & Filter Button */}
-        <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 mb-4 sm:mb-5 border-y border-[#EAE6DC]">
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-neutral-600">
-            <span className="font-semibold text-[#152815] tabular-nums">
+        <Separator />
+
+        {/* Product Count & Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 py-2 sm:py-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-[#5E5E61]">
+            <span className="font-display font-semibold text-[#101410] tabular-nums">
               {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'}
             </span>
             {searchQuery.trim() && (
               <>
                 <span aria-hidden="true">·</span>
                 <span>
-                  for <strong className="text-[#152815]">“{searchQuery.trim()}”</strong>
+                  for <strong className="text-[#101410]">“{searchQuery.trim()}”</strong>
                 </span>
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="text-xs font-semibold text-[#3a6b35] hover:underline cursor-pointer"
+                  className="text-xs font-display font-semibold text-[#08482D] hover:underline cursor-pointer"
                 >
                   Clear
                 </button>
@@ -132,47 +227,53 @@ export const ShopPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 ml-auto">
-            <button
+            <Button
               type="button"
+              variant="warmOutline"
+              size="pill"
               onClick={() => setFilterDrawerOpen(true)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors active:scale-95 cursor-pointer whitespace-nowrap ${
+              className={`h-10 px-4 gap-2 text-[13.5px] active:scale-[0.97] ${
                 activeFilterCount > 0
-                  ? 'bg-[#eef4eb] border-[#3a6b35] text-[#234d1d]'
-                  : 'bg-white border-[#EAE5D9] text-[#152815] hover:border-[#CBB891]'
+                  ? 'bg-[#DAE7C7]/75 border-[#08482D]/35 text-[#08482D]'
+                  : 'text-[#101410]'
               }`}
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <SlidersHorizontal className="w-4 h-4 text-[#08482D]" />
               <span>Filter</span>
               {activeFilterCount > 0 && (
-                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#3a6b35] text-white text-[11px] font-bold flex items-center justify-center tabular-nums leading-none">
+                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#08482D] text-white text-[11px] font-bold flex items-center justify-center tabular-nums leading-none">
                   {activeFilterCount}
                 </span>
               )}
-            </button>
+            </Button>
           </div>
         </div>
 
-        {/* Product Grid */}
+        <Separator className="mb-3.5 sm:mb-4" />
+
+        {/* Spacious 2 / 3 / 4 Column Collection Grid */}
         {filteredProducts.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-[#EAE5D9] p-10 sm:p-14 text-center space-y-3">
-            <p className="font-display text-lg sm:text-xl font-bold text-[#1D3F1E]">
+          <Card className="rounded-[24px] border-[#D6E1C8] p-10 sm:p-14 text-center space-y-3 shadow-xs">
+            <p className="font-display text-lg sm:text-xl font-bold text-[#101410]">
               No snacks match your selection
             </p>
-            <p className="text-sm text-neutral-600 max-w-md mx-auto">
+            <p className="text-sm text-[#5E5E61] max-w-md mx-auto">
               Try clearing your active filters or selecting another category.
             </p>
             {hasAnyActiveFilter && (
-              <button
+              <Button
                 type="button"
+                variant="default"
+                size="pill"
                 onClick={clearAll}
-                className="mt-2 inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] active:scale-95 text-white text-sm font-semibold transition-all cursor-pointer"
+                className="mt-2 h-10 px-6 active:scale-[0.97]"
               >
                 Clear All Filters
-              </button>
+              </Button>
             )}
-          </div>
+          </Card>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5 lg:gap-6">
             {filteredProducts.map((product, index) => (
               <ProductCard
                 key={product.id}

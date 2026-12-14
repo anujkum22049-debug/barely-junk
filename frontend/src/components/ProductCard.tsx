@@ -7,6 +7,8 @@ import { getPackPricing, isVariantInStock } from '../utils/catalog';
 import { SPRING_TACTILE } from './MotionPrimitives';
 import { ProductImage } from './ProductImage';
 import { StarRatingDisplay } from './StarRating';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
 
 interface ProductCardProps {
   product: Product;
@@ -19,7 +21,6 @@ interface ProductCardProps {
 export const ProductCard: React.FC<ProductCardProps> = memo(({
   product,
   preferredSize,
-  tone = 'default',
   priority = false,
 }) => {
   const { cartQuantityMap, navigate, addToCart, updateQuantity } = useStore();
@@ -64,7 +65,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
   };
 
   return (
-    <article
+    <Card
       onClick={handleOpenProduct}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -74,43 +75,39 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
         }
       }}
       tabIndex={0}
-      className={`group bg-white rounded-2xl border p-3 flex flex-col justify-between transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:shadow-[0_14px_28px_-16px_rgba(29,63,30,0.18)] cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#318616] ${
-        tone === 'warm'
-          ? 'border-[#EAE5D9] hover:border-[#D7CEBB]'
-          : 'border-neutral-200/90 hover:border-neutral-300'
-      }`}
+      className="group rounded-[22px] sm:rounded-[24px] border border-[#D8E3CA] bg-white p-3 sm:p-3.5 flex flex-col justify-between transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-[#BFD3A7] hover:shadow-[0_14px_30px_-18px_rgba(8,72,45,0.22)] cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D]"
     >
       <div>
-        <div className="relative w-full aspect-square rounded-xl bg-[#FAF7F0] overflow-hidden flex items-center justify-center p-2.5 mb-2.5">
+        <div className="relative w-full aspect-square rounded-[10px] sm:rounded-[12px] bg-[#ECF2E3] overflow-hidden flex items-center justify-center p-2.5 sm:p-3 mb-2.5 sm:mb-3">
           <ProductImage
             src={product.image}
             alt={product.name}
-            width={240}
-            height={240}
+            width={280}
+            height={280}
             loading={priority ? 'eager' : 'lazy'}
             fetchPriority={priority ? 'high' : 'auto'}
             decoding={priority ? 'sync' : 'async'}
-            sizes="(max-width: 640px) 46vw, (max-width: 1024px) 24vw, 19vw"
-            className="w-full h-full object-contain object-center mix-blend-multiply transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.06]"
+            sizes="(max-width: 640px) 46vw, (max-width: 1024px) 31vw, 23vw"
+            className="w-full h-full object-contain object-center mix-blend-multiply transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.05]"
           />
 
           {!inStock && (
-            <span className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-md bg-white/95 border border-[#EAE5D9] text-neutral-700 text-[10px] font-semibold">
+            <span className="absolute top-2.5 right-2.5 z-10 px-2.5 py-0.5 rounded-full bg-white/95 border border-[#D6E1C8] text-[#101410] text-[11px] font-medium">
               Out of Stock
             </span>
           )}
         </div>
 
         <div className="pt-0.5">
-          <p className="text-[11px] font-medium text-[#5E6D5A] tracking-wide truncate">
+          <p className="text-[12px] font-medium text-[#5E5E61] truncate">
             {product.category}
           </p>
-          <h3 className="mt-0.5 font-display text-[13.5px] font-semibold text-[#152815] leading-[1.3] line-clamp-2 min-h-[2.2rem]">
+          <h3 className="mt-0.5 font-display text-[15px] font-semibold text-[#101410] leading-[1.32] line-clamp-2 min-h-[2.5rem]">
             {product.name}
           </h3>
 
           <div
-            className="mt-1 min-h-[24px] flex items-center"
+            className="mt-1.5 min-h-[24px] flex items-center"
             onClick={(e) => e.stopPropagation()}
           >
             {product.availableSizes.length > 1 ? (
@@ -119,7 +116,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
                   aria-label={`Select pack size for ${product.shortName}`}
                   value={selectedSize}
                   onChange={(e) => setSelectedSize(e.target.value as PackSize)}
-                  className="appearance-none bg-transparent pr-4 py-0.5 text-[12px] font-medium text-neutral-500 hover:text-[#152815] cursor-pointer focus:outline-none tabular-nums"
+                  className="appearance-none bg-transparent pr-4 py-0.5 text-[12.5px] font-medium text-[#5E5E61] hover:text-[#08482D] cursor-pointer focus:outline-none tabular-nums"
                 >
                   {product.availableSizes.map((size) => {
                     const sizeAvailable = isVariantInStock(product, size);
@@ -130,10 +127,10 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
                     );
                   })}
                 </select>
-                <ChevronDown className="w-3 h-3 text-[#318616] pointer-events-none absolute right-0" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#08482D] pointer-events-none absolute right-0" />
               </div>
             ) : (
-              <span className="text-[12px] font-medium text-neutral-500 py-0.5 tabular-nums">
+              <span className="text-[12.5px] font-medium text-[#5E5E61] py-0.5 tabular-nums">
                 {selectedSize}
               </span>
             )}
@@ -155,14 +152,14 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
                   }. View ratings`
                 : `0 ratings yet for ${product.shortName}. View ratings`
             }
-            className="mt-1 min-h-[20px] inline-flex items-center gap-1.5 text-left rounded-md py-0.5 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#318616] cursor-pointer max-w-full"
+            className="mt-1 min-h-[22px] inline-flex items-center gap-1.5 text-left rounded-md py-0.5 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] cursor-pointer max-w-full"
           >
             <StarRatingDisplay rating={averageRating} size="xs" />
             <span
-              className={`text-[11.5px] leading-none whitespace-nowrap truncate tabular-nums ${
+              className={`text-[12px] leading-none whitespace-nowrap truncate tabular-nums ${
                 reviewCount > 0
-                  ? 'font-medium text-[#152815]'
-                  : 'font-normal text-neutral-400'
+                  ? 'font-medium text-[#101410]'
+                  : 'font-normal text-[#5E5E61]'
               }`}
             >
               {reviewCount} {reviewCount === 1 ? 'rating' : 'ratings'}
@@ -171,20 +168,20 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
         </div>
       </div>
 
-      <div className="pt-2.5 mt-1 border-t border-[#F3EFE4] flex items-center justify-between gap-2">
-        <div className="min-h-[30px] flex flex-col justify-center leading-[1.15] tabular-nums min-w-0">
-          <span className="text-[14px] font-bold text-[#152815]">
+      <div className="pt-3 mt-2 border-t border-[#EBF0E2] flex items-center justify-between gap-2">
+        <div className="min-h-[34px] flex flex-col justify-center leading-[1.15] tabular-nums min-w-0">
+          <span className="font-display text-[16px] font-bold text-[#101410]">
             ₹{activePricing.price}
           </span>
           {activePricing.mrp > activePricing.price && (
-            <span className="text-[11px] text-neutral-400 line-through">
+            <span className="text-[12px] text-[#5E5E61] line-through">
               ₹{activePricing.mrp}
             </span>
           )}
         </div>
 
         {!inStock ? (
-          <span className="text-[11px] font-semibold text-neutral-400">
+          <span className="text-[12px] font-medium text-[#5E5E61]">
             Sold Out
           </span>
         ) : activeQtyInCart > 0 ? (
@@ -193,7 +190,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
             animate={{ scale: 1 }}
             transition={SPRING_TACTILE}
             onClick={(e) => e.stopPropagation()}
-            className="h-[32px] min-w-[64px] sm:min-w-[68px] inline-flex items-center justify-between rounded-lg bg-[#318616] text-white shadow-xs shrink-0"
+            className="h-9 min-w-[78px] inline-flex items-center justify-between rounded-full bg-[#08482D] text-white shadow-xs shrink-0"
           >
             <motion.button
               type="button"
@@ -202,11 +199,11 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
               onClick={() =>
                 updateQuantity(product.id, selectedSize, activeQtyInCart - 1)
               }
-              className="h-full px-1.5 hover:bg-[#266b11] rounded-l-lg transition-colors cursor-pointer flex items-center justify-center"
+              className="h-full px-2.5 hover:bg-[#063822] rounded-l-full transition-colors cursor-pointer flex items-center justify-center"
             >
-              <Minus className="w-3 h-3" />
+              <Minus className="w-3.5 h-3.5" />
             </motion.button>
-            <span className="px-1 text-center text-[12px] font-bold tabular-nums">
+            <span className="px-1 text-center text-[13px] font-bold tabular-nums">
               {activeQtyInCart}
             </span>
             <motion.button
@@ -216,23 +213,24 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
               onClick={() =>
                 updateQuantity(product.id, selectedSize, activeQtyInCart + 1)
               }
-              className="h-full px-1.5 hover:bg-[#266b11] rounded-r-lg transition-colors cursor-pointer flex items-center justify-center"
+              className="h-full px-2.5 hover:bg-[#063822] rounded-r-full transition-colors cursor-pointer flex items-center justify-center"
             >
-              <Plus className="w-3 h-3" />
+              <Plus className="w-3.5 h-3.5" />
             </motion.button>
           </motion.div>
         ) : (
-          <motion.button
+          <Button
             type="button"
-            whileTap={{ scale: 0.93 }}
+            variant="storeAdd"
+            size="sm"
             onClick={(e) => handleAddToCart(e, selectedSize)}
             aria-label={`Add ${product.shortName} to cart`}
-            className="h-[32px] min-w-[64px] sm:min-w-[68px] px-3 rounded-lg border border-[#318616] bg-[#f7fff9] hover:bg-[#318616] text-[#318616] hover:text-white text-[12px] font-bold tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-9 min-w-[72px] px-4 rounded-full text-[13px] font-semibold shrink-0 active:scale-[0.95]"
           >
-            ADD
-          </motion.button>
+            Add
+          </Button>
         )}
       </div>
-    </article>
+    </Card>
   );
 });

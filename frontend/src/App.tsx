@@ -231,16 +231,17 @@ const AppShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FBF9F4] text-neutral-900">
+    <div className="relative min-h-screen flex flex-col bg-[#F5F8EF] text-[#101410]">
       <SeoHead />
       <Navbar />
-      <main className="flex-1 pb-[calc(58px+env(safe-area-inset-bottom))] md:pb-0">
+      <main className="flex-1 min-w-0 w-full pb-[calc(58px+env(safe-area-inset-bottom))] md:pb-0">
         <Suspense fallback={<PageFallback />}>
           <motion.div
             key={currentPage}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="min-w-0 w-full"
           >
             {renderPage()}
           </motion.div>

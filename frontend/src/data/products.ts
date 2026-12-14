@@ -1,5 +1,11 @@
 import heroBannerImg from '../assets/images/hero_banner.webp';
 import logoImg from '../assets/images/barely_junk_logo.webp';
+import canisterMakhanaImg from '../assets/images/bj_canister_makhana_1797265327647.jpg';
+import canisterChipsImg from '../assets/images/bj_canister_chips_1797265327111.jpg';
+import canisterCookiesImg from '../assets/images/bj_canister_cookies_1797265326502.jpg';
+import canisterNutsImg from '../assets/images/bj_canister_nuts_1797265329281.jpg';
+import canisterWafersImg from '../assets/images/bj_canister_wafers_1797265329141.jpg';
+import canisterChocolateImg from '../assets/images/bj_canister_chocolate_1797265329331.jpg';
 import sourCreamImg from '../assets/images/product_sour_cream_onion_1794508253532.jpg';
 import tangyMasalaImg from '../assets/images/product_tangy_masala_1794508253909.jpg';
 import chatpataMixImg from '../assets/images/product_chatpata_mix_1794508254630.jpg';
@@ -13,6 +19,15 @@ export const BRAND_IMAGES = {
   heroBanner: heroBannerImg,
   logo: logoImg,
   makhanaBowl: makhanaBowlImg,
+};
+
+export const HERO_CANISTER_IMAGES = {
+  makhana: canisterMakhanaImg,
+  chips: canisterChipsImg,
+  cookies: canisterCookiesImg,
+  nuts: canisterNutsImg,
+  wafers: canisterWafersImg,
+  chocolate: canisterChocolateImg,
 };
 
 export const PRODUCTS: Product[] = [

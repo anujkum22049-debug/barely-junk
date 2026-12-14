@@ -125,7 +125,7 @@ export const MobileBottomNav: React.FC = () => {
     <nav
       aria-label="Mobile bottom navigation"
       aria-hidden={!isVisible}
-      className={`md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-neutral-200/90 shadow-[0_-2px_10px_rgba(0,0,0,0.05)] pb-[env(safe-area-inset-bottom)] transition-transform duration-250 ease-out will-change-transform motion-reduce:transition-none ${
+      className={`md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#F5F8EF]/96 backdrop-blur-md border-t border-[#DCE6CF] shadow-[0_-2px_10px_rgba(8,72,45,0.06)] pb-[env(safe-area-inset-bottom)] transition-transform duration-250 ease-out will-change-transform motion-reduce:transition-none ${
         isVisible
           ? 'translate-y-0 pointer-events-auto'
           : 'translate-y-full pointer-events-none'
@@ -141,8 +141,8 @@ export const MobileBottomNav: React.FC = () => {
             aria-current={item.isActive ? 'page' : undefined}
             className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               item.isActive
-                ? 'text-[#1D3F1E] font-bold'
-                : 'text-neutral-500 hover:text-neutral-800 font-medium'
+                ? 'text-[#08482D] font-bold'
+                : 'text-[#5E5E61] hover:text-[#101410] font-medium'
             }`}
           >
             {item.isActive && (
@@ -150,10 +150,10 @@ export const MobileBottomNav: React.FC = () => {
                 layoutId="mobile-bottom-active-bar"
                 transition={SPRING_TACTILE}
                 aria-hidden="true"
-                className="absolute top-0 w-10 h-[3px] rounded-b-full bg-[#318616]"
+                className="absolute top-0 w-10 h-[3px] rounded-b-full bg-[#08482D]"
               />
             )}
-            <span className={item.isActive ? 'text-[#318616]' : 'text-neutral-500'}>
+            <span className={item.isActive ? 'text-[#08482D]' : 'text-[#5E5E61]'}>
               {item.icon}
             </span>
             <span className="text-[11px] leading-none whitespace-nowrap">

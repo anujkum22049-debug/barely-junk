@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { PackSize } from '../types';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
+import { Button } from './ui/button';
 
 interface ProductFilterDrawerProps {
   open: boolean;
@@ -87,7 +88,7 @@ export const ProductFilterDrawer: React.FC<ProductFilterDrawerProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15, ease: 'linear' }}
-            className="fixed inset-0 bg-black/45"
+            className="fixed inset-0 bg-[#101410]/45"
             onClick={onClose}
           />
 
@@ -96,105 +97,109 @@ export const ProductFilterDrawer: React.FC<ProductFilterDrawerProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
             transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-            className="relative z-10 w-full md:max-w-sm bg-white rounded-t-3xl md:rounded-none md:rounded-l-2xl max-h-[85vh] md:max-h-none md:h-full flex flex-col shadow-2xl will-change-transform"
+            className="relative z-10 w-full md:max-w-sm bg-white rounded-t-3xl md:rounded-none md:rounded-l-3xl max-h-[85vh] md:max-h-none md:h-full flex flex-col shadow-2xl will-change-transform"
           >
-        {/* Mobile Drag Handle */}
-        <div className="md:hidden pt-3 pb-1 flex justify-center shrink-0">
-          <span className="w-10 h-1 rounded-full bg-neutral-300" />
-        </div>
-
-        <div className="px-5 py-3.5 md:py-4 border-b border-[#EAE5D9] flex items-center justify-between shrink-0">
-          <h2 className="font-display text-lg font-bold text-[#1D3F1E]">
-            Filters
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close filters"
-            className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-900 hover:bg-[#F6F3EA] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 divide-y divide-[#EAE6DC]">
-          {/* Categories (Dynamic) */}
-          <div className="pb-5">
-            <h3 className="font-display text-xs font-bold uppercase tracking-wider text-neutral-500 mb-3">
-              Categories
-            </h3>
-            <div className="space-y-2.5">
-              {['All', ...categories].map((categoryName) => (
-                <label
-                  key={categoryName}
-                  className="flex items-center gap-2.5 text-sm text-neutral-700 cursor-pointer"
-                >
-                  <input
-                    type="radio"
-                    name="drawer-category"
-                    checked={draftCategory === categoryName}
-                    onChange={() => setDraftCategory(categoryName)}
-                    className="accent-[#3a6b35] w-4 h-4 cursor-pointer"
-                  />
-                  <span
-                    className={
-                      draftCategory === categoryName
-                        ? 'font-semibold text-neutral-950'
-                        : ''
-                    }
-                  >
-                    {categoryName}
-                  </span>
-                </label>
-              ))}
+            {/* Mobile Drag Handle */}
+            <div className="md:hidden pt-3 pb-1 flex justify-center shrink-0">
+              <span className="w-10 h-1 rounded-full bg-[#D6E1C8]" />
             </div>
-          </div>
 
-          {/* Pack Size (Dynamic) */}
-          {packSizeOptions.length > 0 && (
-            <div className="pt-5">
-              <h3 className="font-display text-xs font-bold uppercase tracking-wider text-neutral-500 mb-3">
-                Pack Size
-              </h3>
-              <div className="grid grid-cols-3 gap-2">
-                {packSizeOptions.map((size) => {
-                  const active = draftPackSizes.includes(size);
-                  return (
-                    <button
-                      key={size}
-                      type="button"
-                      onClick={() => toggleDraftPackSize(size)}
-                      className={`py-2 px-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer tabular-nums ${
-                        active
-                          ? 'bg-[#3a6b35] border-[#3a6b35] text-white'
-                          : 'bg-[#FBF9F4] border-[#EAE5D9] text-neutral-700 hover:border-[#CBB891]'
-                      }`}
+            <div className="px-5 py-3.5 md:py-4 border-b border-[#DCE6CF] flex items-center justify-between shrink-0">
+              <h2 className="font-display text-lg font-bold text-[#101410]">
+                Filters
+              </h2>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close filters"
+                className="p-2 rounded-full text-[#5E5E61] hover:text-[#101410] hover:bg-[#ECF2E3] cursor-pointer transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 divide-y divide-[#DCE6CF]">
+              {/* Categories */}
+              <div className="pb-5">
+                <h3 className="font-display text-[13px] font-semibold text-[#5E5E61] mb-3">
+                  Categories
+                </h3>
+                <div className="space-y-2.5">
+                  {['All', ...categories].map((categoryName) => (
+                    <label
+                      key={categoryName}
+                      className="flex items-center gap-2.5 text-sm text-[#5E5E61] cursor-pointer hover:text-[#101410] transition-colors"
                     >
-                      {size}
-                    </button>
-                  );
-                })}
+                      <input
+                        type="radio"
+                        name="drawer-category"
+                        checked={draftCategory === categoryName}
+                        onChange={() => setDraftCategory(categoryName)}
+                        className="accent-[#08482D] w-4 h-4 cursor-pointer"
+                      />
+                      <span
+                        className={
+                          draftCategory === categoryName
+                            ? 'font-semibold text-[#101410]'
+                            : ''
+                        }
+                      >
+                        {categoryName}
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
 
-        <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[#EAE5D9] bg-[#FBF9F4] flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={handleClear}
-            className="flex-1 py-2.5 px-4 rounded-xl border border-[#EAE5D9] bg-white hover:bg-[#F6F3EA] text-sm font-semibold text-neutral-800 transition-colors cursor-pointer"
-          >
-            Clear All
-          </button>
-          <button
-            type="button"
-            onClick={handleApply}
-            className="flex-1 py-2.5 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-sm font-semibold transition-colors cursor-pointer"
-          >
-            Apply Filters
-          </button>
-        </div>
+              {/* Pack Size */}
+              {packSizeOptions.length > 0 && (
+                <div className="pt-5">
+                  <h3 className="font-display text-[13px] font-semibold text-[#5E5E61] mb-3">
+                    Pack Size
+                  </h3>
+                  <div className="grid grid-cols-3 gap-2">
+                    {packSizeOptions.map((size) => {
+                      const active = draftPackSizes.includes(size);
+                      return (
+                        <button
+                          key={size}
+                          type="button"
+                          onClick={() => toggleDraftPackSize(size)}
+                          className={`h-10 px-3 rounded-full text-xs font-display font-semibold border transition-colors cursor-pointer tabular-nums ${
+                            active
+                              ? 'bg-[#08482D] border-[#08482D] text-white'
+                              : 'bg-[#F5F8EF] border-[#D6E1C8] text-[#101410] hover:border-[#08482D]'
+                          }`}
+                        >
+                          {size}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[#DCE6CF] bg-[#F5F8EF] flex items-center gap-3 shrink-0">
+              <Button
+                type="button"
+                variant="warmOutline"
+                size="pill"
+                onClick={handleClear}
+                className="flex-1 h-10"
+              >
+                Clear All
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="pill"
+                onClick={handleApply}
+                className="flex-1 h-10 shadow-none"
+              >
+                Apply Filters
+              </Button>
+            </div>
           </motion.div>
         </div>
       )}
