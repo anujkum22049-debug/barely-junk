@@ -17,7 +17,6 @@ import { BRAND_IMAGES } from '../data/products';
 import { PageRoute } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BlurText } from './reactbits/BlurText';
-import { Button } from './ui/button';
 
 const ACCOUNT_ROUTES: PageRoute[] = [
   'orders',
@@ -31,6 +30,7 @@ const ACCOUNT_ROUTES: PageRoute[] = [
 export const Navbar: React.FC = () => {
   const {
     currentPage,
+    selectedProductId,
     navigate,
     itemCount,
     isAuthenticated,
@@ -43,9 +43,12 @@ export const Navbar: React.FC = () => {
 
   const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
   const [localSearch, setLocalSearch] = useState(searchQuery);
+  const [headerVisible, setHeaderVisible] = useState(true);
+  const [searchFocused, setSearchFocused] = useState(false);
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const accountDropdownRef = useRef<HTMLDivElement>(null);
+  const lastScrollYRef = useRef(0);
 
   useEffect(() => {
     setLocalSearch(searchQuery);
@@ -79,7 +82,47 @@ export const Navbar: React.FC = () => {
 
   useEffect(() => {
     setAccountDropdownOpen(false);
-  }, [isAuthenticated, currentPage]);
+    setHeaderVisible(true);
+    lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY : 0;
+  }, [isAuthenticated, currentPage, selectedProductId]);
+
+  useEffect(() => {
+    if (currentPage === 'home' || typeof window === 'undefined') return;
+
+    lastScrollYRef.current = window.scrollY;
+    let rafId = 0;
+
+    const updateHeaderOnScroll = () => {
+      rafId = 0;
+      const currentY = Math.max(0, window.scrollY);
+      const delta = currentY - lastScrollYRef.current;
+
+      if (currentY <= 20 || accountDropdownOpen || searchFocused) {
+        setHeaderVisible(true);
+        lastScrollYRef.current = currentY;
+        return;
+      }
+
+      if (delta > 6 && currentY > 56) {
+        setHeaderVisible(false);
+        lastScrollYRef.current = currentY;
+      } else if (delta < -6) {
+        setHeaderVisible(true);
+        lastScrollYRef.current = currentY;
+      }
+    };
+
+    const handleScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(updateHeaderOnScroll);
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', handleScroll);
+    };
+  }, [currentPage, accountDropdownOpen, searchFocused]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -207,28 +250,28 @@ export const Navbar: React.FC = () => {
     );
   }
 
+  const isHeaderShown = headerVisible || accountDropdownOpen || searchFocused;
+
   return (
-    <>
-      <header className="sticky top-0 z-40 backdrop-blur-md md:border-b md:border-[#DCE6CF] bg-[#F5F8EF]/95 transition-colors">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 lg:gap-6">
-          {/* Left: 3D Mini Medallion Crest + Animated Wordmark */}
-          <div className="flex items-center shrink-0">
-            <motion.button
+    <div
+      className={`sticky top-0 z-40 will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isHeaderShown ? 'translate-y-0' : '-translate-y-full pointer-events-none'
+      }`}
+    >
+      <header className="md:border-b md:border-[#DCE6CF] bg-[#F5F8EF]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 lg:gap-4">
+          {/* Left: Circular Crest protruding ~10% left of category margin + ~15% wider Barely Junk wordmark */}
+          <div className="flex items-center shrink-0 md:-ml-2 lg:-ml-5 xl:-ml-5 min-[1360px]:-ml-11 min-[1420px]:-ml-14">
+            <button
               type="button"
-              whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
               onClick={() => handleNavClick('home')}
-              className="group flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer rounded-full pr-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D]"
+              aria-label="Barely Junk home"
+              className="group flex items-center gap-2.5 md:gap-3 lg:gap-3.5 text-left whitespace-nowrap shrink-0 cursor-pointer rounded-full pr-1 transition-transform duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D]"
             >
-              <motion.span
-                animate={
-                  prefersReducedMotion
-                    ? undefined
-                    : { rotateY: [-8, 8, -8], y: [-1, 1, -1] }
-                }
-                transition={{ duration: 5.5, repeat: Infinity, ease: 'easeInOut' }}
-                style={{ perspective: 400 }}
-                className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[radial-gradient(circle_at_30%_25%,#ffffff_0%,#f7faf2_85%,#eaf2de_100%)] border border-[#BBD0A1] shadow-[0_6px_14px_-6px_rgba(8,72,45,0.38),inset_0_1px_1px_rgba(255,255,255,0.9)] flex items-center justify-center overflow-hidden shrink-0"
+              <span
+                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[radial-gradient(circle_at_30%_25%,#ffffff_0%,#f7faf2_85%,#eaf2de_100%)] border border-[#BBD0A1] shadow-[0_6px_14px_-6px_rgba(8,72,45,0.38),inset_0_1px_1px_rgba(255,255,255,0.9)] flex items-center justify-center overflow-hidden shrink-0 ${
+                  prefersReducedMotion ? '' : 'bj-crest-float'
+                }`}
               >
                 <img
                   src={BRAND_IMAGES.logo}
@@ -239,8 +282,8 @@ export const Navbar: React.FC = () => {
                   decoding="async"
                   className="w-[94%] h-[94%] translate-y-[1%] object-contain mix-blend-multiply brightness-[1.04] contrast-[1.08] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
                 />
-              </motion.span>
-              <span className="font-display font-extrabold text-[17px] sm:text-lg md:text-[20px] tracking-[-0.025em] text-[#101410] whitespace-nowrap leading-none">
+              </span>
+              <span className="font-display font-extrabold text-[17px] sm:text-lg md:text-[21px] lg:text-[22.5px] xl:text-[23px] tracking-[-0.025em] md:tracking-[0.015em] lg:tracking-[0.022em] text-[#101410] whitespace-nowrap leading-none inline-flex items-center">
                 <BlurText
                   text="Barely Junk"
                   baseDelay={0}
@@ -249,24 +292,24 @@ export const Navbar: React.FC = () => {
                   waveOffset={0}
                 />
               </span>
-            </motion.button>
+            </button>
           </div>
 
-          {/* Center-Left (Desktop): Shifted ~45% leftward into vacant space beside Barely Junk */}
-          <div className="hidden md:flex items-center justify-start flex-1 min-w-0 pl-5 lg:pl-12 pr-2 lg:pr-4">
-            <div className="flex items-center justify-start gap-5 lg:gap-7 w-full max-w-xl">
-              <nav className="flex items-center gap-5 lg:gap-6 shrink-0" aria-label="Main navigation">
+          {/* Center-Right (Desktop): Shifted ~35% rightward with +10% wider search bar & balanced Home / Categories labels */}
+          <div className="hidden md:flex items-center justify-end flex-1 min-w-0 md:pl-4 lg:pl-8 md:pr-2 lg:pr-6 xl:pr-12">
+            <div className="flex items-center justify-end gap-4 lg:gap-6 xl:gap-7 w-full max-w-[600px] xl:max-w-[640px]">
+              <nav className="flex items-center gap-4 lg:gap-6 xl:gap-7 shrink-0" aria-label="Main navigation">
                 <button
                   type="button"
                   onClick={() => handleNavClick('home')}
-                  className="relative text-sm whitespace-nowrap shrink-0 cursor-pointer py-1.5 transition-colors duration-150 font-medium text-[#5E5E61] hover:text-[#08482D]"
+                  className="relative text-sm whitespace-nowrap shrink-0 cursor-pointer py-1.5 px-0.5 transition-colors duration-150 font-medium text-[#5E5E61] hover:text-[#08482D]"
                 >
                   Home
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNavClick('shop')}
-                  className={`relative text-sm whitespace-nowrap shrink-0 cursor-pointer py-1.5 transition-colors duration-150 ${
+                  className={`relative text-sm whitespace-nowrap shrink-0 cursor-pointer py-1.5 px-0.5 transition-colors duration-150 ${
                     isShopActive
                       ? 'font-bold text-[#08482D]'
                       : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
@@ -285,7 +328,9 @@ export const Navbar: React.FC = () => {
 
               <form
                 onSubmit={handleSearchSubmit}
-                className="flex-1 min-w-[190px] max-w-[290px] lg:max-w-[330px] h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] focus-within:shadow-[0_0_0_3px_rgba(8,72,45,0.08)] transition-all duration-150"
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setSearchFocused(false)}
+                className="flex-1 min-w-[155px] lg:min-w-[220px] max-w-[230px] lg:max-w-[345px] xl:max-w-[368px] h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] focus-within:shadow-[0_0_0_3px_rgba(8,72,45,0.08)] transition-all duration-150"
               >
                 <input
                   type="search"
@@ -390,10 +435,12 @@ export const Navbar: React.FC = () => {
         </div>
       </header>
 
-      {/* Mobile Search Bar (Inline quick search matching Mint Studio surface) */}
-      <div className="md:hidden border-b border-[#DCE6CF] bg-[#F5F8EF] px-4 pb-3 pt-0.5">
+      {/* Mobile Search Bar (Inline quick search slides with header cleanly) */}
+      <div className="md:hidden border-b border-[#DCE6CF] bg-[#F5F8EF] px-4 pb-2.5 pt-0.5">
         <form
           onSubmit={handleSearchSubmit}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
           className="h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] transition-colors shadow-[0_4px_12px_-8px_rgba(8,72,45,0.12)]"
         >
           <span className="pl-3.5 text-[#5E5E61] shrink-0">
@@ -417,6 +464,6 @@ export const Navbar: React.FC = () => {
           )}
         </form>
       </div>
-    </>
+    </div>
   );
 };

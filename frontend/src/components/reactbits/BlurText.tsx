@@ -12,13 +12,13 @@ interface BlurTextProps {
 }
 
 /**
- * React Bits BlurText pattern — staggered per-word blur + 3D tilt-rise entrance
- * plus optional continuous staggered 3D wave motion on compositor properties only.
+ * React Bits BlurText pattern optimized for compositor-only 60fps performance
+ * (uses transform + opacity without expensive filter: blur repaints or JS infinite loops).
  */
 export const BlurText: React.FC<BlurTextProps> = ({
   text,
   className = '',
-  delayStep = 0.065,
+  delayStep = 0.04,
   baseDelay = 0,
   continuousWave = false,
   waveOffset = 0,
@@ -35,59 +35,27 @@ export const BlurText: React.FC<BlurTextProps> = ({
       {words.map((word, index) => (
         <React.Fragment key={`${word}-${index}`}>
           <motion.span
-            initial={{
-              opacity: 0,
-              y: 22,
-              filter: 'blur(10px)',
-              rotateX: 38,
-              scale: 0.92,
-            }}
-            animate={{
-              opacity: 1,
-              y: 0,
-              filter: 'blur(0px)',
-              rotateX: 0,
-              scale: 1,
-            }}
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{
-              duration: 0.58,
+              duration: 0.34,
               delay: baseDelay + index * delayStep,
               ease: EASE_OUT_EXPO,
             }}
-            style={{ transformOrigin: '50% 100%', transformStyle: 'preserve-3d' }}
-            className="inline-block will-change-transform"
+            className="inline-block"
           >
-            <motion.span
-              animate={
+            <span
+              style={
                 continuousWave
-                  ? {
-                      y: [0, -4, 0, 2, 0],
-                      rotateX: [0, 8, 0, -5, 0],
-                      rotateY: [-2.5, 2.5, -2.5],
-                    }
+                  ? { animationDelay: `${0.4 + waveOffset + index * 0.22}s` }
                   : undefined
               }
-              transition={
-                continuousWave
-                  ? {
-                      duration: 4.2,
-                      delay: 0.55 + waveOffset + index * 0.22,
-                      repeat: Infinity,
-                      ease: 'easeInOut',
-                    }
-                  : undefined
-              }
-              whileHover={{
-                y: -4,
-                scale: 1.05,
-                rotateZ: index % 2 === 0 ? -1.5 : 1.5,
-                transition: { type: 'spring', stiffness: 420, damping: 18 },
-              }}
-              style={{ transformStyle: 'preserve-3d' }}
-              className="inline-block will-change-transform"
+              className={`inline-block transition-transform duration-150 hover:-translate-y-0.5 ${
+                continuousWave ? 'bj-word-wave' : ''
+              }`}
             >
               {word}
-            </motion.span>
+            </span>
           </motion.span>
           {index < words.length - 1 ? ' ' : ''}
         </React.Fragment>

@@ -8,10 +8,7 @@ import {
   useTransform,
   type MotionValue,
 } from 'motion/react';
-import {
-  CylindricalHeroCarousel,
-  CylindricalSnackCard,
-} from '../components/CylindricalHeroCarousel';
+import { CylindricalHeroCarousel } from '../components/CylindricalHeroCarousel';
 import { Footer } from '../components/Footer';
 import { EASE_OUT_EXPO } from '../components/MotionPrimitives';
 import { OfflineCatalogBanner } from '../components/OfflineIndicator';
@@ -124,7 +121,7 @@ const BarelyJunk3DLogo: React.FC<BarelyJunk3DLogoProps> = ({
 };
 
 export const HomePage: React.FC = () => {
-  const { products, navigate } = useStore();
+  const { navigate } = useStore();
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const pointerNormX = useMotionValue(0);
@@ -153,33 +150,9 @@ export const HomePage: React.FC = () => {
     pointerNormY.set(0);
   }, [pointerNormX, pointerNormY]);
 
-  const handleHeroCardSelect = useCallback(
-    (card: CylindricalSnackCard) => {
-      const active = products.filter((p) => p.isActive !== false);
-      const exactCategoryMatch = active.find(
-        (p) => p.category.toLowerCase() === card.category.toLowerCase()
-      );
-      if (exactCategoryMatch) {
-        navigate('shop', { category: exactCategoryMatch.category, search: '' });
-        return;
-      }
-
-      const needle = card.fallbackSearch.trim().toLowerCase();
-      if (needle) {
-        const searchMatch = active.some((p) => {
-          const haystack = `${p.name} ${p.category} ${p.subcategory || ''} ${p.shortDescription || ''} ${p.fullDescription || ''}`.toLowerCase();
-          return haystack.includes(needle);
-        });
-        if (searchMatch) {
-          navigate('shop', { category: 'All', search: card.fallbackSearch });
-          return;
-        }
-      }
-
-      navigate('shop', { category: 'All', search: '' });
-    },
-    [products, navigate]
-  );
+  const handleHeroCardSelect = useCallback(() => {
+    navigate('shop', { category: 'All', search: '' });
+  }, [navigate]);
 
   return (
     <div className="bg-[#F5F8EF]">
@@ -214,26 +187,62 @@ export const HomePage: React.FC = () => {
             />
           </div>
 
-          {/* Right handwritten note + curved arrow pointing down to carousel */}
-          <div
+          {/* Right handwritten note + curved arrow pointing down to carousel with gentle motion */}
+          <motion.div
             aria-hidden="true"
-            className="hidden md:flex flex-col items-center pointer-events-none absolute right-0 lg:right-4 xl:right-8 top-[68px] lg:top-[84px] select-none z-10"
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.94 }}
+            animate={
+              prefersReducedMotion
+                ? { opacity: 1 }
+                : {
+                    opacity: 1,
+                    y: [0, -5, 0],
+                    rotate: [0, 1.6, -1, 0],
+                  }
+            }
+            transition={
+              prefersReducedMotion
+                ? { duration: 0.3 }
+                : {
+                    opacity: { duration: 0.55, delay: 0.25, ease: EASE_OUT_EXPO },
+                    y: { duration: 4.2, repeat: Infinity, ease: 'easeInOut' },
+                    rotate: { duration: 5.4, repeat: Infinity, ease: 'easeInOut' },
+                  }
+            }
+            className="hidden md:flex flex-col items-center pointer-events-none absolute right-0 lg:right-3 xl:right-6 top-[50px] lg:top-[62px] select-none z-10 will-change-transform"
           >
-            <span className="font-note font-semibold text-[21px] lg:text-[23px] leading-[1.02] text-[#08482D] rotate-[12deg] inline-block text-center">
+            <span className="font-note font-bold text-[27px] lg:text-[31px] xl:text-[33px] leading-[1.02] text-[#08482D] rotate-[11deg] inline-block text-center">
               Fresh in
               <br />
               every tube
             </span>
-            <svg
+            <motion.svg
               viewBox="0 0 76 58"
               fill="none"
-              className="w-15 h-11 mt-1 text-[#08482D]"
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : {
+                      y: [0, 4.5, 0],
+                      x: [0, -1.5, 0],
+                    }
+              }
+              transition={
+                prefersReducedMotion
+                  ? undefined
+                  : {
+                      duration: 2.6,
+                      repeat: Infinity,
+                      ease: 'easeInOut',
+                    }
+              }
+              className="w-20 h-[60px] lg:w-[88px] lg:h-[66px] mt-1.5 text-[#08482D] will-change-transform"
             >
               <path
                 pathLength="1"
                 d="M8 7C31 6 58 14 55 32C53 41 44 45 36 47"
                 stroke="currentColor"
-                strokeWidth="2.1"
+                strokeWidth="2.3"
                 strokeLinecap="round"
                 className="bj-draw-path"
               />
@@ -241,13 +250,13 @@ export const HomePage: React.FC = () => {
                 pathLength="1"
                 d="M44 39L35 47.5L46.5 52"
                 stroke="currentColor"
-                strokeWidth="2.1"
+                strokeWidth="2.3"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 className="bj-draw-path"
               />
-            </svg>
-          </div>
+            </motion.svg>
+          </motion.div>
 
           {/* Centered 3D Headline + Tight Editorial Copy */}
           <div className="max-w-3xl mx-auto" style={{ perspective: 1000 }}>

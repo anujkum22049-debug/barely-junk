@@ -1001,11 +1001,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (el) {
           el.scrollIntoView({ behavior: 'smooth' });
         } else {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          window.scrollTo(0, 0);
         }
       }, 60);
     } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo(0, 0);
     }
   }, [searchQuery, selectedProductId, shopCategory]);
   navigateRef.current = navigate;

@@ -55,12 +55,12 @@ export const ProductImage: React.FC<ProductImageProps> = ({
   if ((failed && retryCount >= 1) || !src) {
     return (
       <div
-        className={`flex flex-col items-center justify-center bg-[#f3efe6] text-neutral-500 p-4 text-center ${className}`}
+        className={`flex flex-col items-center justify-center bg-[#ECF2E3] text-[#5E5E61] p-4 text-center ${className}`}
         role="img"
         aria-label={alt}
       >
-        <Package className="w-8 h-8 mb-2 text-[#3a6b35]" />
-        <span className="text-xs font-medium text-neutral-700 line-clamp-2">{alt}</span>
+        <Package className="w-8 h-8 mb-2 text-[#08482D]" />
+        <span className="text-xs font-medium text-[#101410] line-clamp-2">{alt}</span>
       </div>
     );
   }
@@ -75,7 +75,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
       {!loaded && (
         <div
           aria-hidden="true"
-          className="absolute inset-1 rounded-lg bg-[#F6F3EA] animate-pulse"
+          className="absolute inset-1 rounded-lg bg-[#E4ECE0]/70"
         />
       )}
       <img
@@ -91,7 +91,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
         referrerPolicy="no-referrer"
         onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
-        className={`${className} transition-opacity duration-200 ${
+        className={`${className} transition-opacity duration-150 ${
           loaded ? 'opacity-100' : 'opacity-0'
         }`}
       />

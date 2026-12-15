@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { HERO_CANISTER_IMAGES } from '../data/products';
 
@@ -129,16 +129,124 @@ function computeMetrics(widthPx: number, heightPx: number): StageMetrics {
   };
 }
 
+const MAX_IMAGE_RETRIES = 2;
+
+const CanisterCardImage: React.FC<{
+  card: CylindricalSnackCard;
+  priorityHigh: boolean;
+}> = ({ card, priorityHigh }) => {
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    setLoaded(false);
+    setFailed(false);
+    setRetryCount(0);
+  }, [card.image]);
+
+  useLayoutEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setLoaded(true);
+    }
+  }, [card.image, retryCount]);
+
+  useEffect(() => {
+    if (!failed || retryCount >= MAX_IMAGE_RETRIES || !card.image) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const delayMs = retryCount === 0 ? 450 : 1400;
+    const timer = window.setTimeout(() => {
+      setFailed(false);
+      setRetryCount((count) => count + 1);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [failed, retryCount, card.image]);
+
+  useEffect(() => {
+    if (!failed || typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setFailed(false);
+      setRetryCount((count) => count + 1);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [failed]);
+
+  if ((failed && retryCount >= MAX_IMAGE_RETRIES) || !card.image) {
+    return (
+      <div className="w-full h-full bg-gradient-to-br from-[#DAE7C7] to-[#B7CFA1] flex flex-col items-center justify-center p-4 text-center">
+        <span className="font-display text-sm sm:text-base font-bold text-[#08482D]">
+          {card.category}
+        </span>
+        <span className="mt-1 text-xs text-[#08482D]/80">{card.flavor}</span>
+      </div>
+    );
+  }
+
+  const effectiveSrc =
+    retryCount > 0
+      ? `${card.image}${card.image.includes('?') ? '&' : '?'}r=${retryCount}`
+      : card.image;
+
+  return (
+    <div className="relative w-full h-full bg-[#E4ECDA]">
+      {!loaded && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-br from-[#EDF3E4] via-[#E1ECD4] to-[#D4E2C3] animate-pulse"
+        />
+      )}
+      <img
+        ref={imgRef}
+        src={effectiveSrc}
+        alt={`Barely Junk ${card.category} cylindrical canister — ${card.flavor}`}
+        width={540}
+        height={723}
+        draggable={false}
+        referrerPolicy="no-referrer"
+        loading="eager"
+        fetchPriority={priorityHigh ? 'high' : 'auto'}
+        decoding="async"
+        onLoad={() => {
+          setLoaded(true);
+          setFailed(false);
+        }}
+        onError={() => {
+          setFailed(true);
+        }}
+        className={`w-full h-full object-cover object-center pointer-events-none select-none transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03] ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+    </div>
+  );
+};
+
 export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = ({
   onSelectCard,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [bandHeightPx, setBandHeightPx] = useState<number>(356);
-  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   const onSelectRef = useRef(onSelectCard);
   onSelectRef.current = onSelectCard;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    // Pre-warm unique canister assets once so all 12 carousel slots render from cache immediately
+    const preloaded = CANISTER_CATALOG.map((item) => {
+      const img = new window.Image();
+      img.decoding = 'async';
+      img.src = item.image;
+      return img;
+    });
+    return () => {
+      preloaded.length = 0;
+    };
+  }, []);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -420,27 +528,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
           aria-label={`Shop ${card.category} — ${card.flavor}`}
           className="group absolute top-0 left-0 rounded-[16px] bg-[#E4ECDA] overflow-hidden backface-hidden shadow-[0_14px_30px_-18px_rgba(8,72,45,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] will-change-transform text-left"
         >
-          {failedImages[card.slotKey] ? (
-            <div className="w-full h-full bg-gradient-to-br from-[#DAE7C7] to-[#B7CFA1] flex flex-col items-center justify-center p-4 text-center">
-              <span className="font-display text-sm sm:text-base font-bold text-[#08482D]">
-                {card.category}
-              </span>
-              <span className="mt-1 text-xs text-[#08482D]/80">{card.flavor}</span>
-            </div>
-          ) : (
-            <img
-              src={card.image}
-              alt={`Barely Junk ${card.category} cylindrical canister — ${card.flavor}`}
-              draggable={false}
-              referrerPolicy="no-referrer"
-              loading={index < 7 ? 'eager' : 'lazy'}
-              decoding="async"
-              onError={() =>
-                setFailedImages((prev) => ({ ...prev, [card.slotKey]: true }))
-              }
-              className="w-full h-full object-cover object-center pointer-events-none select-none transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
-            />
-          )}
+          <CanisterCardImage card={card} priorityHigh={index < 6} />
 
           {/* Sleek contrast scrim preserving canister artwork */}
           <div

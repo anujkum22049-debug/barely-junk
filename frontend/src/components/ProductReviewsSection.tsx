@@ -20,6 +20,9 @@ import {
 } from '../services/reviewService';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 import { StarRatingDisplay, StarRatingInput } from './StarRating';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
+import { Separator } from './ui/separator';
 
 interface ProductReviewsSectionProps {
   product: Product;
@@ -297,118 +300,116 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
     customerReview?.status === 'Approved';
 
   const ratingFormCard = (
-    <form
-      onSubmit={handleRatingSubmit}
-      noValidate
-      className="rounded-2xl bg-white border border-[#EAE5D9] p-5 space-y-4 shadow-xs"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-display text-base sm:text-lg font-bold text-[#1D3F1E]">
-              {customerReview ? 'Your Product Rating' : `Rate ${product.shortName}`}
-            </h3>
-            {(hasCompletedPurchase || Boolean(customerReview)) && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2] text-[11px] font-semibold">
-                <ShieldCheck className="w-3 h-3 text-[#3a6b35]" />
-                <span>Verified Purchase</span>
-              </span>
-            )}
+    <Card className="rounded-[22px] border-[#D8E3CA] bg-white p-5 sm:p-6 shadow-xs">
+      <form onSubmit={handleRatingSubmit} noValidate className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className="font-display text-base sm:text-lg font-bold text-[#101410]">
+                {customerReview ? 'Your Product Rating' : `Rate ${product.shortName}`}
+              </h3>
+              {(hasCompletedPurchase || Boolean(customerReview)) && (
+                <span className="inline-flex items-center gap-1 text-[12px] font-display font-semibold text-[#08482D]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#08482D]" />
+                  <span>Verified Purchase</span>
+                </span>
+              )}
+            </div>
+            <p className="text-[13px] text-[#5E5E61] mt-1">
+              {isHiddenByModeration
+                ? customerReview?.moderationNote ||
+                  'This rating was hidden by store moderation and cannot be modified.'
+                : customerReview
+                  ? 'You can update your star rating anytime using the stars below.'
+                  : 'Select 1 to 5 stars to submit your rating.'}
+            </p>
           </div>
-          <p className="text-xs text-neutral-600 mt-0.5">
-            {isHiddenByModeration
-              ? customerReview?.moderationNote ||
-                'This rating was hidden by store moderation and cannot be modified.'
-              : customerReview
-                ? 'You can update your star rating anytime using the stars below.'
-                : 'Select 1 to 5 stars to submit your rating.'}
-          </p>
+
+          {customerReview && !isHiddenByModeration && (
+            <div className="inline-flex items-center gap-2 text-[13px] text-[#5E5E61]">
+              <span>Submitted</span>
+              <StarRatingDisplay rating={customerReview.rating} size="sm" />
+              <span className="font-display font-bold text-[#101410] tabular-nums">
+                {customerReview.rating}/5
+              </span>
+            </div>
+          )}
         </div>
 
-        {customerReview && !isHiddenByModeration && (
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]">
-            <span className="text-[11px] font-semibold text-neutral-600">
-              Submitted:
+        {isHiddenByModeration ? (
+          <div className="flex items-center gap-2 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700">
+            <XCircle className="w-4 h-4 shrink-0" />
+            <span>
+              Your previous rating ({customerReview?.rating}/5) is hidden by moderation.
             </span>
-            <StarRatingDisplay rating={customerReview.rating} size="sm" />
-            <span className="text-xs font-bold text-[#1D3F1E] tabular-nums">
-              {customerReview.rating}/5
-            </span>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+            <StarRatingInput
+              value={selectedStars}
+              size="lg"
+              disabled={submitting}
+              onChange={(rating) => {
+                setSelectedStars(rating);
+                if (ratingError) setRatingError('');
+                if (submitSuccess) setSubmitSuccess('');
+              }}
+            />
+
+            <Button
+              type="submit"
+              variant="default"
+              size="pill"
+              disabled={submitting || hasUnchangedExistingSelection}
+              className="h-10 px-5 text-[13.5px] font-display font-semibold gap-2 disabled:bg-[#E4ECE0] disabled:text-[#5E5E61] disabled:opacity-100 active:scale-[0.97]"
+            >
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {submitting
+                  ? 'Submitting...'
+                  : customerReview
+                    ? 'Update Rating'
+                    : 'Submit Rating'}
+              </span>
+            </Button>
           </div>
         )}
-      </div>
 
-      {isHiddenByModeration ? (
-        <div className="flex items-center gap-2 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700">
-          <XCircle className="w-4 h-4 shrink-0" />
-          <span>
-            Your previous rating ({customerReview?.rating}/5) is hidden by moderation.
-          </span>
-        </div>
-      ) : (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
-          <StarRatingInput
-            value={selectedStars}
-            size="lg"
-            disabled={submitting}
-            onChange={(rating) => {
-              setSelectedStars(rating);
-              if (ratingError) setRatingError('');
-              if (submitSuccess) setSubmitSuccess('');
-            }}
-          />
-
-          <button
-            type="submit"
-            disabled={submitting || hasUnchangedExistingSelection}
-            className="px-5 py-2.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        {ratingError && (
+          <p
+            role="alert"
+            className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2"
           >
-            {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>
-              {submitting
-                ? 'Submitting...'
-                : customerReview
-                  ? 'Update Rating'
-                  : 'Submit Rating'}
-            </span>
-          </button>
-        </div>
-      )}
+            {ratingError}
+          </p>
+        )}
 
-      {ratingError && (
-        <p
-          role="alert"
-          className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2"
-        >
-          {ratingError}
-        </p>
-      )}
-
-      {submitSuccess && (
-        <div
-          role="status"
-          className="flex items-center gap-2 text-xs font-semibold text-[#1D3F1E] bg-[#EEF4EB] border border-[#BADBB2] rounded-xl px-3.5 py-2.5"
-        >
-          <CheckCircle2 className="w-4 h-4 text-[#3a6b35] shrink-0" />
-          <span>{submitSuccess}</span>
-        </div>
-      )}
-    </form>
+        {submitSuccess && (
+          <div
+            role="status"
+            className="flex items-center gap-2 text-xs font-semibold text-[#08482D] bg-[#ECF2E3] border border-[#BFD3A7] rounded-xl px-3.5 py-2.5"
+          >
+            <CheckCircle2 className="w-4 h-4 text-[#08482D] shrink-0" />
+            <span>{submitSuccess}</span>
+          </div>
+        )}
+      </form>
+    </Card>
   );
 
   const summaryCard = (
-    <div className="bg-white rounded-2xl border border-[#EAE5D9] p-5 space-y-4">
+    <Card className="rounded-[22px] border-[#D8E3CA] bg-white p-5 sm:p-6 space-y-4 shadow-xs">
       <div className="flex items-center gap-4">
         <div className="text-center min-w-[68px]">
-          <p className="font-display text-3xl sm:text-4xl font-extrabold text-[#1D3F1E] tabular-nums leading-none">
+          <p className="font-display text-3xl sm:text-4xl font-extrabold text-[#101410] tabular-nums leading-none">
             {summary.totalReviews > 0 ? summary.averageRating.toFixed(1) : '0.0'}
           </p>
-          <p className="text-[11px] text-neutral-500 mt-1">out of 5</p>
+          <p className="text-[12px] text-[#5E5E61] mt-1">out of 5</p>
         </div>
 
         <div className="space-y-1">
           <StarRatingDisplay rating={summary.averageRating} size="md" />
-          <p className="text-xs text-neutral-600 tabular-nums">
+          <p className="text-[13px] text-[#5E5E61] tabular-nums">
             {summary.totalReviews === 0
               ? '0 ratings'
               : `Based on ${summary.totalReviews} ${
@@ -418,7 +419,9 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
         </div>
       </div>
 
-      <div className="space-y-2 pt-3 border-t border-[#EAE6DC]">
+      <Separator />
+
+      <div className="space-y-2">
         {STAR_LEVELS.map((star) => {
           const count = summary.distribution[star];
           const pct =
@@ -430,23 +433,23 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
               key={star}
               className="flex items-center gap-2.5 text-xs tabular-nums"
             >
-              <span className="w-7 font-semibold text-[#1D3F1E] shrink-0">
+              <span className="w-7 font-display font-semibold text-[#101410] shrink-0">
                 {star} ★
               </span>
-              <div className="flex-1 h-2 rounded-full bg-[#F2EFE6] overflow-hidden">
+              <div className="flex-1 h-2 rounded-full bg-[#ECF2E3] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#3a6b35] transition-all duration-300"
+                  className="h-full rounded-full bg-[#08482D] transition-all duration-300"
                   style={{ width: `${pct}%` }}
                 />
               </div>
-              <span className="w-7 text-right text-neutral-500 shrink-0">
+              <span className="w-7 text-right text-[#5E5E61] shrink-0">
                 {count}
               </span>
             </div>
           );
         })}
       </div>
-    </div>
+    </Card>
   );
 
   return (
@@ -454,30 +457,32 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
       <section
         id="product-reviews"
         aria-labelledby="product-reviews-heading"
-        className="mt-10 pt-8 border-t border-[#EAE6DC]"
+        className="mt-6 pt-5 border-t border-[#D6E1C8]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
           <h2
             id="product-reviews-heading"
-            className="font-display text-xl sm:text-2xl font-extrabold text-[#1D3F1E] tracking-tight"
+            className="font-display text-xl sm:text-2xl font-extrabold text-[#101410] tracking-[-0.02em]"
           >
             Ratings
           </h2>
 
           {!isAuthenticated && (
-            <button
+            <Button
               type="button"
+              variant="warmOutline"
+              size="pill"
               onClick={() => navigate('auth')}
-              className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:bg-[#F6F3EA] text-[#1D3F1E] text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="h-10 px-4 text-[13.5px] font-display font-semibold text-[#08482D] border-[#D6E1C8] hover:border-[#08482D]/45 hover:bg-[#ECF2E3]"
             >
               Sign in to Rate
-            </button>
+            </Button>
           )}
         </div>
 
         {loadingLiveRatings && summary.totalReviews === 0 && (
-          <div className="mb-4 inline-flex items-center gap-2 text-xs text-neutral-500">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3a6b35]" />
+          <div className="mb-4 inline-flex items-center gap-2 text-xs text-[#5E5E61]">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#08482D]" />
             <span>Loading ratings...</span>
           </div>
         )}
@@ -486,11 +491,11 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
           <>
             <div className="mb-6">{ratingFormCard}</div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
               <div className="lg:col-span-4">{summaryCard}</div>
 
               <div className="lg:col-span-8">
-                <div className="bg-white rounded-2xl border border-[#EAE5D9] divide-y divide-[#EAE6DC]/80">
+                <Card className="rounded-[22px] border-[#D8E3CA] bg-white divide-y divide-[#D6E1C8]/70 shadow-xs">
                   {summary.reviews.map((ratingItem) => (
                     <article
                       key={ratingItem.id}
@@ -498,15 +503,15 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                     >
                       <div className="flex flex-wrap items-center gap-3 min-w-0">
                         <StarRatingDisplay rating={ratingItem.rating} size="sm" />
-                        <span className="text-xs font-bold text-[#1D3F1E] tabular-nums">
+                        <span className="text-xs font-display font-bold text-[#101410] tabular-nums">
                           {ratingItem.rating}/5
                         </span>
-                        <span className="text-xs font-semibold text-neutral-700 truncate">
+                        <span className="text-[13px] font-medium text-[#101410] truncate">
                           {ratingItem.customerName}
                         </span>
                         {ratingItem.verifiedPurchase && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2] text-[11px] font-semibold">
-                            <ShieldCheck className="w-3 h-3 text-[#3a6b35]" />
+                          <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[#08482D]">
+                            <ShieldCheck className="w-3.5 h-3.5 text-[#08482D]" />
                             <span>Verified Purchase</span>
                           </span>
                         )}
@@ -514,18 +519,18 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
 
                       <time
                         dateTime={ratingItem.createdAt}
-                        className="text-xs text-neutral-500 tabular-nums shrink-0"
+                        className="text-xs text-[#5E5E61] tabular-nums shrink-0"
                       >
                         {formatReviewDate(ratingItem.createdAt)}
                       </time>
                     </article>
                   ))}
-                </div>
+                </Card>
               </div>
             </div>
           </>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
             <div className="lg:col-span-4">{summaryCard}</div>
             <div className="lg:col-span-8">{ratingFormCard}</div>
           </div>
@@ -551,21 +556,21 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm bg-white rounded-2xl border border-[#EAE5D9] shadow-[0_20px_44px_-16px_rgba(21,40,21,0.28)] p-5 sm:p-6"
+              className="w-full max-w-sm bg-white rounded-[22px] border border-[#D6E1C8] shadow-[0_20px_44px_-16px_rgba(8,72,45,0.25)] p-5 sm:p-6"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#FFF6E5] border border-[#F0DCB4] text-[#9A5B13] flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-full bg-[#ECF2E3] border border-[#D6E1C8] text-[#08482D] flex items-center justify-center shrink-0">
                     <ShoppingBag className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
                     <h3
                       id="rating-eligibility-popup-title"
-                      className="font-display text-base font-bold text-[#1D3F1E] leading-snug"
+                      className="font-display text-base font-bold text-[#101410] leading-snug"
                     >
                       {eligibilityPopup.title}
                     </h3>
-                    <p className="mt-1.5 text-xs sm:text-sm text-neutral-600 leading-relaxed">
+                    <p className="mt-1.5 text-xs sm:text-sm text-[#5E5E61] leading-relaxed">
                       {eligibilityPopup.message}
                     </p>
                   </div>
@@ -575,7 +580,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                   type="button"
                   onClick={closeEligibilityPopup}
                   aria-label="Close message"
-                  className="p-1.5 -mr-1 -mt-1 rounded-lg text-neutral-400 hover:text-neutral-900 hover:bg-[#F6F3EA] transition-colors cursor-pointer shrink-0"
+                  className="p-1.5 -mr-1 -mt-1 rounded-full text-[#5E5E61] hover:text-[#101410] hover:bg-[#ECF2E3] transition-colors cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -583,38 +588,44 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
 
               <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
                 {eligibilityPopup.kind === 'order_pending' && (
-                  <button
+                  <Button
                     type="button"
+                    variant="warmOutline"
+                    size="pill"
                     onClick={() => {
                       closeEligibilityPopup();
                       navigate('orders');
                     }}
-                    className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] text-[#1D3F1E] text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="h-10 px-4 text-xs sm:text-sm text-[#08482D]"
                   >
                     View Orders
-                  </button>
+                  </Button>
                 )}
 
                 {eligibilityPopup.kind === 'auth_required' && (
-                  <button
+                  <Button
                     type="button"
+                    variant="warmOutline"
+                    size="pill"
                     onClick={() => {
                       closeEligibilityPopup();
                       navigate('auth');
                     }}
-                    className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] text-[#1D3F1E] text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="h-10 px-4 text-xs sm:text-sm text-[#08482D]"
                   >
                     Sign In
-                  </button>
+                  </Button>
                 )}
 
-                <button
+                <Button
                   type="button"
+                  variant="default"
+                  size="pill"
                   onClick={closeEligibilityPopup}
-                  className="px-5 py-2 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="h-10 px-5 text-xs sm:text-sm"
                 >
                   Okay
-                </button>
+                </Button>
               </div>
             </motion.div>
           </motion.div>

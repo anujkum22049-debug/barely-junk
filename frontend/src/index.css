@@ -50,7 +50,6 @@
     font-family: var(--font-sans);
     background-color: var(--background);
     color: var(--foreground);
-    scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -125,6 +124,34 @@
   animation: bj-shiny-sweep 5.5s ease-in-out infinite;
 }
 
+@keyframes bj-word-wave {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+.bj-word-wave {
+  animation: bj-word-wave 4s ease-in-out infinite;
+}
+
+@keyframes bj-crest-float {
+  0%,
+  100% {
+    transform: perspective(400px) rotateY(-6deg) translate3d(0, -1px, 0);
+  }
+  50% {
+    transform: perspective(400px) rotateY(6deg) translate3d(0, 1px, 0);
+  }
+}
+
+.bj-crest-float {
+  animation: bj-crest-float 5.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bj-draw-path {
     animation: none;
@@ -134,6 +161,10 @@
     animation: none;
     background-image: none;
     color: #08482d;
+  }
+  .bj-word-wave,
+  .bj-crest-float {
+    animation: none;
   }
 }
 
