@@ -1,0 +1,42 @@
+# Barely Junk
+
+> Barely Junk (Barely Junk And Company Private Limited) is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, crispy wafers, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.
+
+- Website: https://barelyjunk.tech/
+- Full Catalog Guide for LLMs: https://barelyjunk.tech/llms-full.txt
+- XML Sitemap: https://barelyjunk.tech/sitemap.xml
+- Support Email: Info.barelyjunk.co@gmail.com
+- Support Phone: +91 8320462841
+- Currency & Shipping: INR (₹), delivery across serviceable Indian pincodes
+
+## Storefront & Shopping
+
+- [Home](https://barelyjunk.tech/): Brand overview, hero showcase, and major snack categories
+- [Shop All Snacks](https://barelyjunk.tech/shop): Full browsable snack catalog filtered by category and pack size
+- [Help & Support](https://barelyjunk.tech/support): Shipping, ingredients, allergen FAQs, and customer care
+
+## Snack Categories
+
+- [Makhana](https://barelyjunk.tech/shop?category=Makhana): Roasted fox nuts (lotus seeds) in herb and masala seasonings
+- [Chips](https://barelyjunk.tech/shop?category=Chips): Kettle-cooked potato chips in cold-pressed oil with pink salt
+- [Nuts](https://barelyjunk.tech/shop?category=Nuts): Roasted almonds, cashews, and clean trail blends
+- [Wafers](https://barelyjunk.tech/shop?category=Wafers): Crisp layered and rolled wafers with clean-label fillings
+- [Cookies](https://barelyjunk.tech/shop?category=Cookies): Small-batch oatmeal and choco-chip cookies with zero maida
+- [Namkeen](https://barelyjunk.tech/shop?category=Namkeen): Roasted chickpea sev, peanuts, and lentil chaat mixtures
+- [Healthy Snacks](https://barelyjunk.tech/shop?category=Healthy%20Snacks): Everyday guilt-free roasted Indian snacks
+
+## Products
+
+- [Makhana Chips (Sour Cream & Onion)](https://barelyjunk.tech/product/makhana-chips-sour-cream-onion) (Makhana · ₹59 – ₹185): Light, crunchy and full of flavour — our Makhana Chips are the perfect guilt-free snack!
+- [Makhana Chips (Tangy Masala)](https://barelyjunk.tech/product/makhana-chips-tangy-masala) (Makhana · ₹59 – ₹185): Zesty Indian spices tossed over crisp roasted fox nuts for bold crunch without the oil crash.
+- [Namkeen Mix (Chatpata Mix)](https://barelyjunk.tech/product/namkeen-chatpata-mix) (Namkeen · ₹45 – ₹149): Crunchy roasted chickpea sev, peanuts, and moong dal tossed in classic street-style chaat spices.
+- [Potato Chips (Classic Salted)](https://barelyjunk.tech/product/potato-chips-classic-salted) (Chips · ₹40 – ₹129): Thinly sliced farm-grown potatoes cooked in small batches with pure Himalayan pink salt.
+- [Peri Peri Makhana](https://barelyjunk.tech/product/peri-peri-makhana) (Healthy Snacks · ₹59 – ₹189): Fiery smoked paprika, bird’s eye chilli, and citrus zest roasted onto jumbo lotus seeds.
+- [Namkeen Mix (Masala Magic)](https://barelyjunk.tech/product/namkeen-masala-magic) (Healthy Snacks · ₹45 – ₹149): Wholesome roasted cashews, curry leaves, crisp sev, and spiced seeds for everyday snacking.
+
+## Policies & Trust
+
+- [Privacy Policy](https://barelyjunk.tech/privacy-policy): Data privacy and account practices
+- [Terms of Service](https://barelyjunk.tech/terms): Storefront terms and conditions
+- [Refund Policy](https://barelyjunk.tech/refund-policy): Returns, damaged-order replacements, and refunds
+- [Shipping Policy](https://barelyjunk.tech/shipping-policy): Dispatch timelines and delivery fees across India

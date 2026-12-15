@@ -82,7 +82,7 @@ export const ProductDetailsPage: React.FC = () => {
 
   if (catalogSyncedThisSession && !hasExactMatch) {
     return (
-      <div className="bg-[#F5F8EF] min-h-[calc(100vh-4rem)] flex flex-col justify-between">
+      <div className="bg-transparent min-h-[calc(100vh-4rem)] flex flex-col justify-between">
         <div className="max-w-xl mx-auto px-4 py-14 sm:py-16 w-full">
           <Card className="rounded-[24px] border-[#D8E3CA] p-8 sm:p-10 text-center space-y-4 shadow-xs">
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#101410] tracking-[-0.025em]">
@@ -121,7 +121,7 @@ export const ProductDetailsPage: React.FC = () => {
   };
 
   return (
-    <div className="bg-[#F5F8EF] min-h-[calc(100vh-4rem)] flex flex-col">
+    <div className="bg-transparent min-h-[calc(100vh-4rem)] flex flex-col">
       <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-2.5 pb-8 sm:pt-3.5 sm:pb-10">
         <OfflineCatalogBanner compact />
 

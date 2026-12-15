@@ -1,6 +1,7 @@
 import React, { Component, Suspense, useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { AmbientIngredientBackdrop } from './components/AmbientIngredientBackdrop';
 import { CartDrawer } from './components/CartDrawer';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AnimatedBrandCrest } from './components/MotionPrimitives';
@@ -133,6 +134,52 @@ const AppShell: React.FC = () => {
   const { currentPage, toastMessage, isAuthenticated, user } = useStore();
 
   useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      return Boolean(
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      );
+    };
+
+    const preventNonEditableAction = (e: Event) => {
+      if (
+        isEditableTarget(e.target) ||
+        isEditableTarget(document.activeElement)
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+
+    const preventShortcutCopy = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'a' && key !== 'c' && key !== 'x') return;
+      if (
+        isEditableTarget(e.target) ||
+        isEditableTarget(document.activeElement)
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+
+    document.addEventListener('copy', preventNonEditableAction);
+    document.addEventListener('cut', preventNonEditableAction);
+    document.addEventListener('selectstart', preventNonEditableAction);
+    document.addEventListener('dragstart', preventNonEditableAction);
+    document.addEventListener('keydown', preventShortcutCopy);
+
+    return () => {
+      document.removeEventListener('copy', preventNonEditableAction);
+      document.removeEventListener('cut', preventNonEditableAction);
+      document.removeEventListener('selectstart', preventNonEditableAction);
+      document.removeEventListener('dragstart', preventNonEditableAction);
+      document.removeEventListener('keydown', preventShortcutCopy);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isAuthenticated || user.role !== 'admin') return;
     const timer = window.setTimeout(() => {
       void loadAdminPage().catch(() => {});
@@ -232,9 +279,10 @@ const AppShell: React.FC = () => {
 
   return (
     <div className="relative min-h-screen flex flex-col bg-[#F5F8EF] text-[#101410]">
+      <AmbientIngredientBackdrop />
       <SeoHead />
       <Navbar />
-      <main className="flex-1 min-w-0 w-full pb-[calc(58px+env(safe-area-inset-bottom))] md:pb-0">
+      <main className="relative z-10 flex-1 min-w-0 w-full pb-[calc(58px+env(safe-area-inset-bottom))] md:pb-0">
         <Suspense fallback={<PageFallback />}>
           <motion.div
             key={currentPage}

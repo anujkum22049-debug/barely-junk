@@ -16,6 +16,7 @@ import { useStore } from '../context/StoreContext';
 import { BRAND_IMAGES } from '../data/products';
 import { PageRoute } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
+import { InteractiveBunnyLogo } from './InteractiveBunnyLogo';
 import { BlurText } from './reactbits/BlurText';
 
 const ACCOUNT_ROUTES: PageRoute[] = [
@@ -241,11 +242,101 @@ export const Navbar: React.FC = () => {
     </AnimatePresence>
   );
 
-  // Minimal landing-page top bar: only Install App pill in top-right corner, scrolling with the page
+  const rightActions = (
+    <div className="flex items-center gap-3 sm:gap-5 shrink-0">
+      <PWAInstallButton />
+      {isAuthenticated ? (
+        <div className="relative" ref={accountDropdownRef}>
+          <button
+            type="button"
+            onClick={() => setAccountDropdownOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={accountDropdownOpen}
+            aria-label="Account menu"
+            className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+              accountDropdownOpen || isAccountActive
+                ? 'font-bold text-[#08482D]'
+                : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+            }`}
+          >
+            <User className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Account</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                accountDropdownOpen ? 'rotate-180' : ''
+              }`}
+            />
+            {isAccountActive && (
+              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+            )}
+          </button>
+
+          {accountDropdownMenu}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => handleNavClick('auth')}
+          aria-label="Sign in"
+          className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+            currentPage === 'auth'
+              ? 'font-bold text-[#08482D]'
+              : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+          }`}
+        >
+          <User className="w-4 h-4 shrink-0" />
+          <span className="hidden sm:inline">Sign In</span>
+          {currentPage === 'auth' && (
+            <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+          )}
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={openCartDrawer}
+        aria-label={`Shopping cart with ${itemCount} items`}
+        className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+          currentPage === 'cart' || currentPage === 'checkout'
+            ? 'font-bold text-[#08482D]'
+            : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+        }`}
+      >
+        <ShoppingCart className="w-4 h-4 shrink-0" />
+        <span className="hidden sm:inline">Cart</span>
+        <AnimatePresence mode="popLayout" initial={false}>
+          {itemCount > 0 && (
+            <motion.span
+              key={itemCount}
+              initial={{ scale: 0.7, opacity: 0.6 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={SPRING_TACTILE}
+              className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#08482D] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none"
+            >
+              {itemCount}
+            </motion.span>
+          )}
+        </AnimatePresence>
+        {(currentPage === 'cart' || currentPage === 'checkout') && (
+          <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+        )}
+      </button>
+    </div>
+  );
+
+  // Landing-page top header line: interactive bunny logo in top-left corner matched horizontally with Install App, Sign In / Account, and Cart
   if (isHomeActive) {
     return (
-      <header className="absolute top-3.5 right-4 sm:top-5 sm:right-6 lg:right-8 z-30 flex items-center pointer-events-auto">
-        <PWAInstallButton variant="landing" />
+      <header className="absolute top-3.5 sm:top-5 inset-x-0 px-4 sm:px-6 lg:px-8 z-30 flex items-center justify-between pointer-events-none">
+        <div className="pointer-events-auto flex items-center">
+          <InteractiveBunnyLogo
+            onClick={() => handleNavClick('shop')}
+            className="w-11 h-11 sm:w-12 sm:h-12 md:w-14 md:h-14"
+          />
+        </div>
+        <div className="pointer-events-auto flex items-center">
+          {rightActions}
+        </div>
       </header>
     );
   }
@@ -258,7 +349,7 @@ export const Navbar: React.FC = () => {
         isHeaderShown ? 'translate-y-0' : '-translate-y-full pointer-events-none'
       }`}
     >
-      <header className="md:border-b md:border-[#DCE6CF] bg-[#F5F8EF]">
+      <header className="md:border-b md:border-[#DCE6CF] bg-[#F5F8EF]/88 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 lg:gap-4">
           {/* Left: Circular Crest protruding ~10% left of category margin + ~15% wider Barely Junk wordmark */}
           <div className="flex items-center shrink-0 md:-ml-2 lg:-ml-5 xl:-ml-5 min-[1360px]:-ml-11 min-[1420px]:-ml-14">
@@ -436,7 +527,7 @@ export const Navbar: React.FC = () => {
       </header>
 
       {/* Mobile Search Bar (Inline quick search slides with header cleanly) */}
-      <div className="md:hidden border-b border-[#DCE6CF] bg-[#F5F8EF] px-4 pb-2.5 pt-0.5">
+      <div className="md:hidden border-b border-[#DCE6CF] bg-[#F5F8EF]/88 backdrop-blur-md px-4 pb-2.5 pt-0.5">
         <form
           onSubmit={handleSearchSubmit}
           onFocus={() => setSearchFocused(true)}

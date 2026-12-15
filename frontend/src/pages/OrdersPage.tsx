@@ -192,7 +192,7 @@ export const OrdersPage: React.FC = () => {
   }, [orders, activeTab]);
 
   return (
-    <div className="bg-[#FBF9F4] min-h-[calc(100vh-4rem)]">
+    <div className="bg-transparent min-h-[calc(100vh-4rem)]">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-10">
         {/* Page Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 mb-5">

@@ -55,6 +55,24 @@ function upsertCanonicalLink(href: string): void {
   link.setAttribute('href', href);
 }
 
+function upsertAlternateLlmsLink(href: string, title: string): void {
+  if (typeof document === 'undefined') return;
+  const selector = 'link[rel="alternate"][type="text/markdown"]';
+  const matches = Array.from(document.head.querySelectorAll<HTMLLinkElement>(selector));
+  let link = matches[0] ?? null;
+  for (let i = 1; i < matches.length; i += 1) {
+    matches[i].remove();
+  }
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', 'alternate');
+    link.setAttribute('type', 'text/markdown');
+    document.head.appendChild(link);
+  }
+  link.setAttribute('title', title);
+  link.setAttribute('href', href);
+}
+
 function syncJsonLdScript(schemas: Record<string, unknown>[]): void {
   if (typeof document === 'undefined') return;
   const scriptId = 'barely-junk-jsonld';
@@ -153,17 +171,21 @@ export const SeoHead: React.FC = () => {
     upsertCanonicalLink(descriptor.canonicalUrl);
 
     const storeName = storeSettings.storeName || 'Barely Junk';
+    upsertAlternateLlmsLink(`${origin}/llms.txt`, `${storeName} LLMs Guide`);
     upsertMetaTag('property', 'og:site_name', storeName);
+    upsertMetaTag('property', 'og:locale', 'en_IN');
     upsertMetaTag('property', 'og:type', descriptor.ogType);
     upsertMetaTag('property', 'og:title', descriptor.title);
     upsertMetaTag('property', 'og:description', descriptor.description);
     upsertMetaTag('property', 'og:url', descriptor.canonicalUrl);
     upsertMetaTag('property', 'og:image', descriptor.ogImageUrl);
+    upsertMetaTag('property', 'og:image:alt', descriptor.title);
 
     upsertMetaTag('name', 'twitter:card', 'summary_large_image');
     upsertMetaTag('name', 'twitter:title', descriptor.title);
     upsertMetaTag('name', 'twitter:description', descriptor.description);
     upsertMetaTag('name', 'twitter:image', descriptor.ogImageUrl);
+    upsertMetaTag('name', 'twitter:image:alt', descriptor.title);
 
     const googleSiteVerification = (
       import.meta.env.VITE_GOOGLE_SITE_VERIFICATION as string | undefined
@@ -172,6 +194,15 @@ export const SeoHead: React.FC = () => {
       upsertMetaTag('name', 'google-site-verification', googleSiteVerification);
     } else {
       removeMetaTag('name', 'google-site-verification');
+    }
+
+    const bingSiteVerification = (
+      import.meta.env.VITE_BING_SITE_VERIFICATION as string | undefined
+    )?.trim();
+    if (bingSiteVerification) {
+      upsertMetaTag('name', 'msvalidate.01', bingSiteVerification);
+    } else {
+      removeMetaTag('name', 'msvalidate.01');
     }
 
     syncJsonLdScript(descriptor.jsonLd);

@@ -16,6 +16,8 @@ const ORIGINAL_ENV = {
   APP_URL: process.env.APP_URL,
   MONGODB_URI: process.env.MONGODB_URI,
   VITE_GOOGLE_SITE_VERIFICATION: process.env.VITE_GOOGLE_SITE_VERIFICATION,
+  VITE_BING_SITE_VERIFICATION: process.env.VITE_BING_SITE_VERIFICATION,
+  INDEXNOW_KEY: process.env.INDEXNOW_KEY,
 };
 
 afterEach(() => {
@@ -226,6 +228,55 @@ describe('Server-side HTML SEO metadata injection', () => {
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/assets/non-existent-bundle.js`);
       assert.equal(res.status, 404);
+    });
+  });
+
+  it('serves Google & Bing verification meta tags, llms.txt, llms-full.txt, IndexNow key, and enriched sitemap/robots', async () => {
+    delete process.env.MONGODB_URI;
+    process.env.APP_URL = 'https://barelyjunk.in';
+    process.env.VITE_GOOGLE_SITE_VERIFICATION = 'gsc-verify-token-123';
+    process.env.VITE_BING_SITE_VERIFICATION = 'bing-verify-token-456';
+    process.env.INDEXNOW_KEY = 'barelyjunkindexnowkey99';
+
+    await withServer(async (baseUrl) => {
+      const homeRes = await fetch(`${baseUrl}/`);
+      assert.equal(homeRes.status, 200);
+      const html = await homeRes.text();
+      assert.match(html, /<meta name="google-site-verification" content="gsc-verify-token-123" \/>/);
+      assert.match(html, /<meta name="msvalidate\.01" content="bing-verify-token-456" \/>/);
+      assert.match(html, /<meta property="og:locale" content="en_IN" \/>/);
+      assert.match(html, /<meta property="og:image:alt"/);
+      assert.match(html, /<link rel="alternate" type="text\/markdown" title="Barely Junk LLMs Guide" href="https:\/\/barelyjunk\.in\/llms\.txt" \/>/);
+
+      const llmsRes = await fetch(`${baseUrl}/llms.txt`);
+      assert.equal(llmsRes.status, 200);
+      const llmsText = await llmsRes.text();
+      assert.match(llmsText, /^# Barely Junk/m);
+      assert.match(llmsText, /https:\/\/barelyjunk\.in\/llms-full\.txt/);
+      assert.match(llmsText, /Makhana/);
+
+      const llmsFullRes = await fetch(`${baseUrl}/llms-full.txt`);
+      assert.equal(llmsFullRes.status, 200);
+      const llmsFullText = await llmsFullRes.text();
+      assert.match(llmsFullText, /Full Product Catalog/);
+      assert.match(llmsFullText, /Ingredients:/);
+
+      const indexNowRes = await fetch(`${baseUrl}/barelyjunkindexnowkey99.txt`);
+      assert.equal(indexNowRes.status, 200);
+      assert.equal(await indexNowRes.text(), 'barelyjunkindexnowkey99');
+
+      const robotsRes = await fetch(`${baseUrl}/robots.txt`);
+      assert.equal(robotsRes.status, 200);
+      const robotsTxt = await robotsRes.text();
+      assert.match(robotsTxt, /User-agent: OAI-SearchBot/);
+      assert.match(robotsTxt, /User-agent: Google-Extended/);
+      assert.match(robotsTxt, /User-agent: Bingbot/);
+
+      const sitemapRes = await fetch(`${baseUrl}/sitemap.xml`);
+      assert.equal(sitemapRes.status, 200);
+      const sitemapXml = await sitemapRes.text();
+      assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Wafers/);
+      assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Cookies/);
     });
   });
 });

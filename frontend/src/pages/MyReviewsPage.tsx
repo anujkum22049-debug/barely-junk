@@ -108,7 +108,7 @@ export const MyReviewsPage: React.FC = () => {
   );
 
   return (
-    <div className="bg-[#FBF9F4] min-h-[calc(100vh-4rem)]">
+    <div className="bg-transparent min-h-[calc(100vh-4rem)]">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-10 space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>

@@ -1,5 +1,7 @@
 import heroBannerImg from '../assets/images/hero_banner.webp';
 import logoImg from '../assets/images/barely_junk_logo.webp';
+import bunnyMaskImg from '../assets/images/barely_junk_bunny_mask.webp';
+import wordmarkMaskImg from '../assets/images/barely_junk_wordmark_mask.webp';
 import canisterMakhanaImg from '../assets/images/bj_canister_makhana_1797265327647.jpg';
 import canisterChipsImg from '../assets/images/bj_canister_chips_1797265327111.jpg';
 import canisterCookiesImg from '../assets/images/bj_canister_cookies_1797265326502.jpg';
@@ -18,6 +20,8 @@ import { Product } from '../types';
 export const BRAND_IMAGES = {
   heroBanner: heroBannerImg,
   logo: logoImg,
+  bunnyMask: bunnyMaskImg,
+  wordmarkMask: wordmarkMaskImg,
   makhanaBowl: makhanaBowlImg,
 };
 

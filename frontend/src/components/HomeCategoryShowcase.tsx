@@ -1,0 +1,171 @@
+import React, { useState } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { HERO_CANISTER_IMAGES } from '../data/products';
+import { EASE_OUT_EXPO } from './MotionPrimitives';
+import { BlurText } from './reactbits/BlurText';
+import { Card } from './ui/card';
+
+export interface HomeCategoryItem {
+  id: string;
+  name: string;
+  tagline: string;
+  image: string;
+}
+
+export const HOME_CATEGORIES: HomeCategoryItem[] = [
+  {
+    id: 'makhana',
+    name: 'Makhana',
+    tagline: 'Air-popped & slow-roasted jumbo fox nuts',
+    image: HERO_CANISTER_IMAGES.makhana,
+  },
+  {
+    id: 'chips',
+    name: 'Chips',
+    tagline: 'Small-batch kettle crunch, never deep-fried',
+    image: HERO_CANISTER_IMAGES.chips,
+  },
+  {
+    id: 'nuts',
+    name: 'Nuts',
+    tagline: 'Whole roasted cashews & California almonds',
+    image: HERO_CANISTER_IMAGES.nuts,
+  },
+  {
+    id: 'wafers',
+    name: 'Wafers',
+    tagline: 'Light layered rolls crafted without palm oil',
+    image: HERO_CANISTER_IMAGES.wafers,
+  },
+  {
+    id: 'cookies',
+    name: 'Cookies',
+    tagline: 'Wholesome baked whole-grain oatmeal bites',
+    image: HERO_CANISTER_IMAGES.cookies,
+  },
+  {
+    id: 'chocolate',
+    name: 'Chocolate',
+    tagline: 'Rich small-batch dark cacao squares',
+    image: HERO_CANISTER_IMAGES.chocolate,
+  },
+];
+
+interface HomeCategoryShowcaseProps {
+  onSelectCategory: () => void;
+}
+
+const CategoryImage: React.FC<{ item: HomeCategoryItem }> = ({ item }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (failed || !item.image) {
+    return (
+      <div className="w-full h-full bg-gradient-to-br from-[#DAE7C7] to-[#BBD0A1] flex items-center justify-center p-4 text-center">
+        <span className="font-display text-base font-bold text-[#08482D]">
+          {item.name}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={item.image}
+      alt={`Barely Junk ${item.name} category canister`}
+      width={540}
+      height={723}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="w-full h-full object-cover object-center transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]"
+    />
+  );
+};
+
+export const HomeCategoryShowcase: React.FC<HomeCategoryShowcaseProps> = ({
+  onSelectCategory,
+}) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
+  return (
+    <section
+      aria-labelledby="home-categories-heading"
+      className="bg-transparent border-t border-[#DCE6CF]/80 pt-10 pb-14 sm:pt-14 sm:pb-20"
+    >
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Clean Editorial Header with Unboxed Metadata */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-7 sm:mb-9">
+          <div>
+            <h2
+              id="home-categories-heading"
+              className="font-display font-extrabold text-[#101410] tracking-[-0.03em] text-[clamp(1.65rem,4vw,2.35rem)] leading-[1.08] text-balance"
+            >
+              <BlurText text="What We Sell" baseDelay={0} delayStep={0.05} />
+            </h2>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13.5px] sm:text-[14.5px] text-[#5E5E61]">
+              <span>Clean ingredients</span>
+              <span aria-hidden="true">·</span>
+              <span>Zero maida</span>
+              <span aria-hidden="true">·</span>
+              <span>Zero palm oil</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onSelectCategory}
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 text-sm font-display font-semibold text-[#08482D] hover:text-[#063822] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 py-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] rounded-md"
+          >
+            <span>Explore All Categories</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Uniform 3-Column Desktop / 2-Column Mobile Major Category Grid (Browse Only, No Add-to-Cart) */}
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4 sm:gap-6 lg:gap-7">
+          {HOME_CATEGORIES.map((category, index) => (
+            <motion.button
+              key={category.id}
+              type="button"
+              onClick={onSelectCategory}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.12 }}
+              transition={{
+                duration: 0.35,
+                delay: Math.min(index * 0.04, 0.2),
+                ease: EASE_OUT_EXPO,
+              }}
+              aria-label={`Browse ${category.name} on Categories page`}
+              className="group text-left h-full rounded-[20px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D]"
+            >
+              <Card className="h-full flex flex-col overflow-hidden rounded-[20px] border-[#D6E1C8] bg-white transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-1 group-hover:border-[#08482D]/40 group-hover:shadow-[0_18px_36px_-22px_rgba(8,72,45,0.28)]">
+                <div className="relative aspect-[4/3] w-full bg-[#E4ECDA] overflow-hidden">
+                  <CategoryImage item={category} />
+                </div>
+
+                <div className="p-3.5 sm:p-5 flex-1 flex flex-col justify-between gap-3">
+                  <div>
+                    <h3 className="font-display font-bold text-[16px] sm:text-[18px] text-[#101410] tracking-tight leading-snug">
+                      {category.name}
+                    </h3>
+                    <p className="mt-1 text-[12px] sm:text-[13.5px] text-[#5E5E61] leading-snug line-clamp-2">
+                      {category.tagline}
+                    </p>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[#E6EEDF] flex items-center justify-between text-[12px] sm:text-[13px] font-display font-semibold text-[#08482D]">
+                    <span>View category</span>
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1 shrink-0" />
+                  </div>
+                </div>
+              </Card>
+            </motion.button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+};

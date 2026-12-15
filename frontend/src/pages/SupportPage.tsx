@@ -36,7 +36,7 @@ export const SupportPage: React.FC = () => {
   ];
 
   return (
-    <div className="bg-[#FBF9F4] flex flex-col min-h-[calc(100vh-4rem)]">
+    <div className="bg-transparent flex flex-col min-h-[calc(100vh-4rem)]">
       <div className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-10">
         <div className="mb-7">
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">

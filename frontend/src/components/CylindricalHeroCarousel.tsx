@@ -88,8 +88,8 @@ function computeMetrics(widthPx: number, heightPx: number): StageMetrics {
     const u = Math.max(0.46, Math.min(widthPx / 640, heightPx / 1020));
     const cardW = 164;
     const cardH = 220;
-    const baseTopPx = 54 * u;
-    const bandH = Math.round((54 + cardH + 10) * u);
+    const baseTopPx = 64 * u;
+    const bandH = Math.round((64 + cardH + 10) * u);
     return {
       stageWidth: widthPx,
       u,
@@ -101,17 +101,17 @@ function computeMetrics(widthPx: number, heightPx: number): StageMetrics {
       bandH,
       baseTopPx,
       autoSpeed: 40,
-      maxRotateY: 23,
-      scaleBoost: 0.16,
-      arcLiftU: 23,
+      maxRotateY: 26,
+      scaleBoost: 0.19,
+      arcLiftU: 33,
     };
   }
 
   const u = Math.max(0.68, Math.min(widthPx / 1440, heightPx / 880, 1.08));
   const cardW = 176;
   const cardH = 242;
-  const baseTopPx = 54 * u;
-  const bandH = Math.round((54 + cardH + 10) * u);
+  const baseTopPx = 74 * u;
+  const bandH = Math.round((74 + cardH + 10) * u);
   return {
     stageWidth: widthPx,
     u,
@@ -123,9 +123,9 @@ function computeMetrics(widthPx: number, heightPx: number): StageMetrics {
     bandH,
     baseTopPx,
     autoSpeed: 48,
-    maxRotateY: 25,
-    scaleBoost: 0.18,
-    arcLiftU: 28,
+    maxRotateY: 29,
+    scaleBoost: 0.21,
+    arcLiftU: 44,
   };
 }
 
@@ -503,10 +503,6 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       style={{
         height: `${bandHeightPx}px`,
         touchAction: 'pan-y',
-        maskImage:
-          'linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.35) 3%, rgba(0, 0, 0, 0.88) 7%, #000 11%, #000 89%, rgba(0, 0, 0, 0.88) 93%, rgba(0, 0, 0, 0.35) 97%, transparent 100%)',
-        WebkitMaskImage:
-          'linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.35) 3%, rgba(0, 0, 0, 0.88) 7%, #000 11%, #000 89%, rgba(0, 0, 0, 0.88) 93%, rgba(0, 0, 0, 0.35) 97%, transparent 100%)',
       }}
       className="isolate relative z-0 w-full overflow-hidden select-none"
       aria-label="Barely Junk cylindrical snack canister showcase carousel"
@@ -525,7 +521,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
               onSelectCard(card);
             }
           }}
-          aria-label={`Shop ${card.category} — ${card.flavor}`}
+          aria-label={`Shop ${card.category} snacks`}
           className="group absolute top-0 left-0 rounded-[16px] bg-[#E4ECDA] overflow-hidden backface-hidden shadow-[0_14px_30px_-18px_rgba(8,72,45,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] will-change-transform text-left"
         >
           <CanisterCardImage card={card} priorityHigh={index < 6} />
@@ -533,18 +529,13 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
           {/* Sleek contrast scrim preserving canister artwork */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[34%] bg-gradient-to-t from-[#062C1C]/86 via-[#08482D]/34 to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-[#062C1C]/86 via-[#08482D]/34 to-transparent"
           />
 
-          <div className="pointer-events-none absolute inset-x-2.5 sm:inset-x-3 bottom-2.5 flex items-end justify-between gap-1.5">
-            <div className="min-w-0">
-              <p className="text-[10px] sm:text-[10.5px] font-medium text-[#DAE7C7] leading-tight truncate">
-                {card.category}
-              </p>
-              <p className="font-display text-[11.5px] sm:text-[12.5px] font-semibold text-white leading-tight truncate">
-                {card.flavor}
-              </p>
-            </div>
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-center justify-between gap-2">
+            <p className="font-display text-[13px] sm:text-[14px] font-bold tracking-tight text-white leading-tight truncate">
+              {card.category}
+            </p>
             <span
               aria-hidden="true"
               className="w-6 h-6 rounded-full bg-white/22 backdrop-blur-md border border-white/35 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
@@ -554,6 +545,16 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
           </div>
         </button>
       ))}
+
+      {/* Opaque cream-to-transparent edge curtains so outer canisters stay 100% opaque without background doodles bleeding through */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 left-0 z-50 w-[10%] sm:w-[13%] bg-gradient-to-r from-[#F5F8EF] via-[#F5F8EF]/82 to-transparent"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 z-50 w-[10%] sm:w-[13%] bg-gradient-to-l from-[#F5F8EF] via-[#F5F8EF]/82 to-transparent"
+      />
     </div>
   );
 };

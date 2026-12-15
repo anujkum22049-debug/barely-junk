@@ -229,7 +229,7 @@ export const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex items-center bg-gradient-to-br from-[#dce6d5] via-[#ebf0e3] to-[#f7f4ec] py-8 sm:py-12">
+    <div className="min-h-[calc(100vh-4rem)] flex items-center bg-gradient-to-br from-[#dce6d5]/70 via-[#ebf0e3]/60 to-[#f7f4ec]/65 py-8 sm:py-12">
       <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-12 items-center">
           {/* Left Animated Brand Column */}

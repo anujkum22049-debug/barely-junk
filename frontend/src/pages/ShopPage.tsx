@@ -135,7 +135,7 @@ export const ShopPage: React.FC = () => {
     selectedPackSizes.length === 1 ? selectedPackSizes[0] : undefined;
 
   return (
-    <div className="bg-[#F5F8EF] flex flex-col min-h-[calc(100vh-4rem)] min-w-0 w-full overflow-x-clip">
+    <div className="bg-transparent flex flex-col min-h-[calc(100vh-4rem)] min-w-0 w-full overflow-x-clip">
       <div className="flex-1 min-w-0 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 pb-10 sm:pt-4 sm:pb-12">
         <OfflineCatalogBanner />
 

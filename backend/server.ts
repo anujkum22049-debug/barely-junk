@@ -5,7 +5,10 @@ import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
-import { SEO_STATIC_PRODUCTS } from '../shared/seoCatalog.ts';
+import {
+  SEO_STATIC_PRODUCTS,
+  toStaticSeoProducts,
+} from '../shared/seoCatalog.ts';
 import {
   checkDatabaseHealth,
   closeDatabasePool,
@@ -25,6 +28,10 @@ import {
 } from './src/services/config.ts';
 import { createDbRateLimitMiddleware } from './src/services/dbRateLimitAndLocks.ts';
 import {
+  buildLlmsFullTxt,
+  buildLlmsTxt,
+} from './src/services/llmsContent.ts';
+import {
   logError,
   logInfo,
   logSecurityEvent,
@@ -39,6 +46,11 @@ import {
   resolvePublicOrigin,
   resolveServerRouteSeo,
 } from './src/services/seoHtml.ts';
+import { serializeProduct } from './src/services/serializers.ts';
+import {
+  DEFAULT_STORE_SETTINGS,
+  getActiveStoreSettings,
+} from './src/services/storeSettings.ts';
 import adminRoutes from './src/routes/adminRoutes.ts';
 import authRoutes from './src/routes/authRoutes.ts';
 import orderRoutes, {
@@ -375,7 +387,7 @@ export function createApp(options: CreateAppOptions = {}) {
     });
   });
 
-  // Dynamic Search Engine Crawling Endpoints (override static fallback with live domain & DB products)
+  // Dynamic Search Engine & AI Discovery Endpoints (override static fallback with live domain & DB products)
   app.get('/robots.txt', (req, res) => {
     const baseUrl = resolvePublicOrigin(req);
     const lines = [
@@ -384,6 +396,8 @@ export function createApp(options: CreateAppOptions = {}) {
       'Allow: /shop',
       'Allow: /product/',
       'Allow: /support',
+      'Allow: /llms.txt',
+      'Allow: /llms-full.txt',
       'Disallow: /cart',
       'Disallow: /auth',
       'Disallow: /checkout',
@@ -395,6 +409,27 @@ export function createApp(options: CreateAppOptions = {}) {
       'Disallow: /account',
       'Disallow: /admin',
       'Disallow: /api/',
+      '',
+      'User-agent: Googlebot',
+      'Allow: /',
+      '',
+      'User-agent: Bingbot',
+      'Allow: /',
+      '',
+      'User-agent: OAI-SearchBot',
+      'Allow: /',
+      '',
+      'User-agent: GPTBot',
+      'Allow: /',
+      '',
+      'User-agent: Google-Extended',
+      'Allow: /',
+      '',
+      'User-agent: ClaudeBot',
+      'Allow: /',
+      '',
+      'User-agent: PerplexityBot',
+      'Allow: /',
       '',
       `Sitemap: ${baseUrl}/sitemap.xml`,
     ];
@@ -418,6 +453,10 @@ export function createApp(options: CreateAppOptions = {}) {
     addEntry('/terms', 'monthly', '0.5');
     addEntry('/refund-policy', 'monthly', '0.5');
     addEntry('/shipping-policy', 'monthly', '0.5');
+
+    for (const coreCategory of ['Makhana', 'Chips', 'Nuts', 'Wafers', 'Cookies', 'Chocolate', 'Namkeen']) {
+      addEntry(`/shop?category=${encodeURIComponent(coreCategory)}`, 'weekly', '0.8');
+    }
 
     let catalogItems: Array<{ slug: string; category: string; updatedAt?: string }> =
       SEO_STATIC_PRODUCTS.map((p) => ({ slug: p.slug, category: p.category }));
@@ -466,6 +505,68 @@ export function createApp(options: CreateAppOptions = {}) {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlBlocks}\n</urlset>\n`;
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.send(xml);
+  });
+
+  const loadLiveLlmsData = async () => {
+    let settings = DEFAULT_STORE_SETTINGS;
+    let products = toStaticSeoProducts();
+
+    if (isDatabaseConfigured()) {
+      try {
+        const [settingsRecord, cols] = await Promise.all([
+          getActiveStoreSettings(),
+          getCols(),
+        ]);
+        settings = settingsRecord.settings;
+        const dbRows = await cols.products
+          .find({ isActive: true }, { projection: { _id: 0 } })
+          .toArray();
+        if (dbRows.length > 0) {
+          const allVariants = await cols.productVariants
+            .find({}, { projection: { _id: 0 } })
+            .toArray();
+          const variantsByProduct = new Map<string, typeof allVariants>();
+          for (const v of allVariants) {
+            const list = variantsByProduct.get(v.productId) ?? [];
+            list.push(v);
+            variantsByProduct.set(v.productId, list);
+          }
+          products = dbRows.map((row) =>
+            serializeProduct(row, variantsByProduct.get(row.id) ?? [])
+          );
+        }
+      } catch (err) {
+        logWarn('llms.catalog_fallback', {
+          message: err instanceof Error ? err.message : 'Unable to query catalog for llms.txt',
+        });
+      }
+    }
+
+    return { settings, products };
+  };
+
+  app.get('/llms.txt', async (req, res) => {
+    const baseUrl = resolvePublicOrigin(req);
+    const { settings, products } = await loadLiveLlmsData();
+    const markdown = buildLlmsTxt({ baseUrl, settings, products });
+    res.type('text/plain; charset=utf-8').send(markdown);
+  });
+
+  app.get('/llms-full.txt', async (req, res) => {
+    const baseUrl = resolvePublicOrigin(req);
+    const { settings, products } = await loadLiveLlmsData();
+    const markdown = buildLlmsFullTxt({ baseUrl, settings, products });
+    res.type('text/plain; charset=utf-8').send(markdown);
+  });
+
+  // Optional Bing / IndexNow key verification endpoint (/<INDEXNOW_KEY>.txt)
+  app.get(/^\/([a-zA-Z0-9-]{8,128})\.txt$/, (req, res, next) => {
+    const indexNowKey = (process.env.INDEXNOW_KEY || '').trim();
+    if (indexNowKey && req.params[0] === indexNowKey) {
+      res.type('text/plain; charset=utf-8').send(indexNowKey);
+      return;
+    }
+    next();
   });
 
   // Strict origin/CORS enforcement and noindex/no-store headers for browser/crawler API calls

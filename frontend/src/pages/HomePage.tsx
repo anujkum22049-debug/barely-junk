@@ -1,122 +1,117 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { ArrowRight } from 'lucide-react';
-import {
-  motion,
-  useMotionValue,
-  useReducedMotion,
-  useSpring,
-  useTransform,
-  type MotionValue,
-} from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { CylindricalHeroCarousel } from '../components/CylindricalHeroCarousel';
 import { Footer } from '../components/Footer';
+import { HomeCategoryShowcase } from '../components/HomeCategoryShowcase';
 import { EASE_OUT_EXPO } from '../components/MotionPrimitives';
 import { OfflineCatalogBanner } from '../components/OfflineIndicator';
-import { BlurText } from '../components/reactbits/BlurText';
-import { GlareHover } from '../components/reactbits/GlareHover';
 import { Magnet } from '../components/reactbits/Magnet';
 import { Button } from '../components/ui/button';
 import { useStore } from '../context/StoreContext';
 import { BRAND_IMAGES } from '../data/products';
 
-interface BarelyJunk3DLogoProps {
-  tiltX: MotionValue<number>;
-  tiltY: MotionValue<number>;
+interface InteractiveWordmarkProps {
   prefersReducedMotion: boolean;
-  onClick: () => void;
-  sizeClassName?: string;
 }
 
-const BarelyJunk3DLogo: React.FC<BarelyJunk3DLogoProps> = ({
-  tiltX,
-  tiltY,
+const InteractiveBrushWordmark: React.FC<InteractiveWordmarkProps> = ({
   prefersReducedMotion,
-  onClick,
-  sizeClassName = 'w-28 h-28 lg:w-32 lg:h-32 xl:w-36 xl:h-36',
 }) => {
-  const logoTiltX = useTransform(tiltX, (v) => v * 2.4);
-  const logoTiltY = useTransform(tiltY, (v) => v * 2.6);
+  const orbRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number>(0);
+  const pointerPosRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 320,
+    y: 72,
+    active: false,
+  });
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  const syncOrb = useCallback((x: number, y: number, active: boolean) => {
+    pointerPosRef.current.x = x;
+    pointerPosRef.current.y = y;
+    pointerPosRef.current.active = active;
+
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      const orb = orbRef.current;
+      if (!orb) return;
+      orb.style.transform = `translate3d(${pointerPosRef.current.x}px, ${pointerPosRef.current.y}px, 0)`;
+      orb.style.opacity = pointerPosRef.current.active ? '1' : '0';
+    });
+  }, []);
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      syncOrb(e.clientX - rect.left, e.clientY - rect.top, true);
+    },
+    [syncOrb]
+  );
+
+  const handlePointerLeave = useCallback(() => {
+    syncOrb(pointerPosRef.current.x, pointerPosRef.current.y, false);
+  }, [syncOrb]);
+
+  const maskStyle: React.CSSProperties = {
+    WebkitMaskImage: `url(${BRAND_IMAGES.wordmarkMask})`,
+    maskImage: `url(${BRAND_IMAGES.wordmarkMask})`,
+    WebkitMaskRepeat: 'no-repeat',
+    maskRepeat: 'no-repeat',
+    WebkitMaskPosition: 'center',
+    maskPosition: 'center',
+    WebkitMaskSize: 'contain',
+    maskSize: 'contain',
+  };
 
   return (
-    <motion.button
-      type="button"
-      onClick={onClick}
-      aria-label="Explore Barely Junk snacks"
-      initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.86, y: 10 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      transition={{ duration: 0.6, ease: EASE_OUT_EXPO }}
-      whileHover={prefersReducedMotion ? undefined : { scale: 1.05 }}
-      whileTap={{ scale: 0.96 }}
-      className={`group relative cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#08482D] rounded-full ${sizeClassName}`}
-      style={{ perspective: 950 }}
-    >
-      <motion.div
-        className="relative w-full h-full"
-        style={{
-          transformStyle: 'preserve-3d',
-          rotateX: prefersReducedMotion ? 0 : logoTiltX,
-          rotateY: prefersReducedMotion ? 0 : logoTiltY,
-        }}
+    <div className="relative z-10 w-full flex justify-center">
+      <motion.h1
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
+        className="relative m-0 flex justify-center"
       >
-        {/* Soft ambient shadow on studio floor */}
-        <motion.div
+        <span className="sr-only">Barely Junk</span>
+
+        {/* Gentle Inverted-U Higher Jump dry-brush wordmark with single static GPU mask & zero-lag pointer spotlight orb */}
+        <div
+          onPointerEnter={handlePointerMove}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          className="relative w-[min(92vw,362px)] sm:w-[535px] lg:w-[638px] xl:w-[684px] aspect-[1108/231] select-none cursor-default overflow-hidden"
+          style={maskStyle}
           aria-hidden="true"
-          animate={
-            prefersReducedMotion
-              ? undefined
-              : { scale: [0.9, 1.04, 0.9], opacity: [0.16, 0.28, 0.16] }
-          }
-          transition={{ duration: 6.4, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute inset-x-3 -bottom-2.5 h-3.5 rounded-full bg-[#08482D]/30 blur-md pointer-events-none"
-        />
-
-        {/* Continuous subtle 3D gyroscopic tilt */}
-        <motion.div
-          animate={
-            prefersReducedMotion
-              ? undefined
-              : {
-                  rotateY: [-9, 9, -9],
-                  rotateX: [4.5, -4.5, 4.5],
-                  y: [-3.5, 3.5, -3.5],
-                }
-          }
-          transition={{ duration: 6.4, repeat: Infinity, ease: 'easeInOut' }}
-          className="relative w-full h-full"
-          style={{ transformStyle: 'preserve-3d' }}
         >
-          {/* Balanced extruded circular coin rims without harsh edge overhang */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 rounded-full bg-[#08482D]"
-            style={{ transform: 'translateZ(-6px)' }}
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 rounded-full bg-[#C7D8B2]"
-            style={{ transform: 'translateZ(-3px)' }}
-          />
+          {/* Base matte mineral-graphite dry-brush ink */}
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,#646964_0%,#4E534E_52%,#5E635E_100%)] pointer-events-none" />
 
-          {/* Pure white porcelain disc sized so the bunny artwork touches the circular line */}
-          <GlareHover className="relative w-full h-full rounded-full bg-white border-2 border-[#C7D8B2] shadow-[0_14px_28px_-14px_rgba(8,72,45,0.34)] flex items-center justify-center p-0 overflow-hidden">
-            <div
-              className="w-full h-full flex items-center justify-center"
-              style={{ transform: 'translateZ(8px)' }}
-            >
-              <img
-                src={BRAND_IMAGES.logo}
-                alt="Barely Junk 3D Emblem"
-                width={150}
-                height={150}
-                loading="eager"
-                decoding="async"
-                className="w-[92%] h-[92%] translate-y-[1%] object-contain mix-blend-multiply brightness-[1.04] contrast-[1.08] select-none pointer-events-none"
-              />
-            </div>
-          </GlareHover>
-        </motion.div>
-      </motion.div>
-    </motion.button>
+          {/* Subtle chalky matte top sheen inside dry-brush strokes */}
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_18%,rgba(255,255,255,0.22)_0%,transparent_72%)] pointer-events-none" />
+
+          {/* Soft feathered 4-color spotlight (+5% radius) illuminating only the exact pointed stroke */}
+          <div
+            ref={orbRef}
+            className="pointer-events-none absolute top-0 left-0 w-[68px] h-[68px] -ml-[34px] -mt-[34px] opacity-0 transition-opacity duration-150 will-change-transform blur-[3px]"
+            style={{
+              transform: 'translate3d(320px, 72px, 0)',
+              background:
+                'linear-gradient(135deg, #F59E0B 0%, #EA580C 30%, #22C55E 66%, #0D9488 100%)',
+              WebkitMaskImage:
+                'radial-gradient(circle closest-side, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.78) 38%, rgba(0,0,0,0.34) 68%, rgba(0,0,0,0.08) 86%, rgba(0,0,0,0) 100%)',
+              maskImage:
+                'radial-gradient(circle closest-side, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.78) 38%, rgba(0,0,0,0.34) 68%, rgba(0,0,0,0.08) 86%, rgba(0,0,0,0) 100%)',
+            }}
+          />
+        </div>
+      </motion.h1>
+    </div>
   );
 };
 
@@ -124,263 +119,232 @@ export const HomePage: React.FC = () => {
   const { navigate } = useStore();
   const prefersReducedMotion = Boolean(useReducedMotion());
 
-  const pointerNormX = useMotionValue(0);
-  const pointerNormY = useMotionValue(0);
-  const springX = useSpring(pointerNormX, { stiffness: 120, damping: 22 });
-  const springY = useSpring(pointerNormY, { stiffness: 120, damping: 22 });
-
-  const heroRotateY = useTransform(springX, [-1, 1], [-4, 4]);
-  const heroRotateX = useTransform(springY, [-1, 1], [3, -3]);
-
-  const handleHeroPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      if (prefersReducedMotion || e.pointerType === 'touch') return;
-      const rect = e.currentTarget.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-      pointerNormX.set(Math.max(-1, Math.min(1, nx)));
-      pointerNormY.set(Math.max(-1, Math.min(1, ny)));
-    },
-    [prefersReducedMotion, pointerNormX, pointerNormY]
-  );
-
-  const handleHeroPointerLeave = useCallback(() => {
-    pointerNormX.set(0);
-    pointerNormY.set(0);
-  }, [pointerNormX, pointerNormY]);
-
   const handleHeroCardSelect = useCallback(() => {
     navigate('shop', { category: 'All', search: '' });
   }, [navigate]);
 
   return (
-    <div className="bg-[#F5F8EF]">
-      <section
-        onPointerMove={handleHeroPointerMove}
-        onPointerLeave={handleHeroPointerLeave}
-        className="relative min-h-[calc(100dvh-58px)] md:min-h-dvh bg-[#F5F8EF] pt-12 sm:pt-12 lg:pt-6 pb-8 sm:pb-10 flex flex-col justify-center overflow-x-clip"
-      >
-      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8">
-        <OfflineCatalogBanner compact />
+    <div className="bg-transparent">
+      <section className="relative min-h-[calc(100dvh-58px)] md:min-h-dvh bg-transparent pt-[88px] sm:pt-[104px] lg:pt-[120px] xl:pt-[134px] pb-6 sm:pb-8 flex flex-col justify-start overflow-x-clip">
+        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8">
+          <OfflineCatalogBanner compact />
 
-        {/* Hero Header Stage: 3D Medallion Left + 3D BlurText Center + Handwritten Note Right */}
-        <div className="relative max-w-6xl mx-auto text-center">
-          {/* Generous, balanced 3D Logo Crest on Mobile */}
-          <div className="flex justify-center mb-3 md:hidden">
-            <BarelyJunk3DLogo
-              tiltX={heroRotateX}
-              tiltY={heroRotateY}
-              prefersReducedMotion={prefersReducedMotion}
-              onClick={() => navigate('shop', { category: 'All', search: '' })}
-              sizeClassName="w-[88px] h-[88px] sm:w-24 sm:h-24"
-            />
-          </div>
+          {/* Centered Hero Stack */}
+          <div className="relative max-w-4xl mx-auto text-center flex flex-col items-center">
+            {/* 1. Gentle Inverted-U Dry-Brush Display Wordmark */}
+            <InteractiveBrushWordmark prefersReducedMotion={prefersReducedMotion} />
 
-          {/* 3D Barely Junk Logo in Left Vacant Space (Tablet & Desktop) */}
-          <div className="hidden md:flex items-center justify-center absolute left-2 lg:left-6 xl:left-10 top-1 lg:top-2 z-10">
-            <BarelyJunk3DLogo
-              tiltX={heroRotateX}
-              tiltY={heroRotateY}
-              prefersReducedMotion={prefersReducedMotion}
-              onClick={() => navigate('shop', { category: 'All', search: '' })}
-            />
-          </div>
-
-          {/* Right handwritten note + curved arrow pointing down to carousel with gentle motion */}
-          <motion.div
-            aria-hidden="true"
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.94 }}
-            animate={
-              prefersReducedMotion
-                ? { opacity: 1 }
-                : {
-                    opacity: 1,
-                    y: [0, -5, 0],
-                    rotate: [0, 1.6, -1, 0],
-                  }
-            }
-            transition={
-              prefersReducedMotion
-                ? { duration: 0.3 }
-                : {
-                    opacity: { duration: 0.55, delay: 0.25, ease: EASE_OUT_EXPO },
-                    y: { duration: 4.2, repeat: Infinity, ease: 'easeInOut' },
-                    rotate: { duration: 5.4, repeat: Infinity, ease: 'easeInOut' },
-                  }
-            }
-            className="hidden md:flex flex-col items-center pointer-events-none absolute right-0 lg:right-3 xl:right-6 top-[50px] lg:top-[62px] select-none z-10 will-change-transform"
-          >
-            <span className="font-note font-bold text-[27px] lg:text-[31px] xl:text-[33px] leading-[1.02] text-[#08482D] rotate-[11deg] inline-block text-center">
-              Fresh in
-              <br />
-              every tube
-            </span>
-            <motion.svg
-              viewBox="0 0 76 58"
-              fill="none"
-              animate={
-                prefersReducedMotion
-                  ? undefined
-                  : {
-                      y: [0, 4.5, 0],
-                      x: [0, -1.5, 0],
-                    }
-              }
-              transition={
-                prefersReducedMotion
-                  ? undefined
-                  : {
-                      duration: 2.6,
-                      repeat: Infinity,
-                      ease: 'easeInOut',
-                    }
-              }
-              className="w-20 h-[60px] lg:w-[88px] lg:h-[66px] mt-1.5 text-[#08482D] will-change-transform"
-            >
-              <path
-                pathLength="1"
-                d="M8 7C31 6 58 14 55 32C53 41 44 45 36 47"
-                stroke="currentColor"
-                strokeWidth="2.3"
-                strokeLinecap="round"
-                className="bj-draw-path"
-              />
-              <path
-                pathLength="1"
-                d="M44 39L35 47.5L46.5 52"
-                stroke="currentColor"
-                strokeWidth="2.3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="bj-draw-path"
-              />
-            </motion.svg>
-          </motion.div>
-
-          {/* Centered 3D Headline + Tight Editorial Copy */}
-          <div className="max-w-3xl mx-auto" style={{ perspective: 1000 }}>
+            {/* 2. Hand-Painted Brush Tagline with Organic Paint Splatter Effect (shifted 15% upward) */}
             <motion.div
-              style={{
-                transformStyle: 'preserve-3d',
-                rotateX: prefersReducedMotion ? 0 : heroRotateX,
-                rotateY: prefersReducedMotion ? 0 : heroRotateY,
-              }}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.48, delay: 0.12, ease: EASE_OUT_EXPO }}
+              className="relative z-20 -mt-2.5 sm:-mt-3.5 lg:-mt-4 w-full flex justify-center pointer-events-none select-none"
             >
-              <motion.h1
+              <svg
+                viewBox="0 0 600 108"
+                className="w-full max-w-[355px] sm:max-w-[495px] lg:max-w-[580px] h-auto overflow-visible"
+                role="img"
+                aria-label="Your cravings won't wait. Why should you?"
+              >
+                <defs>
+                  <path id="bj-craving-arc" d="M 32,70 Q 300,34 568,70" />
+                  <linearGradient id="bj-craving-emerald" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#08482D" />
+                    <stop offset="55%" stopColor="#15803D" />
+                    <stop offset="100%" stopColor="#0A5C38" />
+                  </linearGradient>
+                  <filter id="bj-paint-brush" x="-6%" y="-20%" width="112%" height="140%">
+                    <feTurbulence
+                      type="fractalNoise"
+                      baseFrequency="0.16 0.24"
+                      numOctaves="2"
+                      seed="7"
+                      result="noise"
+                    />
+                    <feDisplacementMap
+                      in="SourceGraphic"
+                      in2="noise"
+                      scale="1.4"
+                      xChannelSelector="R"
+                      yChannelSelector="G"
+                    />
+                  </filter>
+                </defs>
+
+                {/* Dark charcoal paint splatter droplets & flicks around left phrase */}
+                <g fill="#2A2E2A" filter="url(#bj-paint-brush)" aria-hidden="true">
+                  <circle cx="48" cy="40" r="2.2" opacity="0.65" />
+                  <circle cx="57" cy="34" r="1.1" opacity="0.55" />
+                  <path d="M 79,30 Q 84,26 87,32 Q 83,36 79,30 Z" opacity="0.72" />
+                  <circle cx="94" cy="27" r="1.4" opacity="0.5" />
+                  <circle cx="136" cy="79" r="2.5" opacity="0.6" />
+                  <circle cx="145" cy="84" r="1.2" opacity="0.5" />
+                  <path d="M 192,26 C 197,23 201,27 197,31 C 193,33 190,29 192,26 Z" opacity="0.65" />
+                  <circle cx="242" cy="77" r="1.8" opacity="0.55" />
+                  <circle cx="250" cy="82" r="0.9" opacity="0.45" />
+                  <path d="M 288,24 Q 292,20 295,25 Q 290,28 288,24 Z" opacity="0.58" />
+                </g>
+
+                {/* Emerald paint splatter droplets, flicks & brush underline around right phrase */}
+                <g fill="#0E5E3B" filter="url(#bj-paint-brush)" aria-hidden="true">
+                  <circle cx="348" cy="27" r="1.9" opacity="0.68" />
+                  <circle cx="358" cy="23" r="1.1" opacity="0.52" />
+                  <path d="M 384,78 Q 390,75 393,81 Q 386,84 384,78 Z" opacity="0.66" />
+                  <circle cx="426" cy="25" r="2.3" opacity="0.72" />
+                  <circle cx="436" cy="20" r="1.2" opacity="0.55" />
+                  <circle cx="472" cy="80" r="1.6" opacity="0.62" />
+                  <path d="M 520,38 Q 527,33 531,40 Q 524,44 520,38 Z" opacity="0.74" />
+                  <circle cx="538" cy="33" r="1.8" opacity="0.65" />
+                  <circle cx="546" cy="39" r="1.0" opacity="0.5" />
+                  <circle cx="534" cy="77" r="2.1" opacity="0.68" />
+                  <circle cx="543" cy="82" r="1.1" opacity="0.5" />
+                  <path
+                    d="M 326,84 Q 428,74 518,86"
+                    fill="none"
+                    stroke="url(#bj-craving-emerald)"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeDasharray="110 8 24 6 42"
+                    opacity="0.52"
+                  />
+                </g>
+
+                <text
+                  className="font-brush"
+                  fontSize="26"
+                  letterSpacing="0.35"
+                  filter="url(#bj-paint-brush)"
+                  paintOrder="stroke"
+                  stroke="#F5F8EF"
+                  strokeWidth="6.5"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                >
+                  <textPath href="#bj-craving-arc" startOffset="50%" textAnchor="middle">
+                    <tspan fill="#202420">Your cravings won&apos;t wait. </tspan>
+                    <tspan fill="url(#bj-craving-emerald)">Why should you?</tspan>
+                  </textPath>
+                </text>
+              </svg>
+            </motion.div>
+
+            {/* 3. Hero Content Copy with parallel right-side "Fresh in every tube" callout clear of carousel */}
+            <div className="relative w-full -mt-1.5 sm:-mt-2 flex justify-center">
+              <motion.div
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.5, delay: 0.18, ease: EASE_OUT_EXPO }}
+                className="max-w-md lg:max-w-xl mx-auto"
+              >
+                <p className="text-[13.5px] sm:text-[15.5px] lg:text-[16px] leading-[1.54] text-[#4A504A] text-balance">
+                  Real ingredients, unapologetic seasoning, and cheat-day flavor
+                  you can eat every single day without your nutritionist judging
+                  you.
+                </p>
+              </motion.div>
+
+              {/* Handwritten note positioned parallel to content text so curved arrow stays clear above carousel canisters */}
+              <motion.div
+                aria-hidden="true"
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.94 }}
                 animate={
                   prefersReducedMotion
-                    ? undefined
+                    ? { opacity: 1 }
                     : {
-                        rotateX: [0, 4.5, 0, -3.5, 0],
-                        rotateY: [-3, 3, -3],
-                        y: [0, -2, 0],
+                        opacity: 1,
+                        y: [0, -5, 0],
+                        rotate: [0, 1.6, -1, 0],
                       }
                 }
-                transition={{ duration: 6.2, repeat: Infinity, ease: 'easeInOut' }}
-                style={{ transformStyle: 'preserve-3d' }}
-                className="font-display font-extrabold text-[#101410] tracking-[-0.035em] text-[clamp(2.05rem,8vw,3.15rem)] lg:text-[3.9rem] xl:text-[4.35rem] leading-[1.02] text-balance"
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0.3 }
+                    : {
+                        opacity: { duration: 0.55, delay: 0.25, ease: EASE_OUT_EXPO },
+                        y: { duration: 4.2, repeat: Infinity, ease: 'easeInOut' },
+                        rotate: { duration: 5.4, repeat: Infinity, ease: 'easeInOut' },
+                      }
+                }
+                className="hidden md:flex flex-col items-center pointer-events-none absolute right-0 lg:-right-10 xl:-right-24 min-[1380px]:-right-32 top-1/2 -translate-y-[42%] select-none z-10 will-change-transform"
               >
-                <BlurText
-                  text="Crunch Boldly"
-                  className="block"
-                  baseDelay={0}
-                  continuousWave
-                  waveOffset={0}
-                />
-                <BlurText
-                  text="with BJ & CO."
-                  className="block tracking-[-0.022em]"
-                  baseDelay={0.14}
-                  continuousWave
-                  waveOffset={0.45}
-                />
-              </motion.h1>
-            </motion.div>
-
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: 0.18, ease: EASE_OUT_EXPO }}
-              className="mt-2.5 sm:mt-3.5 max-w-xl mx-auto space-y-1.5"
-            >
-              <p className="font-display font-semibold text-[15px] sm:text-[17px] tracking-tight bj-shiny-text">
-                Not a salad. Still a win.
-              </p>
-              <p className="text-[13.5px] sm:text-[15.5px] lg:text-[16.5px] leading-[1.54] text-[#4A504A] text-balance">
-                Real ingredients, unapologetic seasoning, and cheat-day flavor
-                you can eat every single day without your nutritionist judging
-                you.
-              </p>
-              <p className="font-display font-semibold text-[13px] sm:text-[14.5px] tracking-tight text-[#101410]">
-                Classic snacks, upgraded.
-              </p>
-            </motion.div>
-          </div>
-        </div>
-      </div>
-
-      {/* Full-Width Curved Cylindrical Carousel */}
-      <div className="mt-0.5 sm:mt-1">
-        <CylindricalHeroCarousel onSelectCard={handleHeroCardSelect} />
-      </div>
-
-      {/* Marketing Bridge Line + Centered Magnetic CTA + Dashed Ring + Handwritten Note */}
-      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-2.5 sm:mt-3.5 flex flex-col items-center gap-3 sm:gap-3.5">
-        <p className="font-display font-semibold text-[14px] sm:text-[15.5px] lg:text-[16px] tracking-tight text-[#101410] text-center text-balance">
-          Your cravings won&apos;t wait. Why should you?
-        </p>
-
-        <div className="relative inline-flex items-center justify-center">
-          <div
-            aria-hidden="true"
-            className="hidden sm:flex items-center gap-1.5 pointer-events-none absolute right-full mr-3.5 top-2 select-none"
-          >
-            <span className="font-note font-semibold text-[21px] leading-none text-[#08482D] rotate-[14deg] whitespace-nowrap translate-y-2.5">
-              Zero maida
-            </span>
-            <svg
-              viewBox="0 0 42 26"
-              fill="none"
-              className="w-9 h-6 text-[#08482D] -translate-y-1"
-            >
-              <path
-                pathLength="1"
-                d="M3 16C13 18 24 17 36 11"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                className="bj-draw-path"
-              />
-              <path
-                pathLength="1"
-                d="M29 6L37 10.5L31 18"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="bj-draw-path"
-              />
-            </svg>
-          </div>
-
-          <Magnet strength={0.2}>
-            <div className="inline-flex items-center justify-center rounded-full border-[1.5px] border-dashed border-[#08482D]/45 p-1.5">
-              <Button
-                type="button"
-                variant="default"
-                size="pillLg"
-                onClick={() => navigate('shop', { category: 'All', search: '' })}
-                className="active:scale-[0.97]"
-              >
-                <span>Shop Now</span>
-                <ArrowRight className="w-4 h-4" />
-              </Button>
+                <span className="font-note font-bold text-[24px] lg:text-[28px] xl:text-[30px] leading-[1.02] text-[#08482D] rotate-[10deg] inline-block text-center">
+                  Fresh in
+                  <br />
+                  every tube
+                </span>
+                <motion.svg
+                  viewBox="0 0 76 58"
+                  fill="none"
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : {
+                          y: [0, 4, 0],
+                          x: [0, -1.5, 0],
+                        }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? undefined
+                      : {
+                          duration: 2.6,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }
+                  }
+                  className="w-[60px] h-[44px] lg:w-[68px] lg:h-[50px] mt-0.5 text-[#08482D] will-change-transform"
+                >
+                  <path
+                    pathLength="1"
+                    d="M8 7C31 6 58 14 55 32C53 41 44 45 36 47"
+                    stroke="currentColor"
+                    strokeWidth="2.3"
+                    strokeLinecap="round"
+                    className="bj-draw-path"
+                  />
+                  <path
+                    pathLength="1"
+                    d="M44 39L35 47.5L46.5 52"
+                    stroke="currentColor"
+                    strokeWidth="2.3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="bj-draw-path"
+                  />
+                </motion.svg>
+              </motion.div>
             </div>
-          </Magnet>
+
+            {/* 4. Compact Shop Now Button (10% tighter vertical gap above curved product line) */}
+            <div className="relative z-20 w-full mt-5 sm:mt-6 mb-2.5 sm:mb-3 lg:mb-3.5 flex items-center justify-center">
+              <Magnet strength={0.2}>
+                <div className="inline-flex items-center justify-center rounded-full border border-dashed border-[#08482D]/45 bg-[#F5F8EF]/85 backdrop-blur-xs p-1">
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    onClick={() => navigate('shop', { category: 'All', search: '' })}
+                    className="h-8 sm:h-9 px-4 sm:px-5 text-[12.5px] sm:text-[13.5px] gap-1.5 active:scale-[0.97]"
+                  >
+                    <span>Shop Now</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </Magnet>
+            </div>
+          </div>
         </div>
-      </div>
+
+        {/* 5. Full-Width Curved Cylindrical Carousel */}
+        <div className="mt-1 sm:mt-1.5">
+          <CylindricalHeroCarousel onSelectCard={handleHeroCardSelect} />
+        </div>
       </section>
+
+      {/* 6. Major Categories Showcase Section (Browse Only -> Main Categories Page) */}
+      <HomeCategoryShowcase onSelectCategory={handleHeroCardSelect} />
+
       <Footer />
     </div>
   );

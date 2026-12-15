@@ -39,6 +39,24 @@
     overflow-x: clip;
     -ms-overflow-style: none;
     scrollbar-width: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  img {
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea,
+  select,
+  [contenteditable='true'] {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
   }
 
   html::-webkit-scrollbar,
@@ -82,6 +100,15 @@
 
 .font-note {
   font-family: "Caveat", cursive;
+}
+
+.font-brand-serif {
+  font-family: "Fraunces", Georgia, serif;
+  font-variation-settings: "SOFT" 100, "WONK" 1;
+}
+
+.font-brush {
+  font-family: "Kaushan Script", "Caveat", cursive;
 }
 
 @keyframes bj-stroke-draw {
@@ -152,6 +179,34 @@
   animation: bj-crest-float 5.5s ease-in-out infinite;
 }
 
+@keyframes bj-doodle-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-460px, -460px, 0);
+  }
+}
+
+@keyframes bj-doodle-drift-counter {
+  0% {
+    transform: translate3d(-460px, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, -460px, 0);
+  }
+}
+
+.bj-doodle-layer-primary {
+  animation: bj-doodle-drift 58s linear infinite;
+  will-change: transform;
+}
+
+.bj-doodle-layer-secondary {
+  animation: bj-doodle-drift-counter 76s linear infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bj-draw-path {
     animation: none;
@@ -163,7 +218,9 @@
     color: #08482d;
   }
   .bj-word-wave,
-  .bj-crest-float {
+  .bj-crest-float,
+  .bj-doodle-layer-primary,
+  .bj-doodle-layer-secondary {
     animation: none;
   }
 }

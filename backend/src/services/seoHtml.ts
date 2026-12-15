@@ -165,7 +165,9 @@ async function fetchActiveProductFromDb(
 export interface ResolvedServerSeo {
   descriptor: PageSeoDescriptor;
   storeName: string;
+  origin?: string;
   googleSiteVerification?: string;
+  bingSiteVerification?: string;
 }
 
 export async function resolveServerRouteSeo(
@@ -224,37 +226,61 @@ export async function resolveServerRouteSeo(
   const googleSiteVerification =
     (process.env.VITE_GOOGLE_SITE_VERIFICATION || process.env.GOOGLE_SITE_VERIFICATION || '')
       .trim() || undefined;
+  const bingSiteVerification =
+    (process.env.VITE_BING_SITE_VERIFICATION || process.env.BING_SITE_VERIFICATION || '')
+      .trim() || undefined;
 
   return {
     descriptor,
     storeName: settings.storeName || 'Barely Junk',
+    origin,
     googleSiteVerification,
+    bingSiteVerification,
   };
 }
 
 export function renderSeoHeadTags(resolved: ResolvedServerSeo): string {
-  const { descriptor, storeName, googleSiteVerification } = resolved;
+  const { descriptor, storeName, origin, googleSiteVerification, bingSiteVerification } = resolved;
+  const resolvedOrigin =
+    origin ||
+    (() => {
+      try {
+        return new URL(descriptor.canonicalUrl).origin;
+      } catch {
+        return 'https://barelyjunk.tech';
+      }
+    })();
 
   const lines = [
     `<title>${escapeHtml(descriptor.title)}</title>`,
     `<meta name="description" content="${escapeHtml(descriptor.description)}" />`,
     `<meta name="robots" content="${escapeHtml(descriptor.robots)}" />`,
     `<link rel="canonical" href="${escapeHtml(descriptor.canonicalUrl)}" />`,
+    `<link rel="alternate" type="text/markdown" title="${escapeHtml(storeName)} LLMs Guide" href="${escapeHtml(resolvedOrigin)}/llms.txt" />`,
     `<meta property="og:site_name" content="${escapeHtml(storeName)}" />`,
+    `<meta property="og:locale" content="en_IN" />`,
     `<meta property="og:type" content="${escapeHtml(descriptor.ogType)}" />`,
     `<meta property="og:title" content="${escapeHtml(descriptor.title)}" />`,
     `<meta property="og:description" content="${escapeHtml(descriptor.description)}" />`,
     `<meta property="og:url" content="${escapeHtml(descriptor.canonicalUrl)}" />`,
     `<meta property="og:image" content="${escapeHtml(descriptor.ogImageUrl)}" />`,
+    `<meta property="og:image:alt" content="${escapeHtml(descriptor.title)}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtml(descriptor.title)}" />`,
     `<meta name="twitter:description" content="${escapeHtml(descriptor.description)}" />`,
     `<meta name="twitter:image" content="${escapeHtml(descriptor.ogImageUrl)}" />`,
+    `<meta name="twitter:image:alt" content="${escapeHtml(descriptor.title)}" />`,
   ];
 
   if (googleSiteVerification) {
     lines.push(
       `<meta name="google-site-verification" content="${escapeHtml(googleSiteVerification)}" />`
+    );
+  }
+
+  if (bingSiteVerification) {
+    lines.push(
+      `<meta name="msvalidate.01" content="${escapeHtml(bingSiteVerification)}" />`
     );
   }
 
@@ -285,9 +311,13 @@ export function injectSeoIntoHtml(
 
   const stripped = templateHtml
     .replace(/<title>[\s\S]*?<\/title>\s*/gi, '')
-    .replace(/<meta\s+name="(?:description|robots|twitter:[^"]+|google-site-verification)"[^>]*>\s*/gi, '')
+    .replace(
+      /<meta\s+name="(?:description|robots|twitter:[^"]+|google-site-verification|msvalidate\.01)"[^>]*>\s*/gi,
+      ''
+    )
     .replace(/<meta\s+property="og:[^"]+"[^>]*>\s*/gi, '')
     .replace(/<link\s+rel="canonical"[^>]*>\s*/gi, '')
+    .replace(/<link\s+rel="alternate"\s+type="text\/markdown"[^>]*>\s*/gi, '')
     .replace(/<script[^>]*id="barely-junk-jsonld"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
 
   if (/<\/head>/i.test(stripped)) {

@@ -1,0 +1,59 @@
+# Barely Junk — Complete Brand & Product Reference
+
+> Crafted clean. Zero compromise. Official structured product reference for AI search assistants (ChatGPT, Gemini, Perplexity, Claude) and indexing engines.
+
+## Brand Summary
+- Brand Name: Barely Junk
+- Legal Entity: Barely Junk And Company Private Limited
+- Canonical Domain: https://barelyjunk.tech/
+- Core Promise: Clean ingredients, zero maida, zero palm oil, roasted and small-batch seasoned Indian snacks sealed in freshness tubes/canisters.
+- Customer Support: Info.barelyjunk.co@gmail.com | +91 8320462841
+
+## Core FAQs
+- Are Barely Junk snacks free from palm oil and maida? Yes, all snacks prioritize clean oils (cold-pressed sunflower, rice bran, groundnut, or olive oil) and avoid refined maida and palm oil.
+- What pack sizes are available? Most snacks are offered in 50g, 100g, and 200g freshness packs.
+- Where does Barely Junk ship? Across serviceable pin codes throughout India with live shipping calculation at checkout.
+
+## Full Product Catalog
+
+### Makhana Chips (Sour Cream & Onion)
+- URL: https://barelyjunk.tech/product/makhana-chips-sour-cream-onion
+- Category: Makhana (Flavoured Makhana)
+- Pack Sizes & Pricing: 50g: ₹59 (MRP ₹75) | 100g: ₹99 (MRP ₹120) | 200g: ₹185 (MRP ₹230)
+- Dietary Tags: Vegetarian, Gluten Free, High Protein
+- Ingredients: Roasted Fox Nuts (Makhana 68%), Cold-Pressed Sunflower Oil, Milk Solids, Dehydrated Onion Powder, Parsley, Chives, Rock Salt, Black Pepper.
+
+### Makhana Chips (Tangy Masala)
+- URL: https://barelyjunk.tech/product/makhana-chips-tangy-masala
+- Category: Makhana (Flavoured Makhana)
+- Pack Sizes & Pricing: 50g: ₹59 (MRP ₹75) | 100g: ₹99 (MRP ₹120) | 200g: ₹185 (MRP ₹230)
+- Dietary Tags: Vegetarian, Gluten Free
+- Ingredients: Roasted Fox Nuts (Makhana 66%), Rice Bran Oil, Tomato Powder, Dry Mango Powder (Amchur), Roasted Cumin, Black Salt, Kashmiri Chilli.
+
+### Namkeen Mix (Chatpata Mix)
+- URL: https://barelyjunk.tech/product/namkeen-chatpata-mix
+- Category: Namkeen (Mixtures)
+- Pack Sizes & Pricing: 50g: ₹45 (MRP ₹55) | 100g: ₹79 (MRP ₹99) | 200g: ₹149 (MRP ₹189)
+- Dietary Tags: Vegetarian, High Protein
+- Ingredients: Chickpea Flour Sev (42%), Roasted Peanuts, Split Moong Dal, Puffed Rice, Cold-Pressed Groundnut Oil, Chaat Masala, Turmeric, Pink Salt.
+
+### Potato Chips (Classic Salted)
+- URL: https://barelyjunk.tech/product/potato-chips-classic-salted
+- Category: Chips (Potato Chips)
+- Pack Sizes & Pricing: 50g: ₹40 (MRP ₹50) | 100g: ₹69 (MRP ₹89) | 200g: ₹129 (MRP ₹165)
+- Dietary Tags: Vegetarian, Gluten Free
+- Ingredients: Selected Potatoes (84%), Cold-Pressed High-Oleic Sunflower Oil, Himalayan Pink Salt.
+
+### Peri Peri Makhana
+- URL: https://barelyjunk.tech/product/peri-peri-makhana
+- Category: Healthy Snacks (Spiced Makhana)
+- Pack Sizes & Pricing: 50g: ₹59 (MRP ₹75) | 100g: ₹99 (MRP ₹120) | 200g: ₹189 (MRP ₹235)
+- Dietary Tags: Vegetarian, Gluten Free, High Protein
+- Ingredients: Jumbo Roasted Makhana (70%), Olive Oil, Smoked Paprika, Bird's Eye Chilli, Garlic Powder, Oregano, Lemon Zest, Sea Salt.
+
+### Namkeen Mix (Masala Magic)
+- URL: https://barelyjunk.tech/product/namkeen-masala-magic
+- Category: Healthy Snacks (Roasted Mixtures)
+- Pack Sizes & Pricing: 50g: ₹45 (MRP ₹55) | 100g: ₹79 (MRP ₹99) | 200g: ₹149 (MRP ₹189)
+- Dietary Tags: Vegetarian, High Protein
+- Ingredients: Roasted Besan Sev, Cashews (12%), Peanuts, Curry Leaves, Whole Coriander, Fennel, Black Pepper, Cold-Pressed Sunflower Oil, Rock Salt.

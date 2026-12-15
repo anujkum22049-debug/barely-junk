@@ -82,6 +82,7 @@ export default defineConfig(() => {
             /^\/reorder/,
             /^\/robots\.txt$/,
             /^\/sitemap\.xml$/,
+            /^\/llms(?:-full)?\.txt$/,
           ],
           runtimeCaching: [
             {

@@ -759,7 +759,7 @@ export const AdminPage: React.FC = () => {
 
   if (authLoading) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center bg-[#FBF9F4]">
+      <div className="min-h-[60vh] flex items-center justify-center bg-transparent">
         <Loader2 className="w-7 h-7 animate-spin text-[#3a6b35]" />
       </div>
     );
@@ -1072,7 +1072,7 @@ export const AdminPage: React.FC = () => {
     ADMIN_NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Overview';
 
   return (
-    <div className="bg-[#FBF9F4] min-h-[calc(100vh-4rem)]">
+    <div className="bg-transparent min-h-[calc(100vh-4rem)]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {/* Top Breadcrumb & Refresh Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">

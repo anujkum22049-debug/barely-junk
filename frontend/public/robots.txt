@@ -3,6 +3,8 @@ Allow: /
 Allow: /shop
 Allow: /product/
 Allow: /support
+Allow: /llms.txt
+Allow: /llms-full.txt
 Disallow: /cart
 Disallow: /auth
 Disallow: /checkout
@@ -14,5 +16,26 @@ Disallow: /reviews
 Disallow: /account
 Disallow: /admin
 Disallow: /api/
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
 
 Sitemap: https://barelyjunk.tech/sitemap.xml
