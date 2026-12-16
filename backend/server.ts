@@ -340,7 +340,8 @@ export function createApp(options: CreateAppOptions = {}) {
             req.path === '/healthz' ||
             req.path === '/api/health' ||
             req.path === '/api/status' ||
-            req.path === '/api/webhooks/cashfree'
+            req.path === '/api/webhooks/cashfree' ||
+            req.path === '/google77045d154f5d4dbd.html'
           ) {
             next();
             return;
@@ -567,6 +568,15 @@ export function createApp(options: CreateAppOptions = {}) {
       return;
     }
     next();
+  });
+
+  // Google Search Console HTML file verification (must return exact file content with 200 OK, never SPA HTML)
+  app.get('/google77045d154f5d4dbd.html', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res
+      .status(200)
+      .type('text/html; charset=utf-8')
+      .send('google-site-verification: google77045d154f5d4dbd.html');
   });
 
   // Strict origin/CORS enforcement and noindex/no-store headers for browser/crawler API calls

@@ -317,7 +317,7 @@ export const HomePage: React.FC = () => {
             </div>
 
             {/* 4. Compact Shop Now Button (10% tighter vertical gap above curved product line) */}
-            <div className="relative z-20 w-full mt-5 sm:mt-6 mb-2.5 sm:mb-3 lg:mb-3.5 flex items-center justify-center">
+            <div className="relative z-20 w-full mt-5 sm:mt-6 mb-2 sm:mb-2.5 lg:mb-2.5 flex items-center justify-center">
               <Magnet strength={0.2}>
                 <div className="inline-flex items-center justify-center rounded-full border border-dashed border-[#08482D]/45 bg-[#F5F8EF]/85 backdrop-blur-xs p-1">
                   <Button
@@ -337,7 +337,7 @@ export const HomePage: React.FC = () => {
         </div>
 
         {/* 5. Full-Width Curved Cylindrical Carousel */}
-        <div className="mt-1 sm:mt-1.5">
+        <div className="mt-0">
           <CylindricalHeroCarousel onSelectCard={handleHeroCardSelect} />
         </div>
       </section>

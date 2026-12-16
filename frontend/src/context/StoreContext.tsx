@@ -120,6 +120,7 @@ interface NavigateOptions {
   category?: ProductCategory | 'All';
   search?: string;
   sectionId?: string;
+  keepCartOpen?: boolean;
 }
 
 export interface AuthActionResult {
@@ -937,6 +938,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
+      setIsCartDrawerOpen(false);
       const parsed = parseLocationToRouteState(
         window.location.pathname,
         window.location.search,
@@ -966,7 +968,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [currentPage, searchQuery, shopCategory]);
 
   const navigate = useCallback((page: PageRoute, options?: NavigateOptions) => {
-    setIsCartDrawerOpen(false);
+    if (!options?.keepCartOpen) {
+      setIsCartDrawerOpen(false);
+    }
     const nextProductId = options?.productId ?? selectedProductId;
     const nextCategory = options?.category !== undefined ? options.category : shopCategory;
     const nextSearch = options?.search !== undefined ? options.search : searchQuery;
@@ -1010,7 +1014,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [searchQuery, selectedProductId, shopCategory]);
   navigateRef.current = navigate;
 
-  const openCartDrawer = useCallback(() => setIsCartDrawerOpen(true), []);
+  const openCartDrawer = useCallback(() => {
+    if (currentPage === 'home') {
+      navigate('shop', { category: 'All', search: '', keepCartOpen: true });
+    }
+    setIsCartDrawerOpen(true);
+  }, [currentPage, navigate]);
   const closeCartDrawer = useCallback(() => setIsCartDrawerOpen(false), []);
 
   const startLoginFromCart = useCallback(() => {

@@ -277,6 +277,14 @@ describe('Server-side HTML SEO metadata injection', () => {
       const sitemapXml = await sitemapRes.text();
       assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Wafers/);
       assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Cookies/);
+
+      const gscRes = await fetch(`${baseUrl}/google77045d154f5d4dbd.html`);
+      assert.equal(gscRes.status, 200);
+      assert.match(gscRes.headers.get('content-type') || '', /text\/html/i);
+      assert.equal(
+        (await gscRes.text()).trim(),
+        'google-site-verification: google77045d154f5d4dbd.html'
+      );
     });
   });
 });

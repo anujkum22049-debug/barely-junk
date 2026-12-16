@@ -17,37 +17,43 @@ export const HOME_CATEGORIES: HomeCategoryItem[] = [
   {
     id: 'makhana',
     name: 'Makhana',
-    tagline: 'Air-popped & slow-roasted jumbo fox nuts',
+    tagline:
+      'Explore our range of roasted fox nuts in different flavours, from classic salted to bold and tangy seasonings.',
     image: HERO_CANISTER_IMAGES.makhana,
   },
   {
     id: 'chips',
     name: 'Chips',
-    tagline: 'Small-batch kettle crunch, never deep-fried',
+    tagline:
+      'Crispy potato chips with a variety of flavours, from simple classics to bold, spicy bites.',
     image: HERO_CANISTER_IMAGES.chips,
   },
   {
     id: 'nuts',
     name: 'Nuts',
-    tagline: 'Whole roasted cashews & California almonds',
+    tagline:
+      'Discover a selection of roasted nuts, including almonds, cashews and more nutty favourites.',
     image: HERO_CANISTER_IMAGES.nuts,
   },
   {
     id: 'wafers',
     name: 'Wafers',
-    tagline: 'Light layered rolls crafted without palm oil',
+    tagline:
+      'Light, crispy wafer treats with delicious cream-filled varieties and different flavour combinations.',
     image: HERO_CANISTER_IMAGES.wafers,
   },
   {
     id: 'cookies',
     name: 'Cookies',
-    tagline: 'Wholesome baked whole-grain oatmeal bites',
+    tagline:
+      'Explore our range of baked cookies, with oatmeal, chocolate chips and more delightful combinations.',
     image: HERO_CANISTER_IMAGES.cookies,
   },
   {
     id: 'chocolate',
     name: 'Chocolate',
-    tagline: 'Rich small-batch dark cacao squares',
+    tagline:
+      'Discover rich chocolate bites with different cacao profiles and indulgent chocolate flavours.',
     image: HERO_CANISTER_IMAGES.chocolate,
   },
 ];
@@ -151,7 +157,7 @@ export const HomeCategoryShowcase: React.FC<HomeCategoryShowcaseProps> = ({
                     <h3 className="font-display font-bold text-[16px] sm:text-[18px] text-[#101410] tracking-tight leading-snug">
                       {category.name}
                     </h3>
-                    <p className="mt-1 text-[12px] sm:text-[13.5px] text-[#5E5E61] leading-snug line-clamp-2">
+                    <p className="mt-1 text-[12px] sm:text-[13.5px] text-[#5E5E61] leading-snug">
                       {category.tagline}
                     </p>
                   </div>
