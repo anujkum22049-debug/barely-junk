@@ -12,4 +12,6 @@ public/assets/aistudio/
 storage/tmp/
 storage/logs/
 storage/backups/
+playwright-report/
+test-results/
 
