@@ -468,4 +468,75 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
   });
+
+  test('displays All category products in balanced mixed order while keeping category filters exact', async ({
+    page,
+  }) => {
+    await setupMockApi(page);
+    const groupedCatalog = [
+      ...Array.from({ length: 4 }, (_, i) => ({
+        ...SAMPLE_PRODUCTS[0],
+        id: `makhana-${i + 1}`,
+        slug: `makhana-${i + 1}`,
+        name: `Makhana Flavour ${i + 1}`,
+        shortName: `Makhana ${i + 1}`,
+        category: 'Makhana',
+        popularityScore: 95 - i,
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        ...SAMPLE_PRODUCTS[1],
+        id: `chips-${i + 1}`,
+        slug: `chips-${i + 1}`,
+        name: `Chips Flavour ${i + 1}`,
+        shortName: `Chips ${i + 1}`,
+        category: 'Chips',
+        popularityScore: 90 - i,
+      })),
+      {
+        ...SAMPLE_PRODUCTS[0],
+        id: 'nuts-1',
+        slug: 'nuts-1',
+        name: 'Roasted Almonds',
+        shortName: 'Almonds',
+        category: 'Nuts',
+        popularityScore: 88,
+      },
+      {
+        ...SAMPLE_PRODUCTS[0],
+        id: 'protein-bar-1',
+        slug: 'protein-bar-1',
+        name: 'Cacao Protein Crunch',
+        shortName: 'Protein Crunch',
+        category: 'Protein Bars',
+        popularityScore: 80,
+      },
+    ];
+
+    await page.route('**/api/products', async (route) => {
+      await jsonResponse(route, { products: groupedCatalog });
+    });
+
+    await page.goto('/shop');
+    const cardHeadings = page.locator('h3');
+    await expect(cardHeadings).toHaveCount(9);
+
+    const renderedTitles = await cardHeadings.allTextContents();
+    // First 4 cards must represent all 4 distinct categories rather than 4 Makhana items in a row
+    const firstFourCategories = renderedTitles.slice(0, 4).map((title) => {
+      if (title.startsWith('Makhana')) return 'Makhana';
+      if (title.startsWith('Chips')) return 'Chips';
+      if (title.includes('Almonds')) return 'Nuts';
+      return 'Protein Bars';
+    });
+    expect(new Set(firstFourCategories).size).toBe(4);
+
+    // Individual category filter still shows only that category's products
+    await page
+      .getByRole('navigation', { name: 'Product categories' })
+      .getByRole('button', { name: 'Makhana', exact: true })
+      .click();
+    await expect(cardHeadings).toHaveCount(4);
+    const makhanaOnlyTitles = await cardHeadings.allTextContents();
+    expect(makhanaOnlyTitles.every((title) => title.startsWith('Makhana'))).toBe(true);
+  });
 });

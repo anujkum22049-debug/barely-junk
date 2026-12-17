@@ -149,3 +149,6 @@ export function getPackPricing(
 ): { price: number; mrp: number } {
   return product.prices[packSize] ?? product.prices[product.defaultSize];
 }
+
+export { interleaveProductsByCategory } from '../../../shared/catalogInterleave.ts';
+

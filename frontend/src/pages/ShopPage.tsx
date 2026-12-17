@@ -12,7 +12,11 @@ import { Card } from '../components/ui/card';
 import { Separator } from '../components/ui/separator';
 import { useStore } from '../context/StoreContext';
 import { PackSize } from '../types';
-import { buildCategoryTree, extractPackSizes } from '../utils/catalog';
+import {
+  buildCategoryTree,
+  extractPackSizes,
+  interleaveProductsByCategory,
+} from '../utils/catalog';
 
 export const ShopPage: React.FC = () => {
   const {
@@ -97,7 +101,7 @@ export const ShopPage: React.FC = () => {
   const filteredProducts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
-    return products.filter((product) => {
+    const matching = products.filter((product) => {
       if (product.isActive === false) {
         return false;
       }
@@ -125,6 +129,10 @@ export const ShopPage: React.FC = () => {
 
       return true;
     });
+
+    return shopCategory === 'All'
+      ? interleaveProductsByCategory(matching)
+      : matching;
   }, [products, shopCategory, searchQuery, selectedPackSizes]);
 
   const activeFilterCount =
