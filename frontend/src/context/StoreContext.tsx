@@ -69,6 +69,11 @@ import {
 import { sanitizeStoredCartItems } from '../utils/cartStorage';
 import { computeClientCartPricing } from '../utils/commerceRules';
 import { normalizeStoredOrder } from '../utils/orderStatus';
+import {
+  buildManagedHistoryState,
+  planHistoryTransition,
+  readManagedHistoryState,
+} from '../utils/navigationHistory';
 import { buildRoutePath, parseLocationToRouteState } from '../utils/seo';
 import { isIncomingStoreSettingsNewer } from '../utils/storeSettingsHelpers';
 
@@ -121,6 +126,7 @@ interface NavigateOptions {
   search?: string;
   sectionId?: string;
   keepCartOpen?: boolean;
+  replace?: boolean;
 }
 
 export interface AuthActionResult {
@@ -411,6 +417,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const lastSettingsSyncAtRef = useRef<number>(0);
   const storeSettingsRef = useRef<StoreSettings>(storeSettings);
   storeSettingsRef.current = storeSettings;
+  const currentPageRef = useRef<PageRoute>(currentPage);
+  currentPageRef.current = currentPage;
+  const pendingPopOverridesRef = useRef<{
+    category?: ProductCategory | 'All';
+    search?: string;
+    sectionId?: string;
+    keepCartOpen?: boolean;
+  } | null>(null);
   const navigateRef = useRef<(page: PageRoute, options?: NavigateOptions) => void>(() => {});
 
   const showToast = useCallback((message: string) => {
@@ -989,8 +1003,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handlePopState = () => {
-      setIsCartDrawerOpen(false);
+
+    try {
+      if ('scrollRestoration' in window.history) {
+        window.history.scrollRestoration = 'manual';
+      }
+    } catch {
+      // Ignore if browser blocks scrollRestoration assignment
+    }
+
+    if ((window.history.state as { bjManaged?: unknown } | null)?.bjManaged !== true) {
+      const initialManaged = readManagedHistoryState(
+        window.history.state,
+        currentPageRef.current
+      );
+      window.history.replaceState(
+        buildManagedHistoryState(window.history.state, initialManaged.bjTrail),
+        '',
+        `${window.location.pathname}${window.location.search}${window.location.hash}`
+      );
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      const overrides = pendingPopOverridesRef.current;
+      pendingPopOverridesRef.current = null;
+
+      if (!overrides?.keepCartOpen) {
+        setIsCartDrawerOpen(false);
+      }
+
       const parsed = parseLocationToRouteState(
         window.location.pathname,
         window.location.search,
@@ -998,10 +1039,45 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
       setCurrentPage(parsed.page);
       if (parsed.productId) setSelectedProductId(parsed.productId);
-      if (parsed.category !== undefined) setShopCategory(parsed.category);
-      if (parsed.search !== undefined) setSearchQuery(parsed.search);
-      window.scrollTo({ top: 0 });
+
+      const resolvedCategory =
+        overrides?.category !== undefined ? overrides.category : parsed.category;
+      const resolvedSearch =
+        overrides?.search !== undefined ? overrides.search : parsed.search;
+
+      if (resolvedCategory !== undefined) setShopCategory(resolvedCategory);
+      if (resolvedSearch !== undefined) setSearchQuery(resolvedSearch);
+
+      if (overrides?.sectionId) {
+        window.setTimeout(() => {
+          const el = document.getElementById(overrides.sectionId!);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth' });
+          } else {
+            window.scrollTo(0, 0);
+          }
+        }, 60);
+        return;
+      }
+
+      const hasCategoryOrSearchOverride =
+        overrides?.category !== undefined || overrides?.search !== undefined;
+      const managedState = readManagedHistoryState(event.state, parsed.page);
+      const savedScrollY = managedState.bjScrollY;
+      if (
+        !hasCategoryOrSearchOverride &&
+        (parsed.page === 'home' || parsed.page === 'shop') &&
+        typeof savedScrollY === 'number' &&
+        savedScrollY > 0
+      ) {
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: savedScrollY });
+        });
+      } else {
+        window.scrollTo({ top: 0 });
+      }
     };
+
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
@@ -1015,18 +1091,77 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     const currentPath = `${window.location.pathname}${window.location.search}`;
     if (desiredPath !== currentPath) {
-      window.history.replaceState(null, '', desiredPath);
+      const currentManaged = readManagedHistoryState(window.history.state, 'shop');
+      window.history.replaceState(
+        buildManagedHistoryState(
+          window.history.state,
+          currentManaged.bjTrail,
+          currentManaged.bjScrollY
+        ),
+        '',
+        desiredPath
+      );
     }
   }, [currentPage, searchQuery, shopCategory]);
 
   const navigate = useCallback((page: PageRoute, options?: NavigateOptions) => {
-    if (!options?.keepCartOpen) {
-      setIsCartDrawerOpen(false);
-    }
     const nextProductId = options?.productId ?? selectedProductId;
     const nextCategory = options?.category !== undefined ? options.category : shopCategory;
     const nextSearch = options?.search !== undefined ? options.search : searchQuery;
 
+    if (typeof window !== 'undefined') {
+      const nextPath = buildRoutePath(page, {
+        products: productsRef.current,
+        productId: nextProductId,
+        category: nextCategory,
+        search: nextSearch,
+      });
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      const plan = planHistoryTransition({
+        currentPage: currentPageRef.current,
+        targetPage: page,
+        currentPath,
+        nextPath,
+        currentState: window.history.state,
+        forceReplace: options?.replace,
+      });
+
+      if (plan.action === 'go' && typeof plan.delta === 'number' && plan.delta < 0) {
+        pendingPopOverridesRef.current = {
+          category: options?.category,
+          search: options?.search,
+          sectionId: options?.sectionId,
+          keepCartOpen: options?.keepCartOpen,
+        };
+        window.history.go(plan.delta);
+        return;
+      }
+
+      pendingPopOverridesRef.current = null;
+
+      if (plan.action === 'push') {
+        const activePage = currentPageRef.current;
+        if ((activePage === 'home' || activePage === 'shop') && window.scrollY > 0) {
+          const currentManaged = readManagedHistoryState(window.history.state, activePage);
+          window.history.replaceState(
+            buildManagedHistoryState(window.history.state, currentManaged.bjTrail, window.scrollY),
+            '',
+            currentPath
+          );
+        }
+        window.history.pushState(buildManagedHistoryState(null, plan.nextTrail), '', nextPath);
+      } else if (plan.action === 'replace') {
+        window.history.replaceState(
+          buildManagedHistoryState(window.history.state, plan.nextTrail),
+          '',
+          nextPath
+        );
+      }
+    }
+
+    if (!options?.keepCartOpen) {
+      setIsCartDrawerOpen(false);
+    }
     if (options?.productId) {
       setSelectedProductId(options.productId);
     }
@@ -1037,19 +1172,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setSearchQuery(options.search);
     }
     setCurrentPage(page);
-
-    if (typeof window !== 'undefined') {
-      const nextPath = buildRoutePath(page, {
-        products: productsRef.current,
-        productId: nextProductId,
-        category: nextCategory,
-        search: nextSearch,
-      });
-      const currentPath = `${window.location.pathname}${window.location.search}`;
-      if (nextPath !== currentPath) {
-        window.history.pushState(null, '', nextPath);
-      }
-    }
 
     if (options?.sectionId) {
       window.setTimeout(() => {
@@ -1080,7 +1202,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setAuthMode('signin');
     setCurrentPage('auth');
     if (typeof window !== 'undefined' && window.location.pathname !== '/auth') {
-      window.history.pushState(null, '', '/auth');
+      const currentManaged = readManagedHistoryState(
+        window.history.state,
+        currentPageRef.current
+      );
+      window.history.pushState(
+        buildManagedHistoryState(null, [...currentManaged.bjTrail, 'auth']),
+        '',
+        '/auth'
+      );
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);

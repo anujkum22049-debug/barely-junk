@@ -60,6 +60,34 @@ const SAMPLE_PRODUCTS = [
     averageRating: 4.8,
     reviewCount: 14,
   },
+  {
+    id: 'chips-classic-salted',
+    slug: 'potato-chips-classic-salted',
+    name: 'Himalayan Pink Salt Potato Chips',
+    shortName: 'Classic Salted Chips',
+    category: 'Chips',
+    subcategory: 'Classic',
+    inStock: true,
+    isActive: true,
+    shortDescription: 'Crisp small-batch potato chips lightly seasoned with pink salt.',
+    fullDescription: 'Farm-grown potatoes kettle-cooked in small batches with zero palm oil.',
+    ingredients: 'Potatoes, cold-pressed sunflower oil, Himalayan pink salt',
+    image: '/assets/products/classic-salted.jpg',
+    gallery: ['/assets/products/classic-salted.jpg'],
+    prices: {
+      '50g': { price: 45, mrp: 55, stockCount: 20, isAvailable: true },
+      '100g': { price: 89, mrp: 105, stockCount: 25, isAvailable: true },
+    },
+    availableSizes: ['50g', '100g'],
+    defaultSize: '100g',
+    isBestSeller: false,
+    isNew: true,
+    popularityScore: 88,
+    dietary: ['Zero Palm Oil'],
+    nutrition: [{ label: 'Energy', value: '510 kcal / 100g' }],
+    averageRating: 4.6,
+    reviewCount: 8,
+  },
 ];
 
 async function jsonResponse(route: Route, body: unknown, status = 200) {
@@ -397,5 +425,47 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     failState.customers = false;
     await customersAlert.getByRole('button', { name: 'Retry' }).click();
     await expect(customersAlert).toBeHidden();
+  });
+
+  test('browsing multiple product pages does not stack redundant entries in browser history', async ({
+    page,
+  }) => {
+    await setupMockApi(page);
+    await page.goto('/');
+    await expect(page.getByText('What We Sell').first()).toBeVisible();
+
+    const initialLength = await page.evaluate(() => window.history.length);
+
+    // Home -> Categories (/shop)
+    await page.getByRole('button', { name: /Shop Now/i }).click();
+    await expect(page).toHaveURL(/\/shop/);
+
+    // Visit Product 1 -> UI "Back to Categories" -> Visit Product 2 -> UI "Back to Categories" -> Visit Product 1
+    await page.getByRole('heading', { name: 'Peri Peri Roasted Makhana' }).click();
+    await expect(page).toHaveURL(/\/product\/roasted-makhana-peri-peri/);
+
+    await page.getByRole('button', { name: /Back to Categories/i }).click();
+    await expect(page).toHaveURL(/\/shop/);
+
+    await page.getByRole('heading', { name: 'Himalayan Pink Salt Potato Chips' }).click();
+    await expect(page).toHaveURL(/\/product\/potato-chips-classic-salted/);
+
+    await page.getByRole('button', { name: /Back to Categories/i }).click();
+    await expect(page).toHaveURL(/\/shop/);
+
+    await page.getByRole('heading', { name: 'Peri Peri Roasted Makhana' }).click();
+    await expect(page).toHaveURL(/\/product\/roasted-makhana-peri-peri/);
+
+    // At most 2 entries added beyond initial Home entry (/shop + current /product)
+    const lengthAfterMultipleProducts = await page.evaluate(() => window.history.length);
+    expect(lengthAfterMultipleProducts - initialLength).toBeLessThanOrEqual(2);
+
+    // First browser Back returns directly to Categories (/shop), skipping Product 2 & prior visits
+    await page.goBack();
+    await expect(page).toHaveURL(/\/shop/);
+
+    // Second browser Back returns directly to Home (/)
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
   });
 });
