@@ -265,10 +265,12 @@ router.get('/media/:id', async (req, res) => {
 // ---------------------------------------------------------------------------
 
 router.get('/store/settings', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   try {
     const active = await getActiveStoreSettings();
     const cf = getCashfreeServerConfig();
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
     res.json({
       settings: active.settings,
       cashfreeConfigured: cf.liveConfigured,

@@ -269,6 +269,17 @@ export function createDbRateLimitMiddleware(options: {
 // MongoDB-Backed Distributed Operation Locks (Multi-Instance Safe Refund/Cancel Mutex)
 // ---------------------------------------------------------------------------
 
+export class OperationLockUnavailableError extends Error {
+  readonly code = 'LOCK_UNAVAILABLE';
+  readonly statusCode = 503;
+  constructor(
+    message = 'Distributed order operation lock is unavailable. Please retry in a few moments.'
+  ) {
+    super(message);
+    this.name = 'OperationLockUnavailableError';
+  }
+}
+
 export interface OperationLockStore {
   tryClaimLock(params: {
     lockKey: string;
@@ -376,8 +387,13 @@ export async function acquireOrderOperationLock(
       localFallbackLocks.delete(lockKey);
     }
     return { acquired, ownerId, mode: 'db' };
-  } catch {
-    return { acquired: true, ownerId, mode: 'memory' };
+  } catch (err) {
+    localFallbackLocks.delete(lockKey);
+    throw new OperationLockUnavailableError(
+      err instanceof Error
+        ? `Distributed order lock failed (${err.message}). Please retry shortly.`
+        : 'Distributed order operation lock is unavailable. Please retry in a few moments.'
+    );
   }
 }
 

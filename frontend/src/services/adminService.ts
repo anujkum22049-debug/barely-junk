@@ -155,8 +155,8 @@ export function issueAdminOrderRefund(
   orderId: string,
   amountRupees: number,
   reason?: string
-): Promise<{ order: Order }> {
-  return apiRequest<{ order: Order }>(
+): Promise<{ order: Order; refundId?: string; reconciled?: boolean }> {
+  return apiRequest<{ order: Order; refundId?: string; reconciled?: boolean }>(
     `/api/admin/orders/${encodeURIComponent(orderId)}/refund`,
     {
       method: 'POST',

@@ -251,6 +251,10 @@ export function serializeOrder(
     refundType: string;
     refundedAmountPaise: number;
     lastRefundId: string | null;
+    pendingRefundId?: string | null;
+    pendingRefundAmountPaise?: number | null;
+    pendingRefundReason?: string | null;
+    pendingRefundCreatedAt?: string | null;
     lastWebhookEventId: string | null;
     lastEventCreatedAt: number | null;
     verifiedAt: string | null;
@@ -311,6 +315,14 @@ export function serializeOrder(
         refundType: paymentRow.refundType as RefundType,
         refundedAmount: paymentRow.refundedAmountPaise,
         lastRefundId: paymentRow.lastRefundId,
+        ...(paymentRow.pendingRefundId
+          ? {
+              pendingRefundId: paymentRow.pendingRefundId,
+              pendingRefundAmountPaise: paymentRow.pendingRefundAmountPaise ?? null,
+              pendingRefundReason: paymentRow.pendingRefundReason ?? null,
+              pendingRefundCreatedAt: paymentRow.pendingRefundCreatedAt ?? null,
+            }
+          : {}),
         lastWebhookEventId: paymentRow.lastWebhookEventId ?? undefined,
         lastEventCreatedAt: paymentRow.lastEventCreatedAt ?? undefined,
         verifiedAt: paymentRow.verifiedAt ?? undefined,

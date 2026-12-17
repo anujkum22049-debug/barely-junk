@@ -80,7 +80,6 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
     setRatingError('');
     setSubmitSuccess('');
     setEligibilityPopup(null);
-    setSelectedStars(customerReview?.rating ?? 0);
   }, [product.id]);
 
   useEffect(() => {

@@ -17,13 +17,16 @@ import {
   Lock,
   MessageSquare,
   Package,
+  Pencil,
   RefreshCw,
   RotateCcw,
+  Save,
   Search,
   Settings,
   ShieldCheck,
   ShoppingBag,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { AdminInventoryTab } from '../components/AdminInventoryTab';
@@ -81,6 +84,7 @@ import {
   hydrateBackendProduct,
 } from '../utils/catalog';
 import { getOrderStatusMeta, getPaymentStatusMeta } from '../utils/orderStatus';
+import { areStoreSettingsEqual } from '../utils/storeSettingsHelpers';
 
 type AdminTab =
   | 'overview'
@@ -108,6 +112,15 @@ const ADMIN_NAV_ITEMS: { id: AdminTab; label: string; icon: React.ReactNode }[] 
 ];
 
 
+
+function isAbortError(err: unknown): boolean {
+  return Boolean(
+    err &&
+      typeof err === 'object' &&
+      'name' in err &&
+      (err as { name?: string }).name === 'AbortError'
+  );
+}
 
 function formatDateTimeDisplay(iso: string): string {
   const parsed = new Date(iso);
@@ -151,6 +164,7 @@ export const AdminPage: React.FC = () => {
     refreshOrders,
     refreshMyReviews,
     refreshStoreSettings,
+    applyStoreSettings,
     syncProductRatingStats,
   } = useStore();
 
@@ -170,6 +184,7 @@ export const AdminPage: React.FC = () => {
   const [customers, setCustomers] = useState<AdminCustomerSummary[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
   const [storeSettingsDraft, setStoreSettingsDraft] = useState<StoreSettings | null>(null);
+  const [savedStoreSettings, setSavedStoreSettings] = useState<StoreSettings | null>(null);
   const [cashfreeConfigured, setCashfreeConfigured] = useState<boolean>(false);
   const [cashfreeEnvironment, setCashfreeEnvironment] = useState<'production' | 'unconfigured'>(
     'unconfigured'
@@ -181,6 +196,7 @@ export const AdminPage: React.FC = () => {
   const [ordersPage, setOrdersPage] = useState(1);
   const [ordersPagination, setOrdersPagination] = useState<AdminPaginationMeta | null>(null);
   const [ordersPageLoading, setOrdersPageLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState('');
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [cancelOrderId, setCancelOrderId] = useState<string | null>(null);
@@ -200,11 +216,13 @@ export const AdminPage: React.FC = () => {
   const [refundsPage, setRefundsPage] = useState(1);
   const [refundsPagination, setRefundsPagination] = useState<AdminPaginationMeta | null>(null);
   const [refundsPageLoading, setRefundsPageLoading] = useState(false);
+  const [refundsError, setRefundsError] = useState('');
   const [refundOrderId, setRefundOrderId] = useState<string | null>(null);
   const [refundAmountInput, setRefundAmountInput] = useState('');
   const [refundReasonInput, setRefundReasonInput] = useState('');
   const [refundConfirmStep, setRefundConfirmStep] = useState(false);
   const [refundBusy, setRefundBusy] = useState(false);
+  const [reconcilingRefundOrderId, setReconcilingRefundOrderId] = useState<string | null>(null);
 
   const [rawProductMedia, setRawProductMedia] = useState<
     Record<string, { image: string; gallery: string[] }>
@@ -224,6 +242,7 @@ export const AdminPage: React.FC = () => {
   const [customersPage, setCustomersPage] = useState(1);
   const [customersPagination, setCustomersPagination] = useState<AdminPaginationMeta | null>(null);
   const [customersPageLoading, setCustomersPageLoading] = useState(false);
+  const [customersError, setCustomersError] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [customerDetail, setCustomerDetail] = useState<AdminCustomerDetail | null>(null);
   const [loadingCustomerDetail, setLoadingCustomerDetail] = useState(false);
@@ -236,10 +255,13 @@ export const AdminPage: React.FC = () => {
   const [auditActionFilter, setAuditActionFilter] = useState<string>('All');
   const [auditSearch, setAuditSearch] = useState('');
 
-  // Store settings save & pause confirmation state
+  // Store settings edit-mode, save & pause confirmation state
+  const [isEditingSettings, setIsEditingSettings] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsSaveError, setSettingsSaveError] = useState('');
   const [savedStoreOpenState, setSavedStoreOpenState] = useState<boolean>(true);
   const [confirmPauseStore, setConfirmPauseStore] = useState(false);
+  const [pendingTabSwitch, setPendingTabSwitch] = useState<AdminTab | null>(null);
 
   // Admin step-up re-authentication modal state
   const [reauthModalOpen, setReauthModalOpen] = useState(false);
@@ -395,6 +417,12 @@ export const AdminPage: React.FC = () => {
       setCustomersPagination(customersRes.pagination ?? null);
       setAuditLogs(auditRes.auditLogs);
       setStoreSettingsDraft(settingsRes.settings);
+      setSavedStoreSettings(settingsRes.settings);
+      setIsEditingSettings(false);
+      setSettingsSaveError('');
+      setOrdersError('');
+      setRefundsError('');
+      setCustomersError('');
       setCashfreeConfigured(Boolean(settingsRes.cashfreeConfigured));
       setCashfreeEnvironment(
         settingsRes.cashfreeEnvironment ??
@@ -416,106 +444,148 @@ export const AdminPage: React.FC = () => {
     void loadAllAdminData();
   }, [loadAllAdminData]);
 
+  const fetchOrdersNow = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isAdmin) return;
+      setOrdersPageLoading(true);
+      setOrdersError('');
+      try {
+        const res = await fetchAdminOrders(
+          {
+            page: ordersPage,
+            limit: 50,
+            status: orderFilter,
+            search: orderSearch,
+          },
+          signal
+        );
+        setOrders(res.orders.map(hydrateBackendOrderImages));
+        setOrdersPagination(res.pagination ?? null);
+        setOrdersError('');
+      } catch (err) {
+        if (!isAbortError(err)) {
+          setOrdersError(
+            err instanceof Error ? err.message : 'Unable to load orders.'
+          );
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setOrdersPageLoading(false);
+        }
+      }
+    },
+    [isAdmin, orderFilter, orderSearch, ordersPage]
+  );
+
   useEffect(() => {
     if (!isAdmin || !initialLoadDoneRef.current) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      setOrdersPageLoading(true);
-      void fetchAdminOrders(
-        {
-          page: ordersPage,
-          limit: 50,
-          status: orderFilter,
-          search: orderSearch,
-        },
-        controller.signal
-      )
-        .then((res) => {
-          setOrders(res.orders.map(hydrateBackendOrderImages));
-          setOrdersPagination(res.pagination ?? null);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setOrdersPageLoading(false);
-          }
-        });
+      void fetchOrdersNow(controller.signal);
     }, orderSearch.trim() ? 220 : 0);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [isAdmin, ordersPage, orderFilter, orderSearch]);
+  }, [fetchOrdersNow, isAdmin, orderSearch]);
+
+  const fetchRefundsNow = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isAdmin) return;
+      setRefundsPageLoading(true);
+      setRefundsError('');
+      try {
+        const res = await fetchAdminRefunds(
+          {
+            page: refundsPage,
+            limit: 50,
+            filter: refundFilter,
+            search: refundSearch,
+          },
+          signal
+        );
+        setRefundSummaries(
+          res.refunds.map((entry) => ({
+            ...entry,
+            order: hydrateBackendOrderImages(entry.order),
+          }))
+        );
+        setRefundsPagination(res.pagination ?? null);
+        setRefundsError('');
+      } catch (err) {
+        if (!isAbortError(err)) {
+          setRefundsError(
+            err instanceof Error ? err.message : 'Unable to load refund records.'
+          );
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setRefundsPageLoading(false);
+        }
+      }
+    },
+    [isAdmin, refundFilter, refundSearch, refundsPage]
+  );
 
   useEffect(() => {
     if (!isAdmin || !initialLoadDoneRef.current) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      setRefundsPageLoading(true);
-      void fetchAdminRefunds(
-        {
-          page: refundsPage,
-          limit: 50,
-          filter: refundFilter,
-          search: refundSearch,
-        },
-        controller.signal
-      )
-        .then((res) => {
-          setRefundSummaries(
-            res.refunds.map((entry) => ({
-              ...entry,
-              order: hydrateBackendOrderImages(entry.order),
-            }))
-          );
-          setRefundsPagination(res.pagination ?? null);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setRefundsPageLoading(false);
-          }
-        });
+      void fetchRefundsNow(controller.signal);
     }, refundSearch.trim() ? 220 : 0);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [isAdmin, refundsPage, refundFilter, refundSearch]);
+  }, [fetchRefundsNow, isAdmin, refundSearch]);
+
+  const fetchCustomersNow = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isAdmin) return;
+      setCustomersPageLoading(true);
+      setCustomersError('');
+      try {
+        const res = await fetchAdminCustomers(
+          {
+            page: customersPage,
+            limit: 50,
+            filter: customerFilter,
+            search: customerSearch,
+          },
+          signal
+        );
+        setCustomers(res.customers);
+        setCustomersPagination(res.pagination ?? null);
+        setCustomersError('');
+      } catch (err) {
+        if (!isAbortError(err)) {
+          setCustomersError(
+            err instanceof Error ? err.message : 'Unable to load customer directory.'
+          );
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setCustomersPageLoading(false);
+        }
+      }
+    },
+    [customerFilter, customerSearch, customersPage, isAdmin]
+  );
 
   useEffect(() => {
     if (!isAdmin || !initialLoadDoneRef.current) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      setCustomersPageLoading(true);
-      void fetchAdminCustomers(
-        {
-          page: customersPage,
-          limit: 50,
-          filter: customerFilter,
-          search: customerSearch,
-        },
-        controller.signal
-      )
-        .then((res) => {
-          setCustomers(res.customers);
-          setCustomersPagination(res.pagination ?? null);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setCustomersPageLoading(false);
-          }
-        });
+      void fetchCustomersNow(controller.signal);
     }, customerSearch.trim() ? 220 : 0);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [isAdmin, customersPage, customerFilter, customerSearch]);
+  }, [customerSearch, fetchCustomersNow, isAdmin]);
 
   const refreshAuditTrail = useCallback(() => {
     void fetchAdminAuditLogs()
@@ -552,9 +622,19 @@ export const AdminPage: React.FC = () => {
       .then((res) => {
         setOrders(res.orders.map(hydrateBackendOrderImages));
         setOrdersPagination(res.pagination ?? null);
+        setOrdersError('');
       })
-      .catch(() => {});
+      .catch((err) => {
+        setOrdersError(
+          err instanceof Error ? err.message : 'Unable to refresh orders.'
+        );
+      });
   }, [orderFilter, orderSearch, ordersPage]);
+
+  const refreshAdminOrdersListRef = useRef(refreshAdminOrdersList);
+  useEffect(() => {
+    refreshAdminOrdersListRef.current = refreshAdminOrdersList;
+  }, [refreshAdminOrdersList]);
 
   useEffect(() => {
     if (!isAdmin || !initialLoadDoneRef.current) return;
@@ -571,7 +651,7 @@ export const AdminPage: React.FC = () => {
         return;
       }
       if (activeTab === 'orders') {
-        refreshAdminOrdersList();
+        refreshAdminOrdersListRef.current();
         void fetchAdminOverview()
           .then((ovRes) => setMetrics(ovRes.metrics))
           .catch(() => {});
@@ -595,7 +675,7 @@ export const AdminPage: React.FC = () => {
       window.clearInterval(intervalId);
       window.removeEventListener('focus', syncLiveTab);
     };
-  }, [activeTab, isAdmin, refreshAdminOrdersList]);
+  }, [activeTab, isAdmin]);
 
   const refreshRefundSummaries = useCallback(() => {
     void fetchAdminRefunds({
@@ -612,8 +692,13 @@ export const AdminPage: React.FC = () => {
           }))
         );
         setRefundsPagination(res.pagination ?? null);
+        setRefundsError('');
       })
-      .catch(() => {});
+      .catch((err) => {
+        setRefundsError(
+          err instanceof Error ? err.message : 'Unable to refresh refund records.'
+        );
+      });
   }, [refundFilter, refundSearch, refundsPage]);
 
   const filteredOrders = useMemo(() => {
@@ -756,6 +841,27 @@ export const AdminPage: React.FC = () => {
   }, [auditActionFilter, auditLogs, auditSearch, auditTargetFilter]);
 
   const recentOrders = useMemo(() => orders.slice(0, 5), [orders]);
+
+  const isSettingsDirty = useMemo(
+    () =>
+      Boolean(
+        isEditingSettings &&
+          savedStoreSettings &&
+          storeSettingsDraft &&
+          !areStoreSettingsEqual(savedStoreSettings, storeSettingsDraft)
+      ),
+    [isEditingSettings, savedStoreSettings, storeSettingsDraft]
+  );
+
+  useEffect(() => {
+    if (!isSettingsDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isSettingsDirty]);
 
   if (authLoading) {
     return (
@@ -963,7 +1069,9 @@ export const AdminPage: React.FC = () => {
       refreshRefundSummaries();
       refreshAuditTrail();
       showToast(
-        `Refund processed (${updated.payment?.paymentStatus ?? 'Updated'}) for #${orderId}`
+        res.reconciled
+          ? `Reconciled Cashfree refund (${res.refundId ?? 'Completed'}) for #${orderId}`
+          : `Refund processed (${updated.payment?.paymentStatus ?? 'Updated'}) for #${orderId}`
       );
     } catch (err) {
       if (!openStepUpModalIfRequired(err)) {
@@ -971,6 +1079,44 @@ export const AdminPage: React.FC = () => {
       }
     } finally {
       setRefundBusy(false);
+    }
+  };
+
+  const handleReconcilePendingRefund = async (order: Order) => {
+    const pendingId = order.payment?.pendingRefundId;
+    if (!pendingId || reconcilingRefundOrderId) return;
+    const totalPaise = order.payment?.amount ?? rupeesToPaise(order.total);
+    const refundedPaise = order.payment?.refundedAmount ?? 0;
+    const remainingPaise = Math.max(0, totalPaise - refundedPaise);
+    const pendingPaise = order.payment?.pendingRefundAmountPaise ?? remainingPaise;
+    const amountRupees = paiseToRupees(Math.max(100, pendingPaise));
+
+    setReconcilingRefundOrderId(order.id);
+    try {
+      const res = await issueAdminOrderRefund(
+        order.id,
+        amountRupees,
+        order.payment?.pendingRefundReason || 'Reconcile pending Cashfree refund'
+      );
+      const updated = hydrateBackendOrderImages(res.order);
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? updated : o)));
+      void refreshOrders();
+      refreshInventoryAndOverview();
+      refreshRefundSummaries();
+      refreshAuditTrail();
+      showToast(
+        res.reconciled
+          ? `Reconciled Cashfree refund ${res.refundId ?? pendingId} for #${order.id}`
+          : `Refund updated (${updated.payment?.paymentStatus ?? 'Synced'}) for #${order.id}`
+      );
+    } catch (err) {
+      if (!openStepUpModalIfRequired(err)) {
+        showToast(
+          err instanceof Error ? err.message : 'Unable to sync pending refund.'
+        );
+      }
+    } finally {
+      setReconcilingRefundOrderId(null);
     }
   };
 
@@ -1033,18 +1179,53 @@ export const AdminPage: React.FC = () => {
     }
   };
 
+  const handleSelectTab = (nextTab: AdminTab) => {
+    if (nextTab === activeTab) return;
+    if (activeTab === 'settings' && isSettingsDirty) {
+      setPendingTabSwitch(nextTab);
+      return;
+    }
+    setActiveTab(nextTab);
+  };
+
+  const handleEnableSettingsEditing = () => {
+    setSettingsSaveError('');
+    setConfirmPauseStore(false);
+    setIsEditingSettings(true);
+  };
+
+  const handleCancelSettingsEditing = () => {
+    if (savedStoreSettings) {
+      setStoreSettingsDraft(savedStoreSettings);
+      setSavedStoreOpenState(savedStoreSettings.isStoreOpen);
+    }
+    setConfirmPauseStore(false);
+    setSettingsSaveError('');
+    setIsEditingSettings(false);
+    showToast('Unsaved store settings discarded.');
+  };
+
   const handleSaveStoreSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!storeSettingsDraft) return;
+    if (!storeSettingsDraft || !isEditingSettings) return;
     if (savedStoreOpenState && !storeSettingsDraft.isStoreOpen && !confirmPauseStore) {
       setConfirmPauseStore(true);
       return;
     }
 
     setSettingsBusy(true);
+    setSettingsSaveError('');
     try {
       const res = await updateAdminStoreSettings(storeSettingsDraft);
       setStoreSettingsDraft(res.settings);
+      setSavedStoreSettings(res.settings);
+      const nextCfConfigured =
+        typeof res.cashfreeConfigured === 'boolean'
+          ? res.cashfreeConfigured
+          : cashfreeConfigured;
+      const nextCfEnv =
+        res.cashfreeEnvironment ??
+        (nextCfConfigured ? 'production' : 'unconfigured');
       if (typeof res.cashfreeConfigured === 'boolean') {
         setCashfreeConfigured(res.cashfreeConfigured);
       }
@@ -1055,13 +1236,21 @@ export const AdminPage: React.FC = () => {
       }
       setSavedStoreOpenState(res.settings.isStoreOpen);
       setConfirmPauseStore(false);
-      await refreshStoreSettings();
+      setIsEditingSettings(false);
+      applyStoreSettings(res.settings, {
+        cashfreeConfigured: nextCfConfigured,
+        cashfreeEnvironment: nextCfEnv,
+      });
+      await refreshStoreSettings({ forceDbCheck: true });
       refreshInventoryAndOverview();
       refreshAuditTrail();
       showToast('Store settings saved and live across storefront.');
     } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to save store settings.';
+      setSettingsSaveError(msg);
       if (!openStepUpModalIfRequired(err)) {
-        showToast(err instanceof Error ? err.message : 'Unable to save store settings.');
+        showToast(msg);
       }
     } finally {
       setSettingsBusy(false);
@@ -1124,7 +1313,7 @@ export const AdminPage: React.FC = () => {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => handleSelectTab(item.id)}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   active
                     ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
@@ -1164,7 +1353,7 @@ export const AdminPage: React.FC = () => {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleSelectTab(item.id)}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#e8f0e6] text-[#1D3F1E]'
@@ -1578,6 +1767,21 @@ export const AdminPage: React.FC = () => {
             {/* ORDERS MODULE */}
             {activeTab === 'orders' && (
               <div className="space-y-4">
+                {ordersError && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-3"
+                  >
+                    <span>{ordersError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void fetchOrdersNow()}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold text-xs text-red-800 hover:bg-red-100 cursor-pointer shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
                 <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-3">
                   {/* Single clean row of all 7 status filters on desktop */}
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1926,6 +2130,38 @@ export const AdminPage: React.FC = () => {
                                 </button>
                               </div>
                             )}
+
+                            {order.payment?.pendingRefundId && (
+                              <div
+                                role="status"
+                                className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+                              >
+                                <div className="text-xs text-amber-900 space-y-0.5">
+                                  <p className="font-bold">
+                                    Pending Cashfree Refund Reconciliation ({order.payment.pendingRefundId})
+                                  </p>
+                                  <p className="tabular-nums">
+                                    Amount: ₹
+                                    {paiseToRupees(
+                                      order.payment.pendingRefundAmountPaise ?? 0
+                                    )}
+                                    {order.payment.pendingRefundReason
+                                      ? ` · ${order.payment.pendingRefundReason}`
+                                      : ''}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={reconcilingRefundOrderId === order.id}
+                                  onClick={() => void handleReconcilePendingRefund(order)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  {reconcilingRefundOrderId === order.id
+                                    ? 'Syncing...'
+                                    : 'Sync / Complete Pending Refund'}
+                                </button>
+                              </div>
+                            )}
                           </div>
 
                           {/* Expanded Order Details + Shipment Tracking */}
@@ -2209,6 +2445,21 @@ export const AdminPage: React.FC = () => {
             {/* REFUNDS MODULE */}
             {activeTab === 'refunds' && (
               <div className="space-y-4">
+                {refundsError && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-3"
+                  >
+                    <span>{refundsError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void fetchRefundsNow()}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold text-xs text-red-800 hover:bg-red-100 cursor-pointer shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
                 <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -2328,6 +2579,38 @@ export const AdminPage: React.FC = () => {
                               </button>
                             )}
                           </div>
+
+                          {order.payment?.pendingRefundId && (
+                            <div
+                              role="status"
+                              className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+                            >
+                              <div className="text-xs text-amber-900 space-y-0.5">
+                                <p className="font-bold">
+                                  Pending Refund Reconcile Required ({order.payment.pendingRefundId})
+                                </p>
+                                <p className="tabular-nums">
+                                  Amount: ₹
+                                  {paiseToRupees(
+                                    order.payment.pendingRefundAmountPaise ?? remainingPaise
+                                  )}
+                                  {order.payment.pendingRefundReason
+                                    ? ` · ${order.payment.pendingRefundReason}`
+                                    : ''}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={reconcilingRefundOrderId === order.id}
+                                onClick={() => void handleReconcilePendingRefund(order)}
+                                className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                {reconcilingRefundOrderId === order.id
+                                  ? 'Syncing...'
+                                  : 'Sync / Complete Pending Refund'}
+                              </button>
+                            </div>
+                          )}
 
                           {showForm && (
                             <form
@@ -2514,6 +2797,21 @@ export const AdminPage: React.FC = () => {
             {/* CUSTOMERS DIRECTORY MODULE */}
             {activeTab === 'customers' && (
               <div className="space-y-4">
+                {customersError && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-3"
+                  >
+                    <span>{customersError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void fetchCustomersNow()}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold text-xs text-red-800 hover:bg-red-100 cursor-pointer shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
                 <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
@@ -2994,15 +3292,90 @@ export const AdminPage: React.FC = () => {
                     onSubmit={(e) => void handleSaveStoreSettings(e)}
                     className="bg-white rounded-2xl border border-[#EAE5D9] p-5 sm:p-6 space-y-6"
                   >
-                    <div className="border-b border-[#EAE6DC] pb-4">
-                      <h2 className="font-display text-lg font-extrabold text-[#1D3F1E]">
-                        Store Configuration &amp; Checkout Rules
-                      </h2>
-                      <p className="text-xs text-neutral-600 mt-0.5">
-                        Settings are persisted in MongoDB Atlas and enforced live across cart totals, checkout validation, support page, and admin alerts.
-                      </p>
+                    <div className="border-b border-[#EAE6DC] pb-4 flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="font-display text-lg font-extrabold text-[#1D3F1E]">
+                            Store Configuration &amp; Checkout Rules
+                          </h2>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                              isEditingSettings
+                                ? 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]'
+                                : 'bg-[#F6F3EA] text-[#1D3F1E] border border-[#EAE5D9]'
+                            }`}
+                          >
+                            {isEditingSettings ? 'Editing Mode' : 'View Mode (Read-Only)'}
+                          </span>
+                          {isSettingsDirty && (
+                            <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-900 border border-amber-300">
+                              Unsaved changes
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-neutral-600 mt-0.5">
+                          Settings are persisted in MongoDB Atlas and enforced live across cart totals, checkout validation, support page, and admin alerts.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {!isEditingSettings ? (
+                          <button
+                            type="button"
+                            onClick={handleEnableSettingsEditing}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Enable Editing</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={settingsBusy}
+                              onClick={handleCancelSettingsEditing}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F1ECE0] text-xs font-semibold text-neutral-700 transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Cancel</span>
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={settingsBusy}
+                              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                                confirmPauseStore
+                                  ? 'bg-red-700 hover:bg-red-800'
+                                  : 'bg-[#1D3F1E] hover:bg-[#3a6b35]'
+                              }`}
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              <span>
+                                {settingsBusy
+                                  ? 'Saving...'
+                                  : confirmPauseStore
+                                    ? 'Confirm Pause & Save'
+                                    : 'Save Changes'}
+                              </span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
 
+                    {settingsSaveError && (
+                      <div
+                        role="alert"
+                        className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2"
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                        <span>{settingsSaveError}</span>
+                      </div>
+                    )}
+
+                    <fieldset
+                      disabled={!isEditingSettings || settingsBusy}
+                      className="space-y-6 disabled:opacity-90"
+                    >
                     {/* Brand & Support Details */}
                     <div className="space-y-3">
                       <h3 className="font-display text-sm font-bold text-[#1D3F1E]">
@@ -3508,7 +3881,7 @@ export const AdminPage: React.FC = () => {
                           </label>
                           <input
                             type="text"
-                            maxLength={32}
+                            maxLength={30}
                             placeholder="15-character GSTIN"
                             value={storeSettingsDraft.gstin ?? ''}
                             onChange={(e) =>
@@ -3525,7 +3898,7 @@ export const AdminPage: React.FC = () => {
                           </label>
                           <input
                             type="text"
-                            maxLength={32}
+                            maxLength={30}
                             placeholder="14-digit FSSAI license number"
                             value={storeSettingsDraft.fssaiLicense ?? ''}
                             onChange={(e) =>
@@ -3590,27 +3963,56 @@ export const AdminPage: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                    </fieldset>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#EAE6DC]">
                       <span className="text-[11px] text-neutral-500">
                         {storeSettingsDraft.updatedAt
                           ? `Last updated: ${formatDateTimeDisplay(storeSettingsDraft.updatedAt)}`
                           : 'Using default store configuration'}
                       </span>
-                      <button
-                        type="submit"
-                        disabled={settingsBusy}
-                        className={`px-5 py-2.5 rounded-xl text-white text-xs font-semibold cursor-pointer disabled:opacity-60 ${
-                          confirmPauseStore
-                            ? 'bg-red-700 hover:bg-red-800'
-                            : 'bg-[#1D3F1E] hover:bg-[#3a6b35]'
-                        }`}
-                      >
-                        {settingsBusy
-                          ? 'Saving Settings...'
-                          : confirmPauseStore
-                            ? 'Confirm Pause & Save Settings'
-                            : 'Save Store Settings'}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!isEditingSettings ? (
+                          <button
+                            type="button"
+                            onClick={handleEnableSettingsEditing}
+                            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Enable Editing</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={settingsBusy}
+                              onClick={handleCancelSettingsEditing}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F1ECE0] text-xs font-semibold text-neutral-700 cursor-pointer disabled:opacity-60"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Cancel</span>
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={settingsBusy}
+                              className={`inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-white text-xs font-semibold cursor-pointer disabled:opacity-60 ${
+                                confirmPauseStore
+                                  ? 'bg-red-700 hover:bg-red-800'
+                                  : 'bg-[#1D3F1E] hover:bg-[#3a6b35]'
+                              }`}
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              <span>
+                                {settingsBusy
+                                  ? 'Saving Changes...'
+                                  : confirmPauseStore
+                                    ? 'Confirm Pause & Save Settings'
+                                    : 'Save Changes'}
+                              </span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </form>
                 )}
@@ -3729,6 +4131,61 @@ export const AdminPage: React.FC = () => {
                 {reauthBusy ? 'Verifying...' : 'Confirm Identity'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {pendingTabSwitch && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unsaved-settings-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white border border-[#EAE5D9] shadow-xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2
+                  id="unsaved-settings-dialog-title"
+                  className="font-display text-base font-bold text-[#1D3F1E]"
+                >
+                  Discard Unsaved Store Settings?
+                </h2>
+                <p className="text-xs text-neutral-600 leading-relaxed">
+                  You have unsaved changes in Store Configuration. Leaving this tab now will discard your draft edits and restore the last saved values.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingTabSwitch(null)}
+                className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F1ECE0] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingTabSwitch;
+                  if (savedStoreSettings) {
+                    setStoreSettingsDraft(savedStoreSettings);
+                    setSavedStoreOpenState(savedStoreSettings.isStoreOpen);
+                  }
+                  setConfirmPauseStore(false);
+                  setSettingsSaveError('');
+                  setIsEditingSettings(false);
+                  setPendingTabSwitch(null);
+                  setActiveTab(target);
+                }}
+                className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                Discard &amp; Switch Tab
+              </button>
+            </div>
           </div>
         </div>
       )}

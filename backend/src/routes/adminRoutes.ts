@@ -37,8 +37,15 @@ import type {
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import {
   cashfreeApiRequest,
+  fetchCashfreeRefundStatus,
   getCashfreeServerConfig,
 } from '../services/config.ts';
+import {
+  executeIdempotentCashfreeRefund,
+  type GatewayRefundStatusSnapshot,
+  type PendingRefundClaim,
+  type PendingRefundRecord,
+} from '../services/refundExecution.ts';
 import {
   buildOrderCancelledEmail,
   buildOrderDispatchedEmail,
@@ -95,9 +102,11 @@ export class ProductReferencedInOrdersError extends Error {}
 export class OrderNotFoundError extends Error {}
 export class InvalidOrderCancelError extends Error {
   code: string;
-  constructor(code: string, message: string) {
+  statusCode?: number;
+  constructor(code: string, message: string, statusCode?: number) {
     super(message);
     this.code = code;
+    this.statusCode = statusCode;
   }
 }
 export class InventoryVariantNotFoundError extends Error {}
@@ -793,13 +802,27 @@ export interface CancelOrderStore {
     amountPaise: number;
     refundedAmountPaise: number;
     isTestPayment?: boolean;
+    pendingRefundId?: string | null;
+    pendingRefundAmountPaise?: number | null;
+    pendingRefundReason?: string | null;
+    pendingRefundCreatedAt?: string | null;
   } | null>;
+  recordPendingRefund?: (
+    paymentId: string,
+    claim: PendingRefundClaim
+  ) => Promise<{ claimed: true } | { claimed: false; existing: PendingRefundRecord }>;
+  clearPendingRefund?: (paymentId: string, refundId: string) => Promise<void>;
+  fetchGatewayRefundStatus?: (params: {
+    cashfreeOrderId: string;
+    refundId: string;
+  }) => Promise<GatewayRefundStatusSnapshot | null>;
   issueGatewayRefund(params: {
     cashfreeOrderId: string;
     cashfreePaymentId: string;
     amountPaise: number;
     reason: string;
-  }): Promise<{ refundId: string }>;
+    refundId?: string;
+  }): Promise<{ refundId: string; refundStatus?: string }>;
   applyCancellationTx(params: {
     orderId: string;
     reason: string;
@@ -925,16 +948,68 @@ export async function cancelAdminOrderWithGuard(
         );
       }
 
-      const res = await store.issueGatewayRefund({
-        cashfreeOrderId: payment.cashfreeOrderId,
-        cashfreePaymentId: payment.cashfreePaymentId,
-        amountPaise: remainingPaise,
-        reason: input.reason,
-      });
-      const refundId = res.refundId;
+      let refundId: string;
+      let effectiveAmountPaise = remainingPaise;
+      let gatewayRefundPending = false;
 
-      const nextTotal = payment.refundedAmountPaise + remainingPaise;
-      const derived = deriveRefundState(payment.amountPaise, nextTotal);
+      if (store.recordPendingRefund && store.clearPendingRefund) {
+        const paymentId = payment.id;
+        const execOutcome = await executeIdempotentCashfreeRefund(
+          {
+            recordPendingRefund: (claim) => store.recordPendingRefund!(paymentId, claim),
+            clearPendingRefund: (targetRefundId) =>
+              store.clearPendingRefund!(paymentId, targetRefundId),
+            fetchGatewayRefundStatus: store.fetchGatewayRefundStatus,
+            issueGatewayRefund: ({ cashfreeOrderId, cashfreePaymentId, amountPaise, reason, refundId: claimId }) =>
+              store.issueGatewayRefund({
+                cashfreeOrderId,
+                cashfreePaymentId,
+                amountPaise,
+                reason: reason ?? input.reason,
+                refundId: claimId,
+              }),
+          },
+          {
+            cashfreeOrderId: payment.cashfreeOrderId,
+            cashfreePaymentId: payment.cashfreePaymentId,
+            amountPaise: remainingPaise,
+            reason: input.reason,
+            existingPending: {
+              pendingRefundId: payment.pendingRefundId,
+              pendingRefundAmountPaise: payment.pendingRefundAmountPaise,
+              pendingRefundReason: payment.pendingRefundReason,
+              pendingRefundCreatedAt: payment.pendingRefundCreatedAt,
+            },
+            nowIso,
+          }
+        );
+
+        if (!execOutcome.ok) {
+          throw new InvalidOrderCancelError(
+            execOutcome.code,
+            execOutcome.message,
+            execOutcome.status
+          );
+        }
+
+        refundId = execOutcome.refundId;
+        effectiveAmountPaise = Math.min(remainingPaise, Math.max(1, execOutcome.amountPaise));
+        gatewayRefundPending = execOutcome.gatewayRefundPending;
+      } else {
+        const res = await store.issueGatewayRefund({
+          cashfreeOrderId: payment.cashfreeOrderId,
+          cashfreePaymentId: payment.cashfreePaymentId,
+          amountPaise: remainingPaise,
+          reason: input.reason,
+        });
+        refundId = res.refundId;
+      }
+
+      const nextTotal = Math.min(
+        payment.amountPaise,
+        payment.refundedAmountPaise + effectiveAmountPaise
+      );
+      const derived = deriveRefundState(payment.amountPaise, nextTotal, gatewayRefundPending);
       refundPayload = {
         paymentId: payment.id,
         refundId,
@@ -972,14 +1047,30 @@ export async function resolveRefundGatewayExecution(input: {
   razorpayPaymentId?: string | null | undefined;
   amountPaise: number;
   reason?: string;
+  existingPending?: PendingRefundRecord | null;
+  recordPendingRefund?: (
+    claim: PendingRefundClaim
+  ) => Promise<{ claimed: true } | { claimed: false; existing: PendingRefundRecord }>;
+  clearPendingRefund?: (refundId: string) => Promise<void>;
+  fetchGatewayRefundStatus?: (params: {
+    cashfreeOrderId: string;
+    refundId: string;
+  }) => Promise<GatewayRefundStatusSnapshot | null>;
   issueGatewayRefund: (params: {
     cashfreeOrderId: string;
     cashfreePaymentId: string;
     amountPaise: number;
     reason?: string;
-  }) => Promise<{ refundId: string }>;
+    refundId?: string;
+  }) => Promise<{ refundId: string; refundStatus?: string }>;
 }): Promise<
-  | { ok: true; refundId: string }
+  | {
+      ok: true;
+      refundId: string;
+      amountPaise?: number;
+      reconciled?: boolean;
+      gatewayRefundPending?: boolean;
+    }
   | { ok: false; status: number; code: string; message: string }
 > {
   if (!input.liveGatewayConfigured) {
@@ -1012,6 +1103,24 @@ export async function resolveRefundGatewayExecution(input: {
       message:
         'Cannot issue production refund because Cashfree order or payment ID is missing on this payment record.',
     };
+  }
+
+  if (input.recordPendingRefund && input.clearPendingRefund) {
+    return executeIdempotentCashfreeRefund(
+      {
+        recordPendingRefund: input.recordPendingRefund,
+        clearPendingRefund: input.clearPendingRefund,
+        fetchGatewayRefundStatus: input.fetchGatewayRefundStatus,
+        issueGatewayRefund: input.issueGatewayRefund,
+      },
+      {
+        cashfreeOrderId: input.cashfreeOrderId,
+        cashfreePaymentId: input.cashfreePaymentId,
+        amountPaise: input.amountPaise,
+        reason: input.reason,
+        existingPending: input.existingPending,
+      }
+    );
   }
 
   try {
@@ -1854,16 +1963,84 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
                 amountPaise: 1,
                 refundedAmountPaise: 1,
                 isTestPayment: 1,
+                pendingRefundId: 1,
+                pendingRefundAmountPaise: 1,
+                pendingRefundReason: 1,
+                pendingRefundCreatedAt: 1,
               },
             }
           );
           return row ?? null;
         },
-        async issueGatewayRefund({ cashfreeOrderId, amountPaise, reason }) {
-          const refundId = `cfref_${crypto.randomBytes(8).toString('hex')}`;
+        async recordPendingRefund(paymentId, claim) {
+          const updated = await cols.payments.findOneAndUpdate(
+            {
+              id: paymentId,
+              $or: [{ pendingRefundId: null }, { pendingRefundId: { $exists: false } }],
+            },
+            {
+              $set: {
+                pendingRefundId: claim.pendingRefundId,
+                pendingRefundAmountPaise: claim.pendingRefundAmountPaise,
+                pendingRefundReason: claim.pendingRefundReason,
+                pendingRefundCreatedAt: claim.pendingRefundCreatedAt,
+              },
+            },
+            { returnDocument: 'after', projection: { _id: 0, pendingRefundId: 1 } }
+          );
+          if (updated) {
+            return { claimed: true as const };
+          }
+          const latest = await cols.payments.findOne(
+            { id: paymentId },
+            {
+              projection: {
+                _id: 0,
+                pendingRefundId: 1,
+                pendingRefundAmountPaise: 1,
+                pendingRefundReason: 1,
+                pendingRefundCreatedAt: 1,
+              },
+            }
+          );
+          return {
+            claimed: false as const,
+            existing: {
+              pendingRefundId: latest?.pendingRefundId ?? null,
+              pendingRefundAmountPaise: latest?.pendingRefundAmountPaise ?? null,
+              pendingRefundReason: latest?.pendingRefundReason ?? null,
+              pendingRefundCreatedAt: latest?.pendingRefundCreatedAt ?? null,
+            },
+          };
+        },
+        async clearPendingRefund(paymentId, targetRefundId) {
+          await cols.payments.updateOne(
+            { id: paymentId, pendingRefundId: targetRefundId },
+            {
+              $set: {
+                pendingRefundId: null,
+                pendingRefundAmountPaise: null,
+                pendingRefundReason: null,
+                pendingRefundCreatedAt: null,
+              },
+            }
+          );
+        },
+        async fetchGatewayRefundStatus({ cashfreeOrderId, refundId }) {
+          const cfStatus = await fetchCashfreeRefundStatus(cashfreeOrderId, refundId);
+          return {
+            refundId: cfStatus.refund_id || (cfStatus.cf_refund_id ? String(cfStatus.cf_refund_id) : undefined),
+            cfRefundId: cfStatus.cf_refund_id,
+            refundStatus: cfStatus.refund_status,
+            refundAmount: cfStatus.refund_amount,
+          };
+        },
+        async issueGatewayRefund({ cashfreeOrderId, amountPaise, reason, refundId: claimedRefundId }) {
+          const refundId = claimedRefundId || `cfref_${crypto.randomBytes(8).toString('hex')}`;
           const cfRefund = await cashfreeApiRequest<{
             cf_refund_id?: string | number;
             refund_id?: string;
+            refund_status?: string;
           }>(`/orders/${encodeURIComponent(cashfreeOrderId)}/refunds`, {
             method: 'POST',
             idempotencyKey: refundId,
@@ -1875,10 +2052,12 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
           });
           return {
             refundId: cfRefund.refund_id || String(cfRefund.cf_refund_id || refundId),
+            refundStatus: cfRefund.refund_status,
           };
         },
         async applyCancellationTx({ orderId: targetOrderId, reason, nowIso, refund }) {
-          return runMongoTransaction(async (session) => {
+          return runMongoTransaction(
+            async (session) => {
             const claimedOrder = await cols.orders.findOneAndUpdate(
               { id: targetOrderId, status: { $ne: 'Cancelled' } },
               {
@@ -1915,6 +2094,10 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
                     refundType: refund.refundType,
                     refundedAmountPaise: refund.nextRefundedAmountPaise,
                     lastRefundId: refund.refundId,
+                    pendingRefundId: null,
+                    pendingRefundAmountPaise: null,
+                    pendingRefundReason: null,
+                    pendingRefundCreatedAt: null,
                     updatedAt: nowIso,
                   },
                 },
@@ -2056,7 +2239,9 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
             );
 
             return { restoredUnits, inventoryTransition };
-          });
+          },
+          { requireTransaction: true }
+        );
         },
       },
       {
@@ -2122,7 +2307,7 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
       return;
     }
     if (err instanceof InvalidOrderCancelError) {
-      res.status(409).json({ code: err.code, message: err.message });
+      res.status(err.statusCode ?? 409).json({ code: err.code, message: err.message });
       return;
     }
     if (err instanceof ConcurrentRefundConflictError) {
@@ -2280,7 +2465,9 @@ router.post('/orders/:id/resolve-shortage', async (req: AuthRequest, res, next) 
       );
 
       return ord;
-    });
+    },
+    { requireTransaction: true }
+  );
 
     const [items, paymentRow, ownerRow] = await Promise.all([
       cols.orderItems.find({ orderId }, { projection: { _id: 0 } }).toArray(),
@@ -2393,11 +2580,88 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
       razorpayPaymentId: paymentRow.razorpayPaymentId,
       amountPaise: requestedPaise,
       reason: parsed.data.reason,
-      issueGatewayRefund: async ({ cashfreeOrderId, amountPaise, reason }) => {
-        const refundId = `cfref_${crypto.randomBytes(8).toString('hex')}`;
+      existingPending: {
+        pendingRefundId: paymentRow.pendingRefundId,
+        pendingRefundAmountPaise: paymentRow.pendingRefundAmountPaise,
+        pendingRefundReason: paymentRow.pendingRefundReason,
+        pendingRefundCreatedAt: paymentRow.pendingRefundCreatedAt,
+      },
+      recordPendingRefund: async (claim) => {
+        const claimedPay = await cols.payments.findOneAndUpdate(
+          {
+            id: paymentRow.id,
+            $or: [{ pendingRefundId: null }, { pendingRefundId: { $exists: false } }],
+          },
+          {
+            $set: {
+              pendingRefundId: claim.pendingRefundId,
+              pendingRefundAmountPaise: claim.pendingRefundAmountPaise,
+              pendingRefundReason: claim.pendingRefundReason,
+              pendingRefundCreatedAt: claim.pendingRefundCreatedAt,
+            },
+          },
+          { returnDocument: 'after', projection: { _id: 0, pendingRefundId: 1 } }
+        );
+        if (claimedPay) {
+          return { claimed: true as const };
+        }
+        const latest = await cols.payments.findOne(
+          { id: paymentRow.id },
+          {
+            projection: {
+              _id: 0,
+              pendingRefundId: 1,
+              pendingRefundAmountPaise: 1,
+              pendingRefundReason: 1,
+              pendingRefundCreatedAt: 1,
+            },
+          }
+        );
+        return {
+          claimed: false as const,
+          existing: {
+            pendingRefundId: latest?.pendingRefundId ?? null,
+            pendingRefundAmountPaise: latest?.pendingRefundAmountPaise ?? null,
+            pendingRefundReason: latest?.pendingRefundReason ?? null,
+            pendingRefundCreatedAt: latest?.pendingRefundCreatedAt ?? null,
+          },
+        };
+      },
+      clearPendingRefund: async (targetRefundId) => {
+        await cols.payments.updateOne(
+          { id: paymentRow.id, pendingRefundId: targetRefundId },
+          {
+            $set: {
+              pendingRefundId: null,
+              pendingRefundAmountPaise: null,
+              pendingRefundReason: null,
+              pendingRefundCreatedAt: null,
+            },
+          }
+        );
+      },
+      fetchGatewayRefundStatus: async ({ cashfreeOrderId, refundId }) => {
+        const cfStatus = await fetchCashfreeRefundStatus(cashfreeOrderId, refundId);
+        return {
+          refundId:
+            cfStatus.refund_id ||
+            (cfStatus.cf_refund_id ? String(cfStatus.cf_refund_id) : undefined),
+          cfRefundId: cfStatus.cf_refund_id,
+          refundStatus: cfStatus.refund_status,
+          refundAmount: cfStatus.refund_amount,
+        };
+      },
+      issueGatewayRefund: async ({
+        cashfreeOrderId,
+        amountPaise,
+        reason,
+        refundId: claimedRefundId,
+      }) => {
+        const refundId = claimedRefundId || `cfref_${crypto.randomBytes(8).toString('hex')}`;
         const cfRefund = await cashfreeApiRequest<{
           cf_refund_id?: string | number;
           refund_id?: string;
+          refund_status?: string;
         }>(`/orders/${encodeURIComponent(cashfreeOrderId)}/refunds`, {
           method: 'POST',
           idempotencyKey: refundId,
@@ -2409,6 +2673,7 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
         });
         return {
           refundId: cfRefund.refund_id || String(cfRefund.cf_refund_id || refundId),
+          refundStatus: cfRefund.refund_status,
         };
       },
     });
@@ -2422,12 +2687,21 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
     }
 
     const refundId = resolvedRefund.refundId;
-
-    const nextRefundedTotal = paymentRow.refundedAmountPaise + requestedPaise;
-    const refundState = deriveRefundState(paymentRow.amountPaise, nextRefundedTotal);
+    const settledAmountPaise = Math.min(
+      remainingPaise,
+      Math.max(1, resolvedRefund.amountPaise ?? requestedPaise)
+    );
+    const settledAmountRupees = paiseToRupees(settledAmountPaise);
+    const nextRefundedTotal = paymentRow.refundedAmountPaise + settledAmountPaise;
+    const refundState = deriveRefundState(
+      paymentRow.amountPaise,
+      nextRefundedTotal,
+      Boolean(resolvedRefund.gatewayRefundPending)
+    );
     const nowIso = new Date().toISOString();
 
-    const { updatedOrder, updatedPay } = await runMongoTransaction(async (session) => {
+    const { updatedOrder, updatedPay } = await runMongoTransaction(
+      async (session) => {
       const pay = await cols.payments.findOneAndUpdate(
         {
           id: paymentRow.id,
@@ -2444,6 +2718,10 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
             refundType: refundState.refundType,
             refundedAmountPaise: refundState.refundedAmount,
             lastRefundId: refundId,
+            pendingRefundId: null,
+            pendingRefundAmountPaise: null,
+            pendingRefundReason: null,
+            pendingRefundCreatedAt: null,
             updatedAt: nowIso,
           },
         },
@@ -2562,8 +2840,9 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
         orderId,
         {
           refundId,
-          amountRupees: parsed.data.amountRupees,
+          amountRupees: settledAmountRupees,
           reason: parsed.data.reason ?? null,
+          reconciled: Boolean(resolvedRefund.reconciled),
           nextPaymentStatus: refundState.paymentStatus,
           nextInventoryStatus,
         },
@@ -2571,7 +2850,9 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
       );
 
       return { updatedOrder: ord!, updatedPay: pay };
-    });
+    },
+    { requireTransaction: true }
+  );
 
     const [items, ownerRow] = await Promise.all([
       cols.orderItems.find({ orderId }, { projection: { _id: 0 } }).toArray(),
@@ -2598,7 +2879,7 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
             content: buildRefundUpdateEmail({
               order: serializedRefunded,
               refundId,
-              amountRupees: parsed.data.amountRupees,
+              amountRupees: settledAmountRupees,
               refundStatus: refundState.refundStatus,
               reason: parsed.data.reason,
               storeName: active.settings.storeName,
@@ -2612,6 +2893,8 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
     res.json({
       order: serializedRefunded,
       refundState,
+      refundId,
+      reconciled: Boolean(resolvedRefund.reconciled),
     });
   } catch (err) {
     if (err instanceof ConcurrentRefundConflictError) {
@@ -4793,7 +5076,7 @@ router.get('/settings', async (_req, res, next) => {
   }
 });
 
-router.patch('/settings', requireRecentAdminAuth, async (req: AuthRequest, res, next) => {
+router.patch('/settings', async (req: AuthRequest, res, next) => {
   try {
     const parsed = updateStoreSettingsSchema.safeParse(req.body);
     if (!parsed.success) {

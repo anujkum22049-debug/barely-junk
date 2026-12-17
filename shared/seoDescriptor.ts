@@ -218,10 +218,23 @@ export function buildCorePageSeoDescriptor(params: {
   );
   const logoUrl = toAbsoluteUrl(logoAsset, origin, DEFAULT_PUBLIC_LOGO_PATH);
 
+  const trimmedLegalName = storeSettings.legalEntityName?.trim();
+  const trimmedBusinessAddress = storeSettings.businessAddress?.trim();
+
   const organizationLd: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'Organization',
     name: storeName,
+    ...(trimmedLegalName ? { legalName: trimmedLegalName } : {}),
+    ...(trimmedBusinessAddress
+      ? {
+          address: {
+            '@type': 'PostalAddress',
+            streetAddress: trimmedBusinessAddress,
+            addressCountry: 'IN',
+          },
+        }
+      : {}),
     url: `${origin}/`,
     logo: logoUrl,
     email: storeSettings.supportEmail || 'Info.barelyjunk.co@gmail.com',

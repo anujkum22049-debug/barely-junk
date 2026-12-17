@@ -179,6 +179,10 @@ export interface PaymentDoc {
   refundType: string;
   refundedAmountPaise: number;
   lastRefundId: string | null;
+  pendingRefundId?: string | null;
+  pendingRefundAmountPaise?: number | null;
+  pendingRefundReason?: string | null;
+  pendingRefundCreatedAt?: string | null;
   lastWebhookEventId: string | null;
   lastEventCreatedAt: number | null;
   verifiedAt: string | null;

@@ -28,16 +28,12 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
   const supportPhone = storeSettings.supportPhone || '+91 8320462841';
 
   const legalEntity =
-    storeSettings.legalEntityName?.trim() ||
-    '[Legal Business Entity Name — Pending Owner Confirmation]';
+    storeSettings.legalEntityName?.trim() || 'Not configured yet (update in Admin Store Settings)';
+  const operatorEntity = storeSettings.legalEntityName?.trim() || storeName;
   const businessAddress =
-    storeSettings.businessAddress?.trim() ||
-    '[Registered Business Address — Pending Owner Confirmation]';
-  const gstin =
-    storeSettings.gstin?.trim() || '[GSTIN — To be updated prior to commercial launch]';
-  const fssai =
-    storeSettings.fssaiLicense?.trim() ||
-    '[FSSAI License Number — To be updated prior to commercial launch]';
+    storeSettings.businessAddress?.trim() || 'Not configured yet (update in Admin Store Settings)';
+  const gstin = storeSettings.gstin?.trim() || 'Not configured yet';
+  const fssai = storeSettings.fssaiLicense?.trim() || 'Not configured yet';
   const grievanceOfficer =
     storeSettings.grievanceOfficerName?.trim() || `${storeName} Grievance Desk`;
   const grievanceEmail = storeSettings.grievanceOfficerEmail?.trim() || supportEmail;
@@ -89,7 +85,7 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
             {
               heading: '1. Storefront & Eligibility',
               paragraphs: [
-                `This website is operated by ${legalEntity} ("${storeName}"). By accessing the store or placing an order, you confirm that you are at least 18 years old or ordering under adult supervision and agree to provide accurate delivery and contact information.`,
+                `This website is operated by ${operatorEntity}${operatorEntity !== storeName ? ` ("${storeName}")` : ''}. By accessing the store or placing an order, you confirm that you are at least 18 years old or ordering under adult supervision and agree to provide accurate delivery and contact information.`,
               ],
             },
             {

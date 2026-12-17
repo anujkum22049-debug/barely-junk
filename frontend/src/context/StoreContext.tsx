@@ -37,7 +37,6 @@ import {
   calculateProductReviewSummary,
   computeSnoozeUntil,
   createReviewRequest,
-  fetchMyReviews,
   getEligibleProductsForReview,
   getNextReminderCandidate,
   ReviewFormInput,
@@ -71,6 +70,7 @@ import { sanitizeStoredCartItems } from '../utils/cartStorage';
 import { computeClientCartPricing } from '../utils/commerceRules';
 import { normalizeStoredOrder } from '../utils/orderStatus';
 import { buildRoutePath, parseLocationToRouteState } from '../utils/seo';
+import { isIncomingStoreSettingsNewer } from '../utils/storeSettingsHelpers';
 
 const STORAGE_KEYS = {
   cart: 'barely_junk_cart_v1',
@@ -144,6 +144,13 @@ interface StoreContextValue {
   catalogSyncedThisSession: boolean;
   catalogRefreshing: boolean;
   refreshStoreSettings: (options?: { forceDbCheck?: boolean }) => Promise<void>;
+  applyStoreSettings: (
+    nextSettings: StoreSettings,
+    meta?: {
+      cashfreeConfigured?: boolean;
+      cashfreeEnvironment?: 'production' | 'unconfigured';
+    }
+  ) => void;
   refreshCatalog: (options?: { forceDbCheck?: boolean }) => Promise<void>;
   setProducts: React.Dispatch<React.SetStateAction<Product[]>>;
   currentPage: PageRoute;
@@ -401,6 +408,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     eligibleItems: ReviewEligibilityItem[];
   } | null> | null>(null);
   const lastCustomerSyncAtRef = useRef<number>(0);
+  const lastSettingsSyncAtRef = useRef<number>(0);
+  const storeSettingsRef = useRef<StoreSettings>(storeSettings);
+  storeSettingsRef.current = storeSettings;
   const navigateRef = useRef<(page: PageRoute, options?: NavigateOptions) => void>(() => {});
 
   const showToast = useCallback((message: string) => {
@@ -410,6 +420,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const clearGoogleRedirectError = useCallback(() => {
     setGoogleRedirectError(null);
   }, []);
+
+  const applyStoreSettings = useCallback(
+    (
+      nextSettings: StoreSettings,
+      meta?: {
+        cashfreeConfigured?: boolean;
+        cashfreeEnvironment?: 'production' | 'unconfigured';
+      }
+    ) => {
+      if (!isIncomingStoreSettingsNewer(storeSettingsRef.current, nextSettings)) {
+        return;
+      }
+      storeSettingsRef.current = nextSettings;
+      setStoreSettings(nextSettings);
+
+      if (typeof meta?.cashfreeConfigured === 'boolean') {
+        setCashfreeConfigured(meta.cashfreeConfigured);
+      }
+      if (meta?.cashfreeEnvironment) {
+        setCashfreeEnvironment(meta.cashfreeEnvironment);
+      } else if (typeof meta?.cashfreeConfigured === 'boolean') {
+        setCashfreeEnvironment(meta.cashfreeConfigured ? 'production' : 'unconfigured');
+      }
+
+      const saved = writePublicCatalogCache({
+        storeSettings: nextSettings,
+        cashfreeConfigured: meta?.cashfreeConfigured,
+      });
+      if (saved) {
+        setCatalogCachedAt(saved.updatedAt);
+      }
+    },
+    []
+  );
 
   const refreshStoreSettings = useCallback(
     async (options?: { forceDbCheck?: boolean }) => {
@@ -425,30 +469,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }>('/api/store/settings', {
           method: 'GET',
           skipAuthHeader: true,
+          cache: 'no-store',
         });
+        lastSettingsSyncAtRef.current = Date.now();
         if (res.settings) {
-          setStoreSettings(res.settings);
-        }
-        if (typeof res.cashfreeConfigured === 'boolean') {
-          setCashfreeConfigured(res.cashfreeConfigured);
-        }
-        if (res.cashfreeEnvironment) {
-          setCashfreeEnvironment(res.cashfreeEnvironment);
-        } else {
-          setCashfreeEnvironment(res.cashfreeConfigured ? 'production' : 'unconfigured');
-        }
-        const saved = writePublicCatalogCache({
-          storeSettings: res.settings,
-          cashfreeConfigured: res.cashfreeConfigured,
-        });
-        if (saved) {
-          setCatalogCachedAt(saved.updatedAt);
+          applyStoreSettings(res.settings, {
+            cashfreeConfigured: res.cashfreeConfigured,
+            cashfreeEnvironment: res.cashfreeEnvironment,
+          });
         }
       } catch {
         // Keep safe/cached defaults if public settings endpoint is transiently unreachable
       }
     },
-    []
+    [applyStoreSettings]
   );
 
   const refreshCatalog = useCallback(
@@ -684,17 +718,38 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+
+    const handleVisibilityOrFocusSettings = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      if (Date.now() - lastSettingsSyncAtRef.current < 5_000) {
+        return;
+      }
+      void refreshStoreSettings({ forceDbCheck: true });
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocusSettings);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocusSettings);
+
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('focus', handleVisibilityOrFocusSettings);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocusSettings);
     };
   }, [refreshCatalog, refreshStoreSettings]);
+
+  useEffect(() => {
+    if (!isOnline) return;
+    if (Date.now() - lastSettingsSyncAtRef.current < 5_000) return;
+    void refreshStoreSettings();
+  }, [currentPage, isOnline, refreshStoreSettings]);
 
   useEffect(() => {
     let active = true;
     let initialDone = false;
     let unsubscribeFirebase: (() => void) | null = null;
-    let deferredTimer: number | null = null;
 
     const attachFirebaseAuthListener = () => {
       if (!active || !isBrowserOnline()) return;
@@ -747,7 +802,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let cancelDeferredListener: (() => void) | null = null;
 
     const bootstrapAuth = async () => {
-      let hasPendingGoogleRedirect = false;
+      let hasPendingGoogleRedirect: boolean;
       let redirectTarget: PageRoute = 'home';
       try {
         hasPendingGoogleRedirect =
@@ -851,9 +906,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       active = false;
       if (cancelDeferredListener) {
         cancelDeferredListener();
-      }
-      if (deferredTimer !== null) {
-        window.clearTimeout(deferredTimer);
       }
       if (unsubscribeFirebase) {
         unsubscribeFirebase();
@@ -1860,6 +1912,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       catalogSyncedThisSession,
       catalogRefreshing,
       refreshStoreSettings,
+      applyStoreSettings,
       refreshCatalog,
       setProducts,
       currentPage,
@@ -1938,6 +1991,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       catalogSyncedThisSession,
       catalogRefreshing,
       refreshStoreSettings,
+      applyStoreSettings,
       refreshCatalog,
       currentPage,
       selectedProductId,

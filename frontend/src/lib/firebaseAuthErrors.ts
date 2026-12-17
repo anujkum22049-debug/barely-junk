@@ -24,7 +24,7 @@ export function formatFirebaseAuthError(
     case 'auth/cancelled-popup-request':
       return 'Google Sign-In was interrupted by another sign-in request. Please try again.';
     case 'auth/popup-blocked': {
-      let inIframe = false;
+      let inIframe: boolean;
       try {
         inIframe = typeof window !== 'undefined' && window.self !== window.top;
       } catch {

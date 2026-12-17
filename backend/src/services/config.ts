@@ -453,41 +453,114 @@ export function verifyCashfreeWebhookSignature(params: {
   return crypto.timingSafeEqual(providedBuf, expectedBuf);
 }
 
+export class CashfreeApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'CashfreeApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export const DEFAULT_CASHFREE_TIMEOUT_MS = 15_000;
+
 export async function cashfreeApiRequest<T>(
   path: string,
-  options: { method?: 'GET' | 'POST'; body?: unknown; idempotencyKey?: string } = {}
+  options: {
+    method?: 'GET' | 'POST';
+    body?: unknown;
+    idempotencyKey?: string;
+    timeoutMs?: number;
+  } = {}
 ): Promise<T> {
   const { appId, secretKey, apiVersion, baseUrl, liveConfigured, sandboxRejected } =
     getCashfreeServerConfig();
 
   if (sandboxRejected) {
-    throw new Error('Cashfree Sandbox mode is prohibited; only Production mode is permitted.');
+    throw new CashfreeApiError(
+      'Cashfree Sandbox mode is prohibited; only Production mode is permitted.',
+      503,
+      'CASHFREE_SANDBOX_PROHIBITED'
+    );
   }
   if (!liveConfigured) {
-    throw new Error('Cashfree Production credentials are not configured.');
+    throw new CashfreeApiError(
+      'Cashfree Production credentials are not configured.',
+      503,
+      'CASHFREE_NOT_CONFIGURED'
+    );
   }
 
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const response = await fetch(`${baseUrl}${normalizedPath}`, {
-    method: options.method ?? 'GET',
-    headers: {
-      'x-client-id': appId,
-      'x-client-secret': secretKey,
-      'x-api-version': apiVersion,
-      Accept: 'application/json',
-      ...(options.idempotencyKey ? { 'x-idempotency-key': options.idempotencyKey } : {}),
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  const controller = new AbortController();
+  const timeoutMs = Math.max(1_000, options.timeoutMs ?? DEFAULT_CASHFREE_TIMEOUT_MS);
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+
+  let response: globalThis.Response;
+  try {
+    response = await fetch(`${baseUrl}${normalizedPath}`, {
+      method: options.method ?? 'GET',
+      signal: controller.signal,
+      headers: {
+        'x-client-id': appId,
+        'x-client-secret': secretKey,
+        'x-api-version': apiVersion,
+        Accept: 'application/json',
+        ...(options.idempotencyKey ? { 'x-idempotency-key': options.idempotencyKey } : {}),
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new CashfreeApiError(
+        'Cashfree API request timed out.',
+        504,
+        'CASHFREE_TIMEOUT'
+      );
+    }
+    throw new CashfreeApiError(
+      err instanceof Error ? err.message : 'Unable to reach Cashfree API.',
+      502,
+      'CASHFREE_NETWORK_ERROR'
+    );
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
 
   const data = (await response.json().catch(() => null)) as
     | { message?: string; code?: string; type?: string }
     | null;
 
   if (!response.ok) {
-    throw new Error(data?.message || `Cashfree API error (${response.status})`);
+    throw new CashfreeApiError(
+      data?.message || `Cashfree API error (${response.status})`,
+      response.status,
+      data?.code
+    );
   }
 
   return data as T;
+}
+
+export interface CashfreeRefundStatusResponse {
+  cf_refund_id?: string | number;
+  refund_id?: string;
+  order_id?: string;
+  refund_amount?: number;
+  refund_currency?: string;
+  refund_status?: string;
+  refund_note?: string;
+}
+
+export async function fetchCashfreeRefundStatus(
+  cashfreeOrderId: string,
+  refundId: string
+): Promise<CashfreeRefundStatusResponse> {
+  return cashfreeApiRequest<CashfreeRefundStatusResponse>(
+    `/orders/${encodeURIComponent(cashfreeOrderId)}/refunds/${encodeURIComponent(refundId)}`,
+    { method: 'GET' }
+  );
 }

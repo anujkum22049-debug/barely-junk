@@ -51,8 +51,8 @@ export function buildLlmsTxt(ctx: LlmsContext): string {
   const storeName = ctx.settings.storeName || 'Barely Junk';
   const supportEmail = ctx.settings.supportEmail || 'Info.barelyjunk.co@gmail.com';
   const supportPhone = ctx.settings.supportPhone || '+91 8320462841';
-  const legalEntity =
-    ctx.settings.legalEntityName?.trim() || 'Barely Junk And Company Private Limited';
+  const legalEntity = ctx.settings.legalEntityName?.trim() || '';
+  const entityLabel = legalEntity && legalEntity !== storeName ? ` (${legalEntity})` : '';
 
   const activeProducts = ctx.products.filter((p) => p.isActive !== false);
   const categorySet = new Set<string>(MAJOR_CATEGORIES.map((c) => c.name));
@@ -63,7 +63,7 @@ export function buildLlmsTxt(ctx: LlmsContext): string {
   const lines: string[] = [
     `# ${storeName}`,
     '',
-    `> ${storeName} (${legalEntity}) is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, crispy wafers, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.`,
+    `> ${storeName}${entityLabel} is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, crispy wafers, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.`,
     '',
     `- Website: ${ctx.baseUrl}/`,
     `- Full Catalog Guide for LLMs: ${ctx.baseUrl}/llms-full.txt`,
@@ -119,8 +119,7 @@ export function buildLlmsFullTxt(ctx: LlmsContext): string {
   const storeName = ctx.settings.storeName || 'Barely Junk';
   const supportEmail = ctx.settings.supportEmail || 'Info.barelyjunk.co@gmail.com';
   const supportPhone = ctx.settings.supportPhone || '+91 8320462841';
-  const legalEntity =
-    ctx.settings.legalEntityName?.trim() || 'Barely Junk And Company Private Limited';
+  const legalEntity = ctx.settings.legalEntityName?.trim() || storeName;
   const activeProducts = ctx.products.filter((p) => p.isActive !== false);
 
   const lines: string[] = [

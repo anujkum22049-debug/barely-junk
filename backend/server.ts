@@ -15,6 +15,7 @@ import {
   DatabaseNotConfiguredError,
   getCols,
   isDatabaseConfigured,
+  MongoTransactionRequiredError,
 } from './src/db/mongodb.ts';
 import { seedDatabaseIfEmpty } from './src/db/seed.ts';
 import {
@@ -26,7 +27,10 @@ import {
   logStartupReadinessWarnings,
   resolveTrustProxySetting,
 } from './src/services/config.ts';
-import { createDbRateLimitMiddleware } from './src/services/dbRateLimitAndLocks.ts';
+import {
+  createDbRateLimitMiddleware,
+  OperationLockUnavailableError,
+} from './src/services/dbRateLimitAndLocks.ts';
 import {
   buildLlmsFullTxt,
   buildLlmsTxt,
@@ -179,7 +183,7 @@ const MONGO_ERROR_NAMES = new Set([
   'MongoTopologyClosedError',
 ]);
 
-function globalErrorHandler(
+export function globalErrorHandler(
   err: Error & { type?: string; status?: number; code?: unknown },
   req: Request,
   res: Response,
@@ -205,7 +209,11 @@ function globalErrorHandler(
     method: req.method,
     path: req.path,
   });
-  if (err instanceof DatabaseNotConfiguredError) {
+  if (
+    err instanceof DatabaseNotConfiguredError ||
+    err instanceof OperationLockUnavailableError ||
+    err instanceof MongoTransactionRequiredError
+  ) {
     res.status(503).json({
       code: err.code,
       message: err.message,

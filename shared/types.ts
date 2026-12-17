@@ -157,6 +157,10 @@ export interface PaymentInfo {
   /** Cumulative refunded amount stored in integer paise */
   refundedAmount?: number;
   lastRefundId?: string | null;
+  pendingRefundId?: string | null;
+  pendingRefundAmountPaise?: number | null;
+  pendingRefundReason?: string | null;
+  pendingRefundCreatedAt?: string | null;
   /** Last processed webhook idempotency/event ID & epoch timestamp (seconds) for monotonic safety */
   lastWebhookEventId?: string;
   lastEventCreatedAt?: number;

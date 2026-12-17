@@ -100,7 +100,7 @@ export async function compressImageFileForUpload(
     throw new Error('Could not determine image dimensions.');
   }
 
-  let scale = Math.min(1, maxDimLimit / Math.max(srcWidth, srcHeight));
+  const scale = Math.min(1, maxDimLimit / Math.max(srcWidth, srcHeight));
   let bestBlob: Blob | null = null;
   let bestMime: 'image/webp' | 'image/jpeg' = 'image/webp';
   let bestWidth = Math.max(1, Math.round(srcWidth * scale));

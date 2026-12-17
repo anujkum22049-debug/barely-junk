@@ -124,9 +124,13 @@ function sanitizeCachedStoreSettings(raw: unknown): StoreSettings | undefined {
     gstRatePercent: typeof s.gstRatePercent === 'number' ? s.gstRatePercent : 0,
     hsnCode: typeof s.hsnCode === 'string' ? s.hsnCode : '',
     pricesIncludeGst: typeof s.pricesIncludeGst === 'boolean' ? s.pricesIncludeGst : true,
-    serviceabilityMode: s.serviceabilityMode === 'allowlist' ? 'allowlist' : 'all',
+    serviceabilityMode:
+      s.serviceabilityMode === 'allowlist' || s.serviceabilityMode === 'blocklist'
+        ? s.serviceabilityMode
+        : 'all',
     serviceablePincodesText:
       typeof s.serviceablePincodesText === 'string' ? s.serviceablePincodesText : '',
+    updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : undefined,
   };
 }
 

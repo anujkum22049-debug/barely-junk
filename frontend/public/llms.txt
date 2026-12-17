@@ -1,6 +1,6 @@
 # Barely Junk
 
-> Barely Junk (Barely Junk And Company Private Limited) is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, crispy wafers, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.
+> Barely Junk is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, crispy wafers, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.
 
 - Website: https://barelyjunk.tech/
 - Full Catalog Guide for LLMs: https://barelyjunk.tech/llms-full.txt

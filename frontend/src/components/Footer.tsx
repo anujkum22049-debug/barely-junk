@@ -20,9 +20,7 @@ export const Footer: React.FC<FooterProps> = memo(() => {
   const storeName = storeSettings.storeName || 'Barely Junk';
   const supportEmail = storeSettings.supportEmail || SUPPORT_EMAIL;
   const supportPhone = storeSettings.supportPhone || SUPPORT_PHONE;
-  const legalEntity =
-    storeSettings.legalEntityName?.trim() ||
-    'Barely Junk And Company Private Limited';
+  const legalEntity = storeSettings.legalEntityName?.trim() || storeName;
   const businessAddress = storeSettings.businessAddress?.trim();
 
   const categories = useMemo(

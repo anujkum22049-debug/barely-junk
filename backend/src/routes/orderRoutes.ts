@@ -21,6 +21,7 @@ import type { MongoCollections, PaymentDoc } from '../db/collections.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import {
   cashfreeApiRequest,
+  fetchCashfreeRefundStatus,
   getCashfreeServerConfig,
   isProductionEnv,
   verifyCashfreeWebhookSignature,
@@ -499,7 +500,8 @@ export async function compensateFailedGatewayOrderCreation(
   const execTx = execTxOverride ?? runMongoTransaction;
   const nowIso = new Date().toISOString();
 
-  await execTx(async (session) => {
+  await execTx(
+    async (session) => {
     const claimedOrder = await cols.orders.findOneAndUpdate(
       { id: orderId, paymentStatus: 'Pending', inventoryStatus: 'reserved' },
       {
@@ -535,7 +537,9 @@ export async function compensateFailedGatewayOrderCreation(
       cols.payments.deleteOne({ id: paymentId, orderId }, { session }),
       cols.orders.deleteOne({ id: orderId }, { session }),
     ]);
-  });
+  },
+    { requireTransaction: true }
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -653,7 +657,9 @@ export function createMongoExpiryStore(): OnlineCheckoutExpiryStore {
           // 3. Restore stock ONLY after both atomic claims succeed
           await restoreOrderItemsStock(session, orderId, 'Online checkout reservation expired');
           return true;
-        });
+        },
+        { requireTransaction: true }
+      );
       } catch (err) {
         if (err instanceof ExpiryClaimAbortError) {
           return false;
@@ -773,6 +779,48 @@ async function hydrateSerializedOrder(
   ]);
 
   return serializeOrder(orderRow, itemRows, paymentRow ?? null, ownerRow ?? null);
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '[::1]'
+  );
+}
+
+export function resolveCheckoutOrigin(req: Request): string {
+  const isProd = isProductionEnv();
+  const configured = (process.env.APP_URL ?? '').trim().replace(/\/+$/, '');
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      const allowHttp = !isProd && isLoopbackHostname(parsed.hostname);
+      const proto = parsed.protocol === 'http:' && !allowHttp ? 'https:' : parsed.protocol;
+      return `${proto}//${parsed.host}`;
+    } catch {
+      // Fall back to sanitized request host
+    }
+  }
+
+  const rawHost = String(req.get('host') || '').trim();
+  let cleanHost = 'barelyjunk.tech';
+  let hostname = 'barelyjunk.tech';
+  if (rawHost && !/[\s\\/@?#]/.test(rawHost)) {
+    try {
+      const parsedHost = new URL(`https://${rawHost}`);
+      cleanHost = parsedHost.host;
+      hostname = parsedHost.hostname;
+    } catch {
+      cleanHost = 'barelyjunk.tech';
+      hostname = 'barelyjunk.tech';
+    }
+  }
+
+  const allowHttp = !isProd && isLoopbackHostname(hostname) && req.protocol === 'http';
+  return `${allowHttp ? 'http' : 'https'}://${cleanHost}`;
 }
 
 export function createOrderRouter(deps: OrderRouterDeps = {}): Router {
@@ -967,16 +1015,91 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
                 isTestPayment: 1,
                 amountPaise: 1,
                 refundedAmountPaise: 1,
+                pendingRefundId: 1,
+                pendingRefundAmountPaise: 1,
+                pendingRefundReason: 1,
+                pendingRefundCreatedAt: 1,
               },
             }
           );
           return row ?? null;
         },
-        async issueGatewayRefund({ cashfreeOrderId, amountPaise, reason: refundReason }) {
-          const refundId = `cfref_${crypto.randomBytes(8).toString('hex')}`;
+        async recordPendingRefund(paymentId, claim) {
+          const updated = await cols.payments.findOneAndUpdate(
+            {
+              id: paymentId,
+              $or: [{ pendingRefundId: null }, { pendingRefundId: { $exists: false } }],
+            },
+            {
+              $set: {
+                pendingRefundId: claim.pendingRefundId,
+                pendingRefundAmountPaise: claim.pendingRefundAmountPaise,
+                pendingRefundReason: claim.pendingRefundReason,
+                pendingRefundCreatedAt: claim.pendingRefundCreatedAt,
+              },
+            },
+            { returnDocument: 'after', projection: { _id: 0, pendingRefundId: 1 } }
+          );
+          if (updated) {
+            return { claimed: true as const };
+          }
+          const latest = await cols.payments.findOne(
+            { id: paymentId },
+            {
+              projection: {
+                _id: 0,
+                pendingRefundId: 1,
+                pendingRefundAmountPaise: 1,
+                pendingRefundReason: 1,
+                pendingRefundCreatedAt: 1,
+              },
+            }
+          );
+          return {
+            claimed: false as const,
+            existing: {
+              pendingRefundId: latest?.pendingRefundId ?? null,
+              pendingRefundAmountPaise: latest?.pendingRefundAmountPaise ?? null,
+              pendingRefundReason: latest?.pendingRefundReason ?? null,
+              pendingRefundCreatedAt: latest?.pendingRefundCreatedAt ?? null,
+            },
+          };
+        },
+        async clearPendingRefund(paymentId, targetRefundId) {
+          await cols.payments.updateOne(
+            { id: paymentId, pendingRefundId: targetRefundId },
+            {
+              $set: {
+                pendingRefundId: null,
+                pendingRefundAmountPaise: null,
+                pendingRefundReason: null,
+                pendingRefundCreatedAt: null,
+              },
+            }
+          );
+        },
+        async fetchGatewayRefundStatus({ cashfreeOrderId, refundId }) {
+          const cfStatus = await fetchCashfreeRefundStatus(cashfreeOrderId, refundId);
+          return {
+            refundId:
+              cfStatus.refund_id ||
+              (cfStatus.cf_refund_id ? String(cfStatus.cf_refund_id) : undefined),
+            cfRefundId: cfStatus.cf_refund_id,
+            refundStatus: cfStatus.refund_status,
+            refundAmount: cfStatus.refund_amount,
+          };
+        },
+        async issueGatewayRefund({
+          cashfreeOrderId,
+          amountPaise,
+          reason: refundReason,
+          refundId: claimedRefundId,
+        }) {
+          const refundId = claimedRefundId || `cfref_${crypto.randomBytes(8).toString('hex')}`;
           const cfRefund = await cashfreeApiRequest<{
             cf_refund_id?: string | number;
             refund_id?: string;
+            refund_status?: string;
           }>(`/orders/${encodeURIComponent(cashfreeOrderId)}/refunds`, {
             method: 'POST',
             idempotencyKey: refundId,
@@ -988,10 +1111,12 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
           });
           return {
             refundId: cfRefund.refund_id || String(cfRefund.cf_refund_id || refundId),
+            refundStatus: cfRefund.refund_status,
           };
         },
         async applyCancellationTx({ orderId: targetOrderId, reason: cancelReason, nowIso, refund }) {
-          return execTransaction(async (session) => {
+          return execTransaction(
+            async (session) => {
             const claimedOrder = await cols.orders.findOneAndUpdate(
               {
                 id: targetOrderId,
@@ -1032,6 +1157,10 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
                     refundType: refund.refundType,
                     refundedAmountPaise: refund.nextRefundedAmountPaise,
                     lastRefundId: refund.refundId,
+                    pendingRefundId: null,
+                    pendingRefundAmountPaise: null,
+                    pendingRefundReason: null,
+                    pendingRefundCreatedAt: null,
                     updatedAt: nowIso,
                   },
                 },
@@ -1154,7 +1283,9 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
             }
 
             return { restoredUnits, inventoryTransition };
-          });
+          },
+          { requireTransaction: true }
+        );
         },
       },
       {
@@ -1203,7 +1334,7 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
       return;
     }
     if (err instanceof InvalidOrderCancelError) {
-      res.status(409).json({ code: err.code, message: err.message });
+      res.status(err.statusCode ?? 409).json({ code: err.code, message: err.message });
       return;
     }
     next(err);
@@ -1249,19 +1380,6 @@ interface CashfreePaymentEntry {
   payment_time?: string;
 }
 
-function resolveCheckoutOrigin(req: Request): string {
-  const configured = (process.env.APP_URL ?? '').trim().replace(/\/+$/, '');
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // Fall back to request host
-    }
-  }
-  const host = (req.get('host') || 'barelyjunk.tech').trim();
-  const proto = req.protocol === 'https' ? 'https' : 'https';
-  return `${proto}://${host}`;
-}
 
 function formatCashfreePhone(rawPhone: string): string {
   const digits = rawPhone.replace(/\D/g, '');
@@ -1591,7 +1709,9 @@ router.post(
           paymentId,
           amountPaise: pricing.totalPaise,
         };
-      });
+      },
+      { requireTransaction: true }
+    );
 
       if (reserved.reused) {
         if (
@@ -2063,7 +2183,9 @@ router.post(
         }
 
         return { transitionAllowed: true as const };
-      });
+      },
+      { requireTransaction: true }
+    );
 
       const updatedOrder = (await hydrateSerializedOrder(orderId, undefined, cols))!;
       if (!txOutcome.transitionAllowed) {
@@ -2569,14 +2691,26 @@ export async function processCashfreeWebhook(
     const rawRefundStatus = (refundEntity?.refund_status ?? 'SUCCESS')
       .trim()
       .toUpperCase();
-    if (rawRefundStatus === 'CANCELLED' || rawRefundStatus === 'FAILED') {
-      return { duplicate: false, ignored: true };
-    }
-
     const refundId = (
       refundEntity?.refund_id ||
       (refundEntity?.cf_refund_id ? String(refundEntity.cf_refund_id) : '')
     ).trim();
+
+    if (rawRefundStatus === 'CANCELLED' || rawRefundStatus === 'FAILED') {
+      if (targetPayment.pendingRefundId && refundId && targetPayment.pendingRefundId === refundId) {
+        await store.updatePayment(targetPayment.id, {
+          pendingRefundId: null,
+          pendingRefundAmountPaise: null,
+          pendingRefundReason: null,
+          pendingRefundCreatedAt: null,
+          lastWebhookEventId: eventIdHeader,
+          lastEventCreatedAt: incomingCreatedAt,
+          updatedAt: nowIso,
+        });
+      }
+      return { duplicate: false, ignored: true };
+    }
+
     const refundAmountPaise =
       typeof refundEntity?.refund_amount === 'number' &&
       Number.isFinite(refundEntity.refund_amount)
@@ -2603,6 +2737,14 @@ export async function processCashfreeWebhook(
 
       if (!claimedRefund) {
         await store.updatePayment(targetPayment.id, {
+          ...(targetPayment.pendingRefundId === refundId
+            ? {
+                pendingRefundId: null,
+                pendingRefundAmountPaise: null,
+                pendingRefundReason: null,
+                pendingRefundCreatedAt: null,
+              }
+            : {}),
           lastWebhookEventId: eventIdHeader,
           lastEventCreatedAt: incomingCreatedAt,
           updatedAt: nowIso,
@@ -2642,6 +2784,14 @@ export async function processCashfreeWebhook(
       refundType: refundState.refundType,
       refundedAmountPaise: refundState.refundedAmount,
       lastRefundId: refundId || targetPayment.lastRefundId,
+      ...(targetPayment.pendingRefundId && refundId && targetPayment.pendingRefundId === refundId
+        ? {
+            pendingRefundId: null,
+            pendingRefundAmountPaise: null,
+            pendingRefundReason: null,
+            pendingRefundCreatedAt: null,
+          }
+        : {}),
       lastWebhookEventId: eventIdHeader,
       lastEventCreatedAt: incomingCreatedAt,
       updatedAt: nowIso,
@@ -2725,11 +2875,13 @@ export async function cashfreeWebhookHandler(req: Request, res: Response): Promi
     `${eventName}:${cfPaymentId || refundId || cfOrderId || 'unknown'}:${refundEntity?.refund_status || ''}:${incomingCreatedAt}`;
 
   try {
-    const outcome = await runMongoTransaction(async (session) =>
-      processCashfreeWebhook(await createMongoWebhookStore(session), {
-        eventIdHeader,
-        payload,
-      })
+    const outcome = await runMongoTransaction(
+      async (session) =>
+        processCashfreeWebhook(await createMongoWebhookStore(session), {
+          eventIdHeader,
+          payload,
+        }),
+      { requireTransaction: true }
     );
 
     if (!outcome.duplicate && !outcome.ignored) {

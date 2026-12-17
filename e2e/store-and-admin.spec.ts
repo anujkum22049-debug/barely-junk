@@ -1,0 +1,401 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+const BASE_SETTINGS = {
+  storeName: 'Barely Junk',
+  supportEmail: 'Info.barelyjunk.co@gmail.com',
+  supportPhone: '+91 8320462841',
+  supportHours: 'Everyday · 9:00 AM – 9:00 PM',
+  deliveryFeeRupees: 40,
+  freeDeliveryThresholdRupees: 299,
+  handlingFeeRupees: 2,
+  minOrderValueRupees: 0,
+  onlineReservationTtlMinutes: 15,
+  lowStockThreshold: 10,
+  estimatedDispatchHours: 24,
+  enableOnlinePayment: true,
+  isStoreOpen: true,
+  closureNotice: 'We are temporarily paused for restocking.',
+  legalEntityName: '',
+  businessAddress: '',
+  gstin: '',
+  fssaiLicense: '',
+  grievanceOfficerName: '',
+  grievanceOfficerEmail: '',
+  gstEnabled: false,
+  gstRatePercent: 0,
+  hsnCode: '',
+  pricesIncludeGst: true,
+  serviceabilityMode: 'all',
+  serviceablePincodesText: '',
+  updatedAt: '2026-12-16T12:00:00.000Z',
+};
+
+const SAMPLE_PRODUCTS = [
+  {
+    id: 'makhana-peri-peri',
+    slug: 'roasted-makhana-peri-peri',
+    name: 'Peri Peri Roasted Makhana',
+    shortName: 'Peri Peri Makhana',
+    category: 'Makhana',
+    subcategory: 'Spicy',
+    inStock: true,
+    isActive: true,
+    shortDescription: 'Crisp slow-roasted fox nuts dusted with zesty peri peri spice.',
+    fullDescription: 'Clean-ingredient fox nuts roasted in cold-pressed oil with zero palm oil.',
+    ingredients: 'Fox nuts, cold-pressed sunflower oil, peri peri spice mix, rock salt',
+    image: '/assets/products/makhana-bowl.jpg',
+    gallery: ['/assets/products/makhana-bowl.jpg'],
+    prices: {
+      '50g': { price: 85, mrp: 99, stockCount: 25, isAvailable: true },
+      '100g': { price: 159, mrp: 185, stockCount: 30, isAvailable: true },
+      '200g': { price: 295, mrp: 340, stockCount: 18, isAvailable: true },
+    },
+    availableSizes: ['50g', '100g', '200g'],
+    defaultSize: '100g',
+    isBestSeller: true,
+    isNew: false,
+    popularityScore: 95,
+    dietary: ['Roasted', 'Zero Palm Oil'],
+    nutrition: [{ label: 'Protein', value: '9.5g / 100g' }],
+    averageRating: 4.8,
+    reviewCount: 14,
+  },
+];
+
+async function jsonResponse(route: Route, body: unknown, status = 200) {
+  await route.fulfill({
+    status,
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+  });
+}
+
+async function setupMockApi(
+  page: Page,
+  options: {
+    admin?: boolean;
+    onPatchSettings?: (payload: Record<string, unknown>) => void;
+    onGetSettings?: () => void;
+    failState?: {
+      orders?: boolean;
+      refunds?: boolean;
+      customers?: boolean;
+    };
+  } = {}
+) {
+  let currentSettings = { ...BASE_SETTINGS };
+
+  await page.route('**/api/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const pathname = url.pathname;
+    const method = req.method();
+
+    if (pathname === '/api/status') {
+      return jsonResponse(route, {
+        ok: true,
+        databaseConfigured: true,
+        smtpConfigured: true,
+        emailOtpReady: true,
+      });
+    }
+
+    if (pathname === '/api/store/visit') {
+      return jsonResponse(route, { ok: true });
+    }
+
+    if (pathname === '/api/store/settings') {
+      options.onGetSettings?.();
+      return jsonResponse(route, {
+        settings: currentSettings,
+        cashfreeConfigured: true,
+        cashfreeEnvironment: 'production',
+      });
+    }
+
+    if (pathname === '/api/products') {
+      return jsonResponse(route, { products: SAMPLE_PRODUCTS });
+    }
+
+    if (pathname === '/api/auth/me') {
+      if (options.admin) {
+        return jsonResponse(route, {
+          authenticated: true,
+          user: {
+            id: 'usr_admin_1',
+            name: 'Anuj Admin',
+            email: 'anujkumar19043@gmail.com',
+            phone: '+91 8320462841',
+            role: 'admin',
+            providers: ['google'],
+          },
+        });
+      }
+      return jsonResponse(route, { authenticated: false, user: null });
+    }
+
+    if (pathname === '/api/orders/mine' || pathname === '/api/addresses' || pathname === '/api/reviews/mine') {
+      return jsonResponse(route, { orders: [], addresses: [], reviews: [], eligibleItems: [] });
+    }
+
+    if (pathname.startsWith('/api/reviews/product/')) {
+      return jsonResponse(route, {
+        summary: {
+          productId: 'makhana-peri-peri',
+          averageRating: 4.8,
+          totalReviews: 0,
+          distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+          reviews: [],
+        },
+      });
+    }
+
+    if (pathname === '/api/admin/overview') {
+      return jsonResponse(route, {
+        metrics: {
+          totalVisitorsCount: 120,
+          totalVisitsCount: 340,
+          totalSalesCount: 8,
+          totalUnitsSold: 19,
+          pendingOrdersCount: 1,
+          totalRevenueRupees: 2800,
+          netRevenueRupees: 2800,
+          grossRevenueRupees: 2800,
+          totalRefundedRupees: 0,
+          paidOrdersCount: 8,
+          totalOrdersCount: 8,
+          ordersByStatus: {
+            'Order Placed': 1,
+            Processing: 2,
+            Dispatched: 1,
+            Completed: 4,
+            Cancelled: 0,
+          },
+          monthlyRevenues: [],
+          pendingReviewsCount: 0,
+          approvedReviewsCount: 4,
+          lowStockVariantsCount: 0,
+          outOfStockVariantsCount: 0,
+          outOfStockProductsCount: 0,
+          shortageOrdersCount: 0,
+          totalCustomersCount: 5,
+          lowStockThreshold: 10,
+          lowStockAlerts: [],
+        },
+      });
+    }
+
+    if (pathname === '/api/admin/orders') {
+      const hasFilteredStatus = url.searchParams.get('status') === 'Processing';
+      if (options.failState?.orders && hasFilteredStatus) {
+        return jsonResponse(route, { code: 'DB_ERROR', message: 'Simulated orders fetch error' }, 500);
+      }
+      return jsonResponse(route, {
+        orders: [],
+        pagination: { page: 1, limit: 50, totalCount: 0, totalPages: 1 },
+      });
+    }
+
+    if (pathname === '/api/admin/refunds') {
+      const hasFilteredRefund = url.searchParams.get('filter') === 'Refundable';
+      if (options.failState?.refunds && hasFilteredRefund) {
+        return jsonResponse(route, { code: 'DB_ERROR', message: 'Simulated refunds fetch error' }, 500);
+      }
+      return jsonResponse(route, {
+        refunds: [],
+        pagination: { page: 1, limit: 50, totalCount: 0, totalPages: 1 },
+      });
+    }
+
+    if (pathname === '/api/admin/customers') {
+      const hasFilteredCustomer = url.searchParams.get('filter') === 'PaidOrders';
+      if (options.failState?.customers && hasFilteredCustomer) {
+        return jsonResponse(route, { code: 'DB_ERROR', message: 'Simulated customers fetch error' }, 500);
+      }
+      return jsonResponse(route, {
+        customers: [],
+        pagination: { page: 1, limit: 50, totalCount: 0, totalPages: 1 },
+      });
+    }
+
+    if (pathname === '/api/admin/inventory') {
+      return jsonResponse(route, {
+        variants: [],
+        lowStockThreshold: 10,
+        stockHistory: [],
+      });
+    }
+
+    if (pathname === '/api/admin/products') {
+      return jsonResponse(route, { products: SAMPLE_PRODUCTS });
+    }
+
+    if (pathname === '/api/admin/categories') {
+      return jsonResponse(route, { categories: [] });
+    }
+
+    if (pathname === '/api/admin/reviews') {
+      return jsonResponse(route, { reviews: [] });
+    }
+
+    if (pathname === '/api/admin/audit-logs') {
+      return jsonResponse(route, { auditLogs: [] });
+    }
+
+    if (pathname === '/api/admin/settings' && method === 'GET') {
+      return jsonResponse(route, {
+        settings: currentSettings,
+        cashfreeConfigured: true,
+        cashfreeEnvironment: 'production',
+      });
+    }
+
+    if (pathname === '/api/admin/settings' && method === 'PATCH') {
+      const body = JSON.parse(req.postData() || '{}') as Record<string, unknown>;
+      options.onPatchSettings?.(body);
+      currentSettings = {
+        ...currentSettings,
+        ...body,
+        updatedAt: '2026-12-17T12:30:00.000Z',
+      } as typeof currentSettings;
+      return jsonResponse(route, {
+        settings: currentSettings,
+        cashfreeConfigured: true,
+        cashfreeEnvironment: 'production',
+      });
+    }
+
+    return jsonResponse(route, { ok: true });
+  });
+}
+
+test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
+  test('renders storefront, navigates to product/cart cleanly, and excludes bracketed Terms placeholders', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await setupMockApi(page);
+    await page.goto('/');
+
+    await expect(page.getByText('What We Sell').first()).toBeVisible();
+
+    await page.goto('/terms');
+    const termsContent = await page.locator('main').innerText();
+    expect(termsContent).not.toContain('[Pending');
+    expect(termsContent).not.toContain('Barely Junk And Company Private Limited');
+
+    await page.goto('/shop');
+    await expect(page.getByRole('heading', { name: 'Peri Peri Roasted Makhana' })).toBeVisible();
+    await page.getByRole('heading', { name: 'Peri Peri Roasted Makhana' }).click();
+
+    await expect(page.getByRole('button', { name: /add to/i }).first()).toBeVisible();
+    await page.getByRole('button', { name: /add to/i }).first().click();
+
+    await page.goto('/cart');
+    await expect(page.getByText('Peri Peri').first()).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('enforces GitHub-style Enable Editing workflow in Admin Settings with Cancel & Save sync', async ({
+    page,
+  }) => {
+    let patchPayload: Record<string, unknown> | null = null;
+    let storeSettingsFetchCount = 0;
+
+    await setupMockApi(page, {
+      admin: true,
+      onPatchSettings: (payload) => {
+        patchPayload = payload;
+      },
+      onGetSettings: () => {
+        storeSettingsFetchCount += 1;
+      },
+    });
+
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Operations Console' })).toBeVisible();
+
+    await page.locator('aside').getByRole('button', { name: /Store Settings/i }).click();
+
+    await expect(page.getByText('View Mode (Read-Only)')).toBeVisible();
+    const enableBtn = page.getByRole('button', { name: 'Enable Editing' }).first();
+    await expect(enableBtn).toBeVisible();
+
+    const fieldset = page.locator('form fieldset');
+    const storeNameInput = fieldset.locator('input[type="text"]').first();
+    const supportHoursInput = fieldset.locator('input[type="text"]').nth(2);
+    await expect(fieldset).toHaveAttribute('disabled', '');
+    await expect(storeNameInput).toBeDisabled();
+
+    // Enable editing, modify store name, then Cancel -> restores original & returns to View Mode
+    await enableBtn.click();
+    await expect(page.getByText('Editing Mode')).toBeVisible();
+    await expect(storeNameInput).toBeEnabled();
+
+    await storeNameInput.fill('Barely Junk Modified Draft');
+    await expect(page.getByText('Unsaved changes')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Cancel' }).first().click();
+    await expect(page.getByText('View Mode (Read-Only)')).toBeVisible();
+    await expect(storeNameInput).toBeDisabled();
+    await expect(storeNameInput).toHaveValue('Barely Junk');
+
+    // Re-enable editing, update Support Hours, Save Changes -> persists via PATCH & revalidates GET /api/store/settings
+    const fetchesBeforeSave = storeSettingsFetchCount;
+    await page.getByRole('button', { name: 'Enable Editing' }).first().click();
+    await expect(supportHoursInput).toBeEnabled();
+    await supportHoursInput.fill('Mon–Sun · 8:00 AM – 10:00 PM');
+
+    await page.getByRole('button', { name: 'Save Changes' }).first().click();
+
+    await expect(page.getByText('View Mode (Read-Only)')).toBeVisible();
+    await expect(storeNameInput).toBeDisabled();
+    expect(patchPayload).not.toBeNull();
+    expect(patchPayload?.supportHours).toBe('Mon–Sun · 8:00 AM – 10:00 PM');
+    expect(storeSettingsFetchCount).toBeGreaterThan(fetchesBeforeSave);
+  });
+
+  test('renders visible error banners with Retry recovery on Admin Orders, Refunds, and Customers tabs', async ({
+    page,
+  }) => {
+    const failState = { orders: true, refunds: true, customers: true };
+    await setupMockApi(page, {
+      admin: true,
+      failState,
+    });
+
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Operations Console' })).toBeVisible();
+
+    // Orders tab error + retry
+    await page.locator('aside').getByRole('button', { name: /Orders/i }).click();
+    await page.getByRole('button', { name: 'Processing', exact: true }).click();
+    const ordersAlert = page.getByRole('alert').filter({ hasText: 'Simulated orders fetch error' });
+    await expect(ordersAlert).toBeVisible({ timeout: 10000 });
+    failState.orders = false;
+    await ordersAlert.getByRole('button', { name: 'Retry' }).click();
+    await expect(ordersAlert).toBeHidden();
+
+    // Refunds tab error + retry
+    await page.locator('aside').getByRole('button', { name: /Refunds/i }).click();
+    await page.getByRole('button', { name: 'Refundable Balance' }).click();
+    const refundsAlert = page.getByRole('alert').filter({ hasText: 'Simulated refunds fetch error' });
+    await expect(refundsAlert).toBeVisible({ timeout: 10000 });
+    failState.refunds = false;
+    await refundsAlert.getByRole('button', { name: 'Retry' }).click();
+    await expect(refundsAlert).toBeHidden();
+
+    // Customers tab error + retry
+    await page.locator('aside').getByRole('button', { name: /Customers/i }).click();
+    await page.getByRole('button', { name: 'With Paid Orders' }).click();
+    const customersAlert = page
+      .getByRole('alert')
+      .filter({ hasText: 'Simulated customers fetch error' });
+    await expect(customersAlert).toBeVisible({ timeout: 10000 });
+    failState.customers = false;
+    await customersAlert.getByRole('button', { name: 'Retry' }).click();
+    await expect(customersAlert).toBeHidden();
+  });
+});

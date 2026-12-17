@@ -214,7 +214,18 @@ export async function getCols(): Promise<MongoCollections> {
   return getMongoCollections(db);
 }
 
-function isUnsupportedTransactionError(err: unknown): boolean {
+export class MongoTransactionRequiredError extends Error {
+  readonly code = 'TRANSACTION_REQUIRED';
+  readonly statusCode = 503;
+  constructor(
+    message = 'Database transactions require a MongoDB replica set; critical operation refused.'
+  ) {
+    super(message);
+    this.name = 'MongoTransactionRequiredError';
+  }
+}
+
+export function isUnsupportedTransactionError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const code = (err as { code?: number }).code;
   const msg = err instanceof Error ? err.message : String(err);
@@ -227,12 +238,16 @@ function isUnsupportedTransactionError(err: unknown): boolean {
 
 /**
  * Executes an atomic multi-document transaction on MongoDB Atlas replica sets.
- * Safely falls back to sequential execution only if connected to a non-replica-set
- * standalone MongoDB development instance where transactions are unsupported.
+ * When `requireTransaction` is true (checkout, payment verification, cancellation, refunds, webhooks),
+ * standalone instances without replica-set transaction support fail closed with MongoTransactionRequiredError.
  */
 export async function runMongoTransaction<T>(
-  work: (session: ClientSession | undefined) => Promise<T>
+  work: (session: ClientSession | undefined) => Promise<T>,
+  options: { requireTransaction?: boolean } = {}
 ): Promise<T> {
+  if (options.requireTransaction && !isDatabaseConfigured()) {
+    throw new MongoTransactionRequiredError();
+  }
   const client = await getMongoClient();
   const session = client.startSession();
   try {
@@ -243,6 +258,9 @@ export async function runMongoTransaction<T>(
     return result;
   } catch (err) {
     if (isUnsupportedTransactionError(err)) {
+      if (options.requireTransaction) {
+        throw new MongoTransactionRequiredError();
+      }
       return await work(undefined);
     }
     throw err;
