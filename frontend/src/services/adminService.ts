@@ -199,6 +199,7 @@ export function fetchAdminProducts(
   return apiRequest<{ products: Product[] }>('/api/admin/products', {
     method: 'GET',
     signal,
+    cache: 'no-store',
   });
 }
 
@@ -279,6 +280,7 @@ export function fetchAdminCategories(
   return apiRequest<{ categories: AdminCategoryItem[] }>('/api/admin/categories', {
     method: 'GET',
     signal,
+    cache: 'no-store',
   });
 }
 

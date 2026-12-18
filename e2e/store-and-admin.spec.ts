@@ -287,9 +287,51 @@ async function setupMockApi(
       const targetIndex = catalogProducts.findIndex((p) => p.id === productId);
       const existing =
         (targetIndex >= 0 ? catalogProducts[targetIndex] : catalogProducts[0]) ?? SAMPLE_PRODUCTS[0];
+
+      const existingPrices = ((existing.prices ?? {}) as Record<
+        string,
+        { price: number; mrp: number; stockCount?: number; isAvailable?: boolean }
+      >);
+      const nextPrices: Record<
+        string,
+        { price: number; mrp: number; stockCount?: number; isAvailable?: boolean }
+      > = { ...existingPrices };
+
+      const removeSizes = Array.isArray(body.removePackSizes)
+        ? (body.removePackSizes as string[]).map((s) => s.trim().toLowerCase())
+        : [];
+      for (const existingKey of Object.keys(nextPrices)) {
+        if (removeSizes.includes(existingKey.trim().toLowerCase())) {
+          delete nextPrices[existingKey];
+        }
+      }
+
+      if (body.prices && typeof body.prices === 'object') {
+        for (const [size, val] of Object.entries(
+          body.prices as Record<string, { price: number; mrp: number }>
+        )) {
+          nextPrices[size] = {
+            price: val.price,
+            mrp: val.mrp,
+            stockCount: existingPrices[size]?.stockCount ?? 25,
+            isAvailable: true,
+          };
+        }
+      }
+
+      const nextAvailableSizes = Object.keys(nextPrices);
+      const requestedDefault =
+        typeof body.defaultSize === 'string' ? body.defaultSize : String(existing.defaultSize ?? '');
+      const nextDefaultSize = nextAvailableSizes.includes(requestedDefault)
+        ? requestedDefault
+        : (nextAvailableSizes[0] ?? requestedDefault);
+
       const updated = {
         ...existing,
         ...body,
+        prices: nextPrices,
+        availableSizes: nextAvailableSizes,
+        defaultSize: nextDefaultSize,
         id: productId,
       };
       if (targetIndex >= 0) {
@@ -761,5 +803,82 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await expect(
       page.getByRole('heading', { name: 'Admin Verification Required' })
     ).toHaveCount(0);
+  });
+
+  test('updates product Pack size, pricing, pending quick-add input, and details reliably after Save Changes', async ({
+    page,
+  }) => {
+    const makhanaAchaari = {
+      ...SAMPLE_PRODUCTS[0],
+      id: 'makhana-achaari',
+      slug: 'makhana-achaari',
+      name: 'Makhana Achaari',
+      shortName: 'Makhana Achaari',
+      category: 'Makhana',
+      subcategory: 'Achaari',
+      prices: {
+        '100g': { price: 150, mrp: 180, stockCount: 20, isAvailable: true },
+      },
+      availableSizes: ['100g'],
+      defaultSize: '100g',
+      nutrition: [{ label: 'Energy', per100g: '410 kcal' }],
+    };
+
+    let updatedCall: { id: string; payload: Record<string, unknown> } | null = null;
+    await setupMockApi(page, {
+      admin: true,
+      products: [makhanaAchaari],
+      onUpdateProduct: (id, payload) => {
+        updatedCall = { id, payload };
+      },
+    });
+
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Operations Console' })).toBeVisible();
+    await page.locator('aside').getByRole('button', { name: /Products/i }).click();
+
+    const card = page.locator('article').filter({ hasText: 'Makhana Achaari' });
+    await expect(card).toContainText('100g');
+
+    await card.getByRole('button', { name: 'Edit' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+
+    // Verify inline validation shows inside modal rather than silently failing when Selling Price is invalid
+    const packInput = dialog.locator('input[aria-label="Pack size"]').first();
+    const priceInput = dialog.locator('input[placeholder="Selling Price"]').first();
+    const mrpInput = dialog.locator('input[placeholder="MRP"]').first();
+    await priceInput.fill('0');
+    await dialog.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('Enter a valid Selling Price');
+    expect(updatedCall).toBeNull();
+
+    // Edit Pack size 100g -> 50g (with extra spaces normalized), update price & leave MRP blank -> falls back to selling price,
+    // and type a second pack size into "Size & Prices" without pressing Add Pack size
+    await packInput.fill('50   g');
+    await priceInput.fill('99');
+    await mrpInput.fill('');
+    await dialog
+      .locator('input[placeholder*="Size & Prices"]')
+      .fill('200g 240 280');
+    await dialog.locator('#product-name-input').fill('Makhana Achaari Reserve');
+    await dialog.getByRole('button', { name: 'Save Changes' }).click();
+
+    await expect.poll(() => updatedCall).not.toBeNull();
+    expect(updatedCall?.id).toBe('makhana-achaari');
+    expect(updatedCall?.payload.prices).toEqual({
+      '50 g': { price: 99, mrp: 99 },
+      '200g': { price: 240, mrp: 280 },
+    });
+    expect(updatedCall?.payload.removePackSizes).toEqual(['100g']);
+    expect(updatedCall?.payload.defaultSize).toBe('50 g');
+    expect(updatedCall?.payload.shortName).toBe('Makhana Achaari Reserve');
+
+    await expect(dialog).toHaveCount(0);
+    const updatedCard = page.locator('article').filter({ hasText: 'Makhana Achaari Reserve' });
+    await expect(updatedCard).toBeVisible();
+    await expect(updatedCard).toContainText('50 g');
+    await expect(updatedCard).toContainText('200g');
+    await expect(updatedCard).not.toContainText('100g');
   });
 });

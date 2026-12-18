@@ -313,12 +313,25 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     createNewProductForm(categories)
   );
   const [savingForm, setSavingForm] = useState(false);
+  const [formError, setFormError] = useState('');
   const [customSubcategoryMode, setCustomSubcategoryMode] = useState(false);
   const [newPackSizeInput, setNewPackSizeInput] = useState('');
   const [showDiscardPrompt, setShowDiscardPrompt] = useState(false);
   const initialEditSnapshotRef = useRef<string>('');
   const editModalRef = useRef<HTMLDivElement | null>(null);
   const lastEditTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setFormError('');
+  }, [formState, newPackSizeInput]);
+
+  const reportFormError = useCallback(
+    (message: string) => {
+      setFormError(message);
+      showToast(message);
+    },
+    [showToast]
+  );
 
   // Image upload state (Max 3 images per product)
   const primaryFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -625,6 +638,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     );
     setFormMode('create');
     setEditingProduct(null);
+    setFormError('');
     setShowDiscardPrompt(false);
     setFormState(initial);
     setUploadStatsLabel('');
@@ -643,6 +657,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     initialEditSnapshotRef.current = serializeProductFormSnapshot(initial);
     setFormMode('edit');
     setEditingProduct(product);
+    setFormError('');
     setShowDiscardPrompt(false);
     setFormState(initial);
     setUploadStatsLabel('');
@@ -654,6 +669,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     const wasEdit = formMode === 'edit';
     setFormMode('closed');
     setEditingProduct(null);
+    setFormError('');
     setShowDiscardPrompt(false);
     if (wasEdit) {
       const trigger = lastEditTriggerRef.current;
@@ -744,56 +760,95 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
   const handleSaveProductForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
     const name = formState.name.trim();
     const shortName =
-      formMode === 'edit' ? formState.shortName.trim() || name : name;
+      formMode === 'edit' && editingProduct
+        ? name !== editingProduct.name
+          ? name
+          : formState.shortName.trim() || name
+        : name;
     const category = formState.category.trim();
     const subcategory = formState.subcategory.trim();
     const shortDescription = formState.shortDescription.trim();
     const fullDescription =
-      formMode === 'edit' &&
-      formState.fullDescription.trim() &&
-      editingProduct &&
-      formState.fullDescription.trim() !== editingProduct.shortDescription
-        ? formState.fullDescription.trim()
+      formMode === 'edit' && editingProduct
+        ? shortDescription !== editingProduct.shortDescription
+          ? shortDescription
+          : formState.fullDescription.trim() || shortDescription
         : shortDescription;
     const ingredients =
       formState.ingredients.trim() || 'Natural roasted ingredients & spices.';
 
     if (name.length < 2) {
-      showToast('Enter a product name (at least 2 characters).');
+      reportFormError('Enter a product name (at least 2 characters).');
       return;
     }
     if (category.length < 2) {
-      showToast('Select a category.');
+      reportFormError('Select a category.');
       return;
     }
     if (!subcategory) {
-      showToast('Select or enter a subcategory.');
+      reportFormError('Select or enter a subcategory.');
       return;
     }
     if (shortDescription.length < 5) {
-      showToast('Enter a short description (at least 5 characters).');
+      reportFormError('Enter a short description (at least 5 characters).');
       return;
     }
 
     const parsedNutrition = parseNutritionTextToRows(formState.nutritionText);
     if (parsedNutrition.length === 0) {
-      showToast('Enter nutrition info (e.g. Energy: 410 kcal, Protein: 9.5 g).');
+      reportFormError('Enter nutrition info (e.g. Energy: 410 kcal, Protein: 9.5 g).');
       return;
+    }
+
+    const candidatePackRows = [...formState.packRows];
+    const pendingPackInput = newPackSizeInput.trim();
+    let shouldClearPendingPackInput = false;
+    if (pendingPackInput) {
+      const parsedPending = parsePackSizeAndPriceInput(pendingPackInput);
+      if (!parsedPending) {
+        reportFormError(
+          'Enter a valid pack size and price (e.g. 200g 185 230), or clear the Size & Prices box.'
+        );
+        return;
+      }
+      if (!parsedPending.price) {
+        reportFormError(
+          `Click "Add Pack size" or include a selling price for "${parsedPending.packSize}" (e.g. ${parsedPending.packSize} 150 180).`
+        );
+        return;
+      }
+      const alreadyListed = candidatePackRows.some(
+        (r) =>
+          normalizePackSizeLabel(r.packSize).toLowerCase() ===
+          parsedPending.packSize.toLowerCase()
+      );
+      if (alreadyListed) {
+        reportFormError(`Pack size "${parsedPending.packSize}" is already listed.`);
+        return;
+      }
+      candidatePackRows.push({
+        id: makeRowId(),
+        packSize: parsedPending.packSize,
+        price: parsedPending.price,
+        mrp: parsedPending.mrp,
+      });
+      shouldClearPendingPackInput = true;
     }
 
     const seenPackSizes = new Set<string>();
     const validatedRows: { packSize: string; price: number; mrp: number }[] = [];
 
-    for (const row of formState.packRows) {
+    for (const row of candidatePackRows) {
       const size = normalizePackSizeLabel(row.packSize);
       if (!size) {
-        showToast('Every pack size row must have a size label (e.g. 50g).');
+        reportFormError('Every pack size row must have a size label (e.g. 50g).');
         return;
       }
       if (seenPackSizes.has(size.toLowerCase())) {
-        showToast(`Duplicate pack size "${size}" found.`);
+        reportFormError(`Duplicate pack size "${size}" found.`);
         return;
       }
       seenPackSizes.add(size.toLowerCase());
@@ -801,11 +856,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       const price = Number(row.price);
       const mrpRaw = row.mrp.trim() ? Number(row.mrp) : price;
       if (!Number.isFinite(price) || price <= 0) {
-        showToast(`Enter a valid Selling Price for ${size}.`);
+        reportFormError(`Enter a valid Selling Price for ${size}.`);
         return;
       }
       if (!Number.isFinite(mrpRaw) || mrpRaw <= 0) {
-        showToast(`Enter a valid MRP for ${size}.`);
+        reportFormError(`Enter a valid MRP for ${size}.`);
         return;
       }
       validatedRows.push({
@@ -816,16 +871,17 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     }
 
     if (validatedRows.length === 0) {
-      showToast('Add at least one pack size with selling price and MRP.');
+      reportFormError('Add at least one pack size with selling price and MRP.');
       return;
     }
 
     const sortedRows = [...validatedRows].sort((a, b) =>
       comparePackSizes(a.packSize, b.packSize)
     );
-    const resolvedDefaultSize = sortedRows.some((r) => r.packSize === formState.defaultSize)
-      ? formState.defaultSize
-      : sortedRows[0].packSize;
+    const normalizedFormDefault = normalizePackSizeLabel(formState.defaultSize).toLowerCase();
+    const resolvedDefaultSize =
+      sortedRows.find((r) => r.packSize.toLowerCase() === normalizedFormDefault)?.packSize ??
+      sortedRows[0].packSize;
 
     const imageKey = formState.image.trim() || 'brand-makhana-bowl';
     const galleryKeys = [
@@ -875,12 +931,20 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         showToast(`Added product "${rawCreated.name}"`);
       } else if (formMode === 'edit' && editingProduct) {
         const pricesPatch: Record<PackSize, { price: number; mrp: number }> = {};
-        const nextSizeSet = new Set(sortedRows.map((r) => r.packSize));
+        const nextSizeSetLower = new Set(sortedRows.map((r) => r.packSize.toLowerCase()));
         for (const r of sortedRows) {
           pricesPatch[r.packSize] = { price: r.price, mrp: r.mrp };
         }
-        const removePackSizes = editingProduct.availableSizes.filter(
-          (oldSize) => !nextSizeSet.has(oldSize)
+        const existingAllSizes = Array.from(
+          new Set([
+            ...editingProduct.availableSizes,
+            ...Object.keys(editingProduct.prices).filter(
+              (s) => editingProduct.variantAvailability?.[s] !== false
+            ),
+          ])
+        );
+        const removePackSizes = existingAllSizes.filter(
+          (oldSize) => !nextSizeSetLower.has(normalizePackSizeLabel(oldSize).toLowerCase())
         );
 
         const res = await updateAdminProduct(editingProduct.id, {
@@ -913,10 +977,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         showToast(`Updated product "${hydrated.name}"`);
       }
 
+      if (shouldClearPendingPackInput) {
+        setNewPackSizeInput('');
+      }
       closeProductForm();
       onCatalogMutated();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to save product.');
+      reportFormError(err instanceof Error ? err.message : 'Unable to save product.');
     } finally {
       setSavingForm(false);
     }
@@ -1822,7 +1889,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
               <div className="space-y-2">
                 {formState.packRows.map((row) => {
-                  const isDefault = formState.defaultSize === row.packSize;
+                  const isDefault =
+                    formState.defaultSize === row.packSize ||
+                    (normalizePackSizeLabel(formState.defaultSize) !== '' &&
+                      normalizePackSizeLabel(formState.defaultSize).toLowerCase() ===
+                        normalizePackSizeLabel(row.packSize).toLowerCase());
                   return (
                     <div
                       key={row.id}
@@ -1839,7 +1910,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                             setFormState((prev) => ({
                               ...prev,
                               defaultSize:
-                                prev.defaultSize === row.packSize ? nextVal : prev.defaultSize,
+                                prev.defaultSize.trim().toLowerCase() ===
+                                row.packSize.trim().toLowerCase()
+                                  ? nextVal
+                                  : prev.defaultSize,
                               packRows: prev.packRows.map((r) =>
                                 r.id === row.id ? { ...r, packSize: nextVal } : r
                               ),
@@ -1876,7 +1950,6 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                           type="number"
                           min="1"
                           step="1"
-                          required
                           aria-label={`MRP for ${row.packSize || 'pack'}`}
                           value={row.mrp}
                           onChange={(e) =>
@@ -1995,6 +2068,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       >
                         <form
                           id="edit-product-modal-form"
+                          noValidate
                           onSubmit={(e) => void handleSaveProductForm(e)}
                           className="flex flex-col flex-1 min-h-0"
                         >
@@ -2034,6 +2108,15 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
                           {/* Fixed Modal Footer */}
                           <footer className="shrink-0 border-t border-[#EAE6DC] bg-[#FBF9F4] px-5 sm:px-6 py-3.5 space-y-2.5">
+                            {formError && (
+                              <p
+                                role="alert"
+                                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700"
+                              >
+                                {formError}
+                              </p>
+                            )}
+
                             {showDiscardPrompt && (
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">
                                 <span className="font-semibold">
@@ -2090,6 +2173,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             {/* Dedicated Inline Form for ADD NEW PRODUCT Only */}
             {formMode === 'create' && (
               <form
+                noValidate
                 onSubmit={(e) => void handleSaveProductForm(e)}
                 className="bg-white rounded-2xl border-2 border-[#3a6b35]/45 p-5 sm:p-6 space-y-5 shadow-xs"
               >
@@ -2113,6 +2197,15 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 </div>
 
                 {renderProductFormFields()}
+
+                {formError && (
+                  <p
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700"
+                  >
+                    {formError}
+                  </p>
+                )}
 
                 <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#EAE6DC]">
                   <button

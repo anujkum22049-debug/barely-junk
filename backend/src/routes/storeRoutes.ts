@@ -344,6 +344,8 @@ router.post(
 
 router.get('/products', async (_req, res) => {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     const cols = await getCols();
     const [productRows, variantRows, approvedReviewRows] = await Promise.all([
       cols.products

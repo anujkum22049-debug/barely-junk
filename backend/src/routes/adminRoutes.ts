@@ -3417,6 +3417,8 @@ router.delete('/categories/:id/subcategories', async (req: AuthRequest, res, nex
 
 router.get('/products', async (_req, res, next) => {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     const cols = await getCols();
     const [productRows, variantRows] = await Promise.all([
       cols.products
@@ -3550,9 +3552,9 @@ router.post('/products', async (req: AuthRequest, res, next) => {
 
     const sortedSizes = Array.from(variantEntries.keys()).sort(comparePackSizes);
     const requestedDefault = data.defaultSize ? normalizePackSizeLabel(data.defaultSize) : '';
-    const resolvedDefaultSize = sortedSizes.includes(requestedDefault)
-      ? requestedDefault
-      : sortedSizes[0];
+    const resolvedDefaultSize =
+      sortedSizes.find((s) => s.toLowerCase() === requestedDefault.toLowerCase()) ??
+      sortedSizes[0];
 
     const created = await runMongoTransaction(async (session) => {
       const prodDoc = {
@@ -3705,6 +3707,97 @@ export const patchProductSchema = z.object({
   removePackSizes: z.array(packSizeSchema).max(20).optional(),
 });
 
+export interface PatchedVariantPlan {
+  normalizedRemoveLowerSet: Set<string>;
+  normalizedPrices: Map<string, { price: number; mrp: number }>;
+  normalizedStock: Map<string, number>;
+  normalizedAvail: Map<string, boolean>;
+  touchedSizeByLower: Map<string, string>;
+  sortedTouched: Array<[string, string]>;
+  willLeaveEmptyVariants: boolean;
+}
+
+export function planPatchedProductVariants(
+  data: Pick<
+    z.infer<typeof patchProductSchema>,
+    'prices' | 'variantStock' | 'variantAvailability' | 'removePackSizes'
+  >,
+  existingPackSizes: string[]
+): PatchedVariantPlan {
+  const normalizedRemoveLowerSet = new Set(
+    (data.removePackSizes ?? [])
+      .map((s) => normalizePackSizeLabel(s).toLowerCase())
+      .filter(Boolean)
+  );
+  const normalizedPrices = new Map<string, { price: number; mrp: number }>();
+  const normalizedStock = new Map<string, number>();
+  const normalizedAvail = new Map<string, boolean>();
+  const touchedSizeByLower = new Map<string, string>();
+
+  for (const [rawSize, val] of Object.entries(data.prices ?? {})) {
+    const clean = normalizePackSizeLabel(rawSize);
+    const key = clean.toLowerCase();
+    if (!clean || normalizedRemoveLowerSet.has(key)) continue;
+    normalizedPrices.set(key, val);
+    touchedSizeByLower.set(key, clean);
+  }
+  for (const [rawSize, val] of Object.entries(data.variantStock ?? {})) {
+    const clean = normalizePackSizeLabel(rawSize);
+    const key = clean.toLowerCase();
+    if (!clean || normalizedRemoveLowerSet.has(key)) continue;
+    normalizedStock.set(key, val);
+    if (!touchedSizeByLower.has(key)) touchedSizeByLower.set(key, clean);
+  }
+  for (const [rawSize, val] of Object.entries(data.variantAvailability ?? {})) {
+    const clean = normalizePackSizeLabel(rawSize);
+    const key = clean.toLowerCase();
+    if (!clean || normalizedRemoveLowerSet.has(key)) continue;
+    normalizedAvail.set(key, val);
+    if (!touchedSizeByLower.has(key)) touchedSizeByLower.set(key, clean);
+  }
+
+  let willLeaveEmptyVariants = false;
+  if (normalizedRemoveLowerSet.size > 0) {
+    const afterSizes = new Set(
+      existingPackSizes.map((s) => normalizePackSizeLabel(s).toLowerCase()).filter(Boolean)
+    );
+    for (const key of touchedSizeByLower.keys()) afterSizes.add(key);
+    for (const remKey of normalizedRemoveLowerSet) {
+      if (!touchedSizeByLower.has(remKey)) {
+        afterSizes.delete(remKey);
+      }
+    }
+    willLeaveEmptyVariants = afterSizes.size === 0;
+  }
+
+  const sortedTouched = Array.from(touchedSizeByLower.entries()).sort(([, a], [, b]) =>
+    comparePackSizes(a, b)
+  );
+
+  return {
+    normalizedRemoveLowerSet,
+    normalizedPrices,
+    normalizedStock,
+    normalizedAvail,
+    touchedSizeByLower,
+    sortedTouched,
+    willLeaveEmptyVariants,
+  };
+}
+
+export function resolvePatchedDefaultSize(
+  remainingPackSizes: string[],
+  currentDefaultSize: string
+): string {
+  if (remainingPackSizes.length === 0) return currentDefaultSize;
+  const sorted = [...remainingPackSizes].sort(comparePackSizes);
+  const normalizedTarget = normalizePackSizeLabel(currentDefaultSize).toLowerCase();
+  const matchedExactOrCase = sorted.find(
+    (s) => normalizePackSizeLabel(s).toLowerCase() === normalizedTarget
+  );
+  return matchedExactOrCase ?? sorted[0];
+}
+
 router.patch('/products/:id', async (req: AuthRequest, res, next) => {
   try {
     const cols = await getCols();
@@ -3730,46 +3823,48 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
     const data = parsed.data;
     const nowIso = new Date().toISOString();
 
-    const normalizedRemoveSet = new Set(
-      (data.removePackSizes ?? []).map((s) => normalizePackSizeLabel(s)).filter(Boolean)
+    const currentVariantsForCheck =
+      (data.removePackSizes?.length ?? 0) > 0
+        ? await cols.productVariants
+            .find({ productId }, { projection: { _id: 0, packSize: 1 } })
+            .toArray()
+        : [];
+    const variantPlan = planPatchedProductVariants(
+      data,
+      currentVariantsForCheck.map((v) => v.packSize)
     );
-    const touchedSizes = new Set<string>();
-    for (const s of Object.keys(data.prices ?? {})) {
-      const clean = normalizePackSizeLabel(s);
-      if (clean && !normalizedRemoveSet.has(clean)) touchedSizes.add(clean);
-    }
-    for (const s of Object.keys(data.variantStock ?? {})) {
-      const clean = normalizePackSizeLabel(s);
-      if (clean && !normalizedRemoveSet.has(clean)) touchedSizes.add(clean);
-    }
-    for (const s of Object.keys(data.variantAvailability ?? {})) {
-      const clean = normalizePackSizeLabel(s);
-      if (clean && !normalizedRemoveSet.has(clean)) touchedSizes.add(clean);
+    if (variantPlan.willLeaveEmptyVariants) {
+      res.status(400).json({
+        code: 'CANNOT_REMOVE_LAST_VARIANT',
+        message: 'A product must keep at least one pack size.',
+      });
+      return;
     }
 
-    if (normalizedRemoveSet.size > 0) {
-      const currentVariants = await cols.productVariants
-        .find({ productId }, { projection: { _id: 0, packSize: 1 } })
-        .toArray();
-      const afterSizes = new Set(currentVariants.map((v) => v.packSize));
-      for (const s of touchedSizes) afterSizes.add(s);
-      for (const rem of normalizedRemoveSet) afterSizes.delete(rem);
-      if (afterSizes.size === 0) {
-        res.status(400).json({
-          code: 'CANNOT_REMOVE_LAST_VARIANT',
-          message: 'A product must keep at least one pack size.',
-        });
-        return;
-      }
-    }
+    const {
+      normalizedRemoveLowerSet,
+      normalizedPrices,
+      normalizedStock,
+      normalizedAvail,
+      touchedSizeByLower,
+      sortedTouched,
+    } = variantPlan;
 
     const updated = await runMongoTransaction(async (session) => {
       const existingVariantsInTx = await cols.productVariants
         .find({ productId }, { session, projection: { _id: 0 } })
         .toArray();
-      const existingVarBySize = new Map(
-        existingVariantsInTx.map((v) => [v.packSize, v])
-      );
+      const existingVarByLower = new Map<string, ProductVariantDoc>();
+      for (const v of existingVariantsInTx) {
+        const key = normalizePackSizeLabel(v.packSize).toLowerCase();
+        if (key && !existingVarByLower.has(key)) {
+          existingVarByLower.set(key, v);
+        }
+      }
+
+      const inheritedPositiveStock =
+        existingVariantsInTx.find((v) => v.stockCount > 0)?.stockCount ??
+        (existing.inStock ? 100 : 0);
 
       const nextCategory = data.category !== undefined ? data.category.trim() : existing.category;
       const nextSubcategory =
@@ -3826,42 +3921,70 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
         );
       }
 
-      if (normalizedRemoveSet.size > 0) {
-        await cols.productVariants.deleteMany(
-          { productId, packSize: { $in: Array.from(normalizedRemoveSet) } },
-          { session }
-        );
+      if (normalizedRemoveLowerSet.size > 0) {
+        const idsToDelete = existingVariantsInTx
+          .filter((v) => {
+            const key = normalizePackSizeLabel(v.packSize).toLowerCase();
+            return normalizedRemoveLowerSet.has(key) && !touchedSizeByLower.has(key);
+          })
+          .map((v) => v.id);
+        if (idsToDelete.length > 0) {
+          await cols.productVariants.deleteMany(
+            { productId, id: { $in: idsToDelete } },
+            { session }
+          );
+        }
       }
 
-      for (const size of Array.from(touchedSizes).sort(comparePackSizes)) {
-        const priceUpdate = data.prices?.[size];
-        const stockUpdate = data.variantStock?.[size];
-        const availUpdate = data.variantAvailability?.[size];
-        const priorVariant = existingVarBySize.get(size);
+      for (const [lowerKey, size] of sortedTouched) {
+        const priceUpdate = normalizedPrices.get(lowerKey);
+        const stockUpdate = normalizedStock.get(lowerKey);
+        const availUpdate = normalizedAvail.get(lowerKey);
+        const priorVariant = existingVarByLower.get(lowerKey);
 
         if (priceUpdate) {
-          await cols.productVariants.updateOne(
-            { productId, packSize: size },
-            {
-              $setOnInsert: {
-                id: `${productId}__${size}`,
-                productId,
-                packSize: size,
-                ...(stockUpdate === undefined ? { stockCount: 0 } : {}),
-                ...(availUpdate === undefined ? { isAvailable: true } : {}),
+          if (priorVariant) {
+            await cols.productVariants.updateOne(
+              { productId, id: priorVariant.id },
+              {
+                $set: {
+                  packSize: size,
+                  pricePaise: rupeesToPaise(priceUpdate.price),
+                  mrpPaise: rupeesToPaise(Math.max(priceUpdate.mrp, priceUpdate.price)),
+                  ...(stockUpdate !== undefined ? { stockCount: stockUpdate } : {}),
+                  ...(availUpdate !== undefined
+                    ? { isAvailable: availUpdate }
+                    : !priorVariant.isAvailable
+                      ? { isAvailable: true }
+                      : {}),
+                },
               },
-              $set: {
-                pricePaise: rupeesToPaise(priceUpdate.price),
-                mrpPaise: rupeesToPaise(Math.max(priceUpdate.mrp, priceUpdate.price)),
-                ...(stockUpdate !== undefined ? { stockCount: stockUpdate } : {}),
-                ...(availUpdate !== undefined ? { isAvailable: availUpdate } : {}),
+              { session }
+            );
+          } else {
+            await cols.productVariants.updateOne(
+              { productId, packSize: size },
+              {
+                $setOnInsert: {
+                  id: `${productId}__${size}`,
+                  productId,
+                  packSize: size,
+                  ...(stockUpdate === undefined ? { stockCount: inheritedPositiveStock } : {}),
+                  ...(availUpdate === undefined ? { isAvailable: true } : {}),
+                },
+                $set: {
+                  pricePaise: rupeesToPaise(priceUpdate.price),
+                  mrpPaise: rupeesToPaise(Math.max(priceUpdate.mrp, priceUpdate.price)),
+                  ...(stockUpdate !== undefined ? { stockCount: stockUpdate } : {}),
+                  ...(availUpdate !== undefined ? { isAvailable: availUpdate } : {}),
+                },
               },
-            },
-            { upsert: true, session }
-          );
+              { upsert: true, session }
+            );
+          }
         } else if (stockUpdate !== undefined || availUpdate !== undefined) {
           await cols.productVariants.updateOne(
-            { productId, packSize: size },
+            priorVariant ? { productId, id: priorVariant.id } : { productId, packSize: size },
             {
               $set: {
                 ...(stockUpdate !== undefined ? { stockCount: stockUpdate } : {}),
@@ -3902,17 +4025,20 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
 
       let finalProduct = prod!;
       const remainingPackSizes = currentVariantsAfter.map((v) => v.packSize).sort(comparePackSizes);
-      if (
-        remainingPackSizes.length > 0 &&
-        !remainingPackSizes.includes(finalProduct.defaultSize)
-      ) {
-        const patchedDefault = await cols.products.findOneAndUpdate(
-          { id: productId },
-          { $set: { defaultSize: remainingPackSizes[0], updatedAt: nowIso } },
-          { session, returnDocument: 'after', projection: { _id: 0 } }
+      if (remainingPackSizes.length > 0) {
+        const targetDefault = resolvePatchedDefaultSize(
+          remainingPackSizes,
+          finalProduct.defaultSize
         );
-        if (patchedDefault) {
-          finalProduct = patchedDefault;
+        if (targetDefault !== finalProduct.defaultSize) {
+          const patchedDefault = await cols.products.findOneAndUpdate(
+            { id: productId },
+            { $set: { defaultSize: targetDefault, updatedAt: nowIso } },
+            { session, returnDocument: 'after', projection: { _id: 0 } }
+          );
+          if (patchedDefault) {
+            finalProduct = patchedDefault;
+          }
         }
       }
 

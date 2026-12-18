@@ -2785,7 +2785,7 @@ export const AdminPage: React.FC = () => {
                   }))
                 }
                 onCatalogMutated={() => {
-                  void refreshCatalog();
+                  void refreshCatalog({ forceDbCheck: true });
                   refreshInventoryAndOverview();
                   refreshAuditTrail();
                 }}

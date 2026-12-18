@@ -365,7 +365,7 @@ const AppShell: React.FC = () => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 440, damping: 32 }}
-            className="fixed bottom-[calc(74px+env(safe-area-inset-bottom))] md:bottom-5 right-4 sm:right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl bg-[#1D3F1E] text-white text-xs sm:text-sm font-medium shadow-xl"
+            className="fixed bottom-[calc(74px+env(safe-area-inset-bottom))] md:bottom-5 right-4 sm:right-5 z-[60] flex items-center gap-2 px-4 py-3 rounded-xl bg-[#1D3F1E] text-white text-xs sm:text-sm font-medium shadow-xl"
           >
             <CheckCircle2 className="w-4 h-4 text-[#7cd174] shrink-0" />
             <span>{toastMessage}</span>

@@ -19,7 +19,9 @@ import {
   OrderNotFoundError,
   parseAuditLogRow,
   patchProductSchema,
+  planPatchedProductVariants,
   ProductNotFoundError,
+  resolvePatchedDefaultSize,
   shouldAutoRestoreProductInStock,
 } from '../routes/adminRoutes.ts';
 import { computeOrderPricingBreakdown } from '../routes/orderRoutes.ts';
@@ -1062,5 +1064,37 @@ describe('Phase 1 & Final Admin Panel — Route Authorization & DB Fail-Safe Bou
       }),
       false
     );
+  });
+
+  it('normalizes spaced pack sizes, handles sole-variant replacement (100g -> 50g), and resolves defaultSize case-insensitively', () => {
+    const plan = planPatchedProductVariants(
+      {
+        prices: {
+          '50   g': { price: 99, mrp: 120 },
+          '200g': { price: 240, mrp: 280 },
+        },
+        removePackSizes: ['100G'],
+      },
+      ['100g']
+    );
+
+    assert.equal(plan.willLeaveEmptyVariants, false);
+    assert.deepEqual(plan.sortedTouched, [
+      ['50 g', '50 g'],
+      ['200g', '200g'],
+    ]);
+    assert.deepEqual(plan.normalizedPrices.get('50 g'), { price: 99, mrp: 120 });
+    assert.equal(plan.normalizedRemoveLowerSet.has('100g'), true);
+
+    const emptyCheck = planPatchedProductVariants(
+      {
+        removePackSizes: ['100g'],
+      },
+      ['100g']
+    );
+    assert.equal(emptyCheck.willLeaveEmptyVariants, true);
+
+    assert.equal(resolvePatchedDefaultSize(['200g', '50g'], '50G'), '50g');
+    assert.equal(resolvePatchedDefaultSize(['50g', '200g'], '100g'), '50g');
   });
 });
