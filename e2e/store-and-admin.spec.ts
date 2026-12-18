@@ -107,6 +107,7 @@ async function setupMockApi(
     onGetSettings?: () => void;
     onCreateProduct?: (payload: Record<string, unknown>) => void;
     onUpdateProduct?: (productId: string, payload: Record<string, unknown>) => void;
+    onDeleteProduct?: (productId: string) => void;
     failState?: {
       orders?: boolean;
       refunds?: boolean;
@@ -115,7 +116,7 @@ async function setupMockApi(
   } = {}
 ) {
   let currentSettings = { ...BASE_SETTINGS };
-  const catalogProducts = (options.products ?? SAMPLE_PRODUCTS) as Array<Record<string, unknown>>;
+  const catalogProducts = [...(options.products ?? SAMPLE_PRODUCTS)] as Array<Record<string, unknown>>;
 
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -295,6 +296,16 @@ async function setupMockApi(
         catalogProducts[targetIndex] = updated;
       }
       return jsonResponse(route, { product: updated });
+    }
+
+    if (pathname.startsWith('/api/admin/products/') && method === 'DELETE') {
+      const productId = pathname.replace('/api/admin/products/', '');
+      options.onDeleteProduct?.(productId);
+      const targetIndex = catalogProducts.findIndex((p) => p.id === productId);
+      if (targetIndex >= 0) {
+        catalogProducts.splice(targetIndex, 1);
+      }
+      return jsonResponse(route, { deleted: true, productId });
     }
 
     if (pathname === '/api/admin/categories') {
@@ -721,5 +732,34 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
 
     const scrollAfterSave = await page.evaluate(() => window.scrollY);
     expect(Math.abs(scrollAfterSave - scrollBeforeOpen)).toBeLessThan(20);
+  });
+
+  test('deletes product directly in Admin Products without OTP verification or historical-order error', async ({
+    page,
+  }) => {
+    const deletedIds: string[] = [];
+    await setupMockApi(page, {
+      admin: true,
+      onDeleteProduct: (productId) => {
+        deletedIds.push(productId);
+      },
+    });
+
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Operations Console' })).toBeVisible();
+    await page.locator('aside').getByRole('button', { name: /Products/i }).click();
+
+    const targetCard = page.locator('article').filter({ hasText: 'Peri Peri Roasted Makhana' });
+    await expect(targetCard).toBeVisible();
+
+    await targetCard.getByRole('button', { name: 'Delete' }).click();
+    await targetCard.getByRole('button', { name: 'Confirm Delete' }).click();
+
+    await expect.poll(() => deletedIds.length).toBe(1);
+    expect(deletedIds).toEqual(['makhana-peri-peri']);
+    await expect(targetCard).toHaveCount(0);
+    await expect(
+      page.getByRole('heading', { name: 'Admin Verification Required' })
+    ).toHaveCount(0);
   });
 });

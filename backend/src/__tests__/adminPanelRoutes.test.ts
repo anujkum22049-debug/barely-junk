@@ -20,7 +20,6 @@ import {
   parseAuditLogRow,
   patchProductSchema,
   ProductNotFoundError,
-  ProductReferencedInOrdersError,
   shouldAutoRestoreProductInStock,
 } from '../routes/adminRoutes.ts';
 import { computeOrderPricingBreakdown } from '../routes/orderRoutes.ts';
@@ -180,8 +179,8 @@ describe('Phase 1 Admin Panel — Safe Product Validation & Delete Guard', () =>
     assert.equal(validPatch.success, true);
   });
 
-  it('refuses hard-delete when historical order_items reference the product and deletes only unreferenced products', async () => {
-    let deleteCalled = false;
+  it('allows deleting products even when historical order_items exist while rejecting missing products', async () => {
+    const deletedIds: string[] = [];
 
     await assert.rejects(
       () =>
@@ -190,38 +189,32 @@ describe('Phase 1 Admin Panel — Safe Product Validation & Delete Guard', () =>
             async findProduct() {
               return null;
             },
-            async hasHistoricalOrderReference() {
-              return false;
-            },
-            async deleteProductAndRecordAudit() {
-              deleteCalled = true;
+            async deleteProductAndRecordAudit(prod) {
+              deletedIds.push(prod.id);
             },
           },
           'missing-prod'
         ),
       ProductNotFoundError
     );
-    assert.equal(deleteCalled, false);
+    assert.equal(deletedIds.length, 0);
 
-    await assert.rejects(
-      () =>
-        deleteAdminProductWithGuard(
-          {
-            async findProduct(id) {
-              return { id, name: 'Test Snack', slug: 'test-snack' };
-            },
-            async hasHistoricalOrderReference() {
-              return true;
-            },
-            async deleteProductAndRecordAudit() {
-              deleteCalled = true;
-            },
-          },
-          'ordered-prod'
-        ),
-      ProductReferencedInOrdersError
+    const orderedResult = await deleteAdminProductWithGuard(
+      {
+        async findProduct(id) {
+          return { id, name: 'Test Snack', slug: 'test-snack' };
+        },
+        async hasHistoricalOrderReference() {
+          return true;
+        },
+        async deleteProductAndRecordAudit(prod) {
+          deletedIds.push(prod.id);
+        },
+      },
+      'ordered-prod'
     );
-    assert.equal(deleteCalled, false);
+    assert.deepEqual(orderedResult, { deleted: true, productId: 'ordered-prod' });
+    assert.deepEqual(deletedIds, ['ordered-prod']);
 
     let recordedAuditIso = '';
     const result = await deleteAdminProductWithGuard(
@@ -229,11 +222,8 @@ describe('Phase 1 Admin Panel — Safe Product Validation & Delete Guard', () =>
         async findProduct(id) {
           return { id, name: 'Unused Draft Snack', slug: 'unused-draft-snack' };
         },
-        async hasHistoricalOrderReference() {
-          return false;
-        },
-        async deleteProductAndRecordAudit(_prod, nowIso) {
-          deleteCalled = true;
+        async deleteProductAndRecordAudit(prod, nowIso) {
+          deletedIds.push(prod.id);
           recordedAuditIso = nowIso;
         },
       },
@@ -242,7 +232,7 @@ describe('Phase 1 Admin Panel — Safe Product Validation & Delete Guard', () =>
     );
 
     assert.deepEqual(result, { deleted: true, productId: 'unused-prod' });
-    assert.equal(deleteCalled, true);
+    assert.deepEqual(deletedIds, ['ordered-prod', 'unused-prod']);
     assert.equal(recordedAuditIso, '2026-11-19T12:00:00.000Z');
   });
 });

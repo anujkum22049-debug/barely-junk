@@ -30,13 +30,28 @@ function getReorderStatusIcon(status: OrderStatus): React.ReactNode {
 }
 
 export const ReorderPage: React.FC = () => {
-  const { orders, addToCart, openCartDrawer, showToast, navigate } = useStore();
+  const { products, orders, addToCart, openCartDrawer, showToast, navigate } = useStore();
+
+  const isCatalogProductAvailable = (productId: string) =>
+    products.some((p) => p.id === productId && p.isActive !== false);
 
   const handleReorderAll = (order: Order) => {
-    order.items.forEach((item) => {
+    const availableItems = order.items.filter((item) =>
+      isCatalogProductAvailable(item.productId)
+    );
+    if (availableItems.length === 0) {
+      showToast('These items are no longer available in the store');
+      return;
+    }
+    availableItems.forEach((item) => {
       addToCart(item.productId, item.packSize, item.quantity);
     });
-    showToast(`Added ${order.items.length} item(s) from #${order.id} to cart`);
+    const skipped = order.items.length - availableItems.length;
+    showToast(
+      skipped > 0
+        ? `Added ${availableItems.length} available item(s) to cart (${skipped} discontinued)`
+        : `Added ${availableItems.length} item(s) from #${order.id} to cart`
+    );
     openCartDrawer();
   };
 
@@ -116,43 +131,53 @@ export const ReorderPage: React.FC = () => {
                 </div>
 
                 <div className="divide-y divide-[#EAE6DC]/70 mt-2">
-                  {order.items.map((item, idx) => (
-                    <div
-                      key={`${order.id}-${item.productId}-${idx}`}
-                      className="py-3.5 flex items-center justify-between gap-4"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => navigate('product', { productId: item.productId })}
-                        className="flex-1 flex items-center gap-3.5 text-left min-w-0 group cursor-pointer"
+                  {order.items.map((item, idx) => {
+                    const isAvailable = isCatalogProductAvailable(item.productId);
+                    return (
+                      <div
+                        key={`${order.id}-${item.productId}-${idx}`}
+                        className="py-3.5 flex items-center justify-between gap-4"
                       >
-                        <div className="w-14 h-14 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-1.5 shrink-0">
-                          <ProductImage
-                            src={item.image}
-                            alt={item.name}
-                            className="w-full h-full object-contain mix-blend-multiply"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-display text-sm font-bold text-[#1D3F1E] group-hover:text-[#3a6b35] truncate">
-                            {item.name}
-                          </p>
-                          <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
-                            {item.packSize} · Prev Qty: {item.quantity} · ₹{item.unitPrice}
-                          </p>
-                        </div>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isAvailable) {
+                              showToast(`${item.name} is no longer available`);
+                              return;
+                            }
+                            navigate('product', { productId: item.productId });
+                          }}
+                          className="flex-1 flex items-center gap-3.5 text-left min-w-0 group cursor-pointer"
+                        >
+                          <div className="w-14 h-14 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-1.5 shrink-0">
+                            <ProductImage
+                              src={item.image}
+                              alt={item.name}
+                              className="w-full h-full object-contain mix-blend-multiply"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-display text-sm font-bold text-[#1D3F1E] group-hover:text-[#3a6b35] truncate">
+                              {item.name}
+                            </p>
+                            <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
+                              {item.packSize} · Prev Qty: {item.quantity} · ₹{item.unitPrice}
+                            </p>
+                          </div>
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => addToCart(item.productId, item.packSize, 1)}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg border border-[#3a6b35] text-[#2c5228] bg-[#f8fbf7] hover:bg-[#e8f0e6] text-xs font-semibold transition-colors shrink-0 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add</span>
-                      </button>
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          disabled={!isAvailable}
+                          onClick={() => addToCart(item.productId, item.packSize, 1)}
+                          className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg border border-[#3a6b35] text-[#2c5228] bg-[#f8fbf7] hover:bg-[#e8f0e6] text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:border-neutral-300 disabled:text-neutral-500 disabled:bg-neutral-50"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{isAvailable ? 'Add' : 'Unavailable'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             );

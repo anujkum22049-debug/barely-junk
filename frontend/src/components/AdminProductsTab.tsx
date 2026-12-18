@@ -937,9 +937,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       setConfirmDeleteProductId(null);
       if (!onReauthRequired(err)) {
         showToast(
-          err instanceof Error
-            ? err.message
-            : 'Unable to delete product. Set it to Inactive in Edit instead if used in orders.'
+          err instanceof Error ? err.message : 'Unable to delete product.'
         );
       }
     } finally {

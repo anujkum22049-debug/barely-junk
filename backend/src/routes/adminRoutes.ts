@@ -751,7 +751,7 @@ export function parseAuditLogRow(row: {
 
 export interface AdminProductDeleteStore {
   findProduct(productId: string): Promise<{ id: string; name: string; slug: string } | null>;
-  hasHistoricalOrderReference(productId: string): Promise<boolean>;
+  hasHistoricalOrderReference?: (productId: string) => Promise<boolean>;
   deleteProductAndRecordAudit(
     product: { id: string; name: string; slug: string },
     nowIso: string
@@ -766,13 +766,6 @@ export async function deleteAdminProductWithGuard(
   const existing = await store.findProduct(productId);
   if (!existing) {
     throw new ProductNotFoundError('Product not found.');
-  }
-
-  const referenced = await store.hasHistoricalOrderReference(productId);
-  if (referenced) {
-    throw new ProductReferencedInOrdersError(
-      'This product is referenced by historical customer orders and cannot be hard-deleted. Archive (hide) it instead to preserve order records.'
-    );
   }
 
   await store.deleteProductAndRecordAudit(existing, nowIso);
@@ -3972,7 +3965,7 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
   }
 });
 
-router.delete('/products/:id', requireRecentAdminAuth, async (req: AuthRequest, res, next) => {
+router.delete('/products/:id', async (req: AuthRequest, res, next) => {
   try {
     const cols = await getCols();
     const productId = (req.params.id ?? '').trim();
@@ -3986,26 +3979,8 @@ router.delete('/products/:id', requireRecentAdminAuth, async (req: AuthRequest, 
           );
           return row ?? null;
         },
-        async hasHistoricalOrderReference(id) {
-          const ref = await cols.orderItems.findOne(
-            { productId: id },
-            { projection: { _id: 0, id: 1 } }
-          );
-          return Boolean(ref);
-        },
         async deleteProductAndRecordAudit(product, nowIso) {
           await runMongoTransaction(async (session) => {
-            const refInTx = await cols.orderItems.findOne(
-              { productId: product.id },
-              { session, projection: { _id: 0, id: 1 } }
-            );
-
-            if (refInTx) {
-              throw new ProductReferencedInOrdersError(
-                'This product is referenced by historical customer orders and cannot be hard-deleted. Archive (hide) it instead to preserve order records.'
-              );
-            }
-
             await cols.productVariants.deleteMany({ productId: product.id }, { session });
             await cols.products.deleteOne({ id: product.id }, { session });
 

@@ -156,7 +156,7 @@ describe('Codebase Audit Fixes & Reliability Verification', () => {
     assert.equal(refundHandles.includes(requireRecentAdminAuth), true);
 
     const deleteProductHandles = findHandles('/products/:id', 'delete');
-    assert.equal(deleteProductHandles.includes(requireRecentAdminAuth), true);
+    assert.equal(deleteProductHandles.includes(requireRecentAdminAuth), false);
   });
 
   it('sets no-store cache headers on GET /api/store/settings even across error or DB responses', async () => {
