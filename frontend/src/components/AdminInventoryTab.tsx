@@ -5,6 +5,7 @@ import {
   History,
   Layers,
   Search,
+  X,
 } from 'lucide-react';
 import {
   adjustAdminInventoryVariant,
@@ -16,6 +17,7 @@ import {
   StockHistoryActionType,
 } from '../types';
 import { comparePackSizes } from '../../../shared/packSize.ts';
+import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
 
 interface AdminInventoryTabProps {
   variants: AdminInventoryVariantItem[];
@@ -138,8 +140,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
   );
 
   const filteredVariants = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return variants.filter((item) => {
+    const statusAndCatFiltered = variants.filter((item) => {
       const isOut = item.stockCount <= 0 || !item.isAvailable;
       const isLow = !isOut && item.stockCount <= lowStockThreshold;
       const isGoodInStock = !isOut && !isLow;
@@ -148,15 +149,18 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
       if (filter === 'LowStock' && !isLow) return false;
       if (filter === 'OutOfStock' && !isOut) return false;
       if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
-      if (!query) return true;
-      return (
-        item.productName.toLowerCase().includes(query) ||
-        item.shortName.toLowerCase().includes(query) ||
-        item.packSize.toLowerCase().includes(query) ||
-        item.category.toLowerCase().includes(query) ||
-        (item.subcategory ?? '').toLowerCase().includes(query)
-      );
+      return true;
     });
+
+    if (!search.trim()) return statusAndCatFiltered;
+
+    const searchable = statusAndCatFiltered.map((item) => ({
+      ...item,
+      name: item.productName,
+    }));
+    return searchProductsByIdentity(searchable, search).matches.map(
+      (match) => match.item
+    );
   }, [categoryFilter, filter, lowStockThreshold, search, variants]);
 
   // Group pack-size variants cleanly under parent Products (Makhana (Peri Peri), Chips (Salty), ...)
@@ -373,14 +377,32 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {subTab === 'stock' && (
             <div className="relative w-48 sm:w-56">
-              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
-                type="search"
+                type="text"
+                role="searchbox"
+                aria-label="Search inventory items"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && search) {
+                    e.preventDefault();
+                    setSearch('');
+                  }
+                }}
                 placeholder="Search item..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
+                className="w-full pl-8 pr-8 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear inventory search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-neutral-400 hover:text-[#1D3F1E] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           )}
 

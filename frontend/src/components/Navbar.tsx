@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   HelpCircle,
@@ -9,12 +9,16 @@ import {
   Search,
   ShoppingCart,
   User,
+  X,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { EASE_OUT_EXPO, SPRING_TACTILE } from './MotionPrimitives';
 import { useStore } from '../context/StoreContext';
 import { BRAND_IMAGES } from '../data/products';
-import { PageRoute } from '../types';
+import { PageRoute, Product } from '../types';
+import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
+import { getPackPricing } from '../utils/catalog';
+import { ProductImage } from './ProductImage';
 import { PWAInstallButton } from './PWAInstallButton';
 import { InteractiveBunnyLogo } from './InteractiveBunnyLogo';
 import { BlurText } from './reactbits/BlurText';
@@ -40,20 +44,58 @@ export const Navbar: React.FC = () => {
     searchQuery,
     setSearchQuery,
     openCartDrawer,
+    products,
   } = useStore();
 
   const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
   const [localSearch, setLocalSearch] = useState(searchQuery);
   const [headerVisible, setHeaderVisible] = useState(true);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const accountDropdownRef = useRef<HTMLDivElement>(null);
+  const desktopSearchContainerRef = useRef<HTMLDivElement>(null);
+  const mobileSearchContainerRef = useRef<HTMLDivElement>(null);
   const lastScrollYRef = useRef(0);
 
   useEffect(() => {
     setLocalSearch(searchQuery);
   }, [searchQuery]);
+
+  const liveSearchResults = useMemo(() => {
+    const trimmed = localSearch.trim();
+    if (trimmed.length < 2) {
+      return { items: [] as Product[], totalCount: 0, hasFuzzyOnlyResults: false };
+    }
+    const activeProducts = products.filter((p) => p.isActive !== false);
+    const outcome = searchProductsByIdentity(activeProducts, trimmed);
+    return {
+      items: outcome.matches.slice(0, 5).map((m) => m.item),
+      totalCount: outcome.matches.length,
+      hasFuzzyOnlyResults: outcome.hasFuzzyOnlyResults,
+    };
+  }, [localSearch, products]);
+
+  const showSearchSuggestions = searchFocused && localSearch.trim().length >= 2;
+
+  useEffect(() => {
+    setActiveSuggestionIdx(-1);
+  }, [localSearch]);
+
+  useEffect(() => {
+    if (!searchFocused) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      const inDesktop = desktopSearchContainerRef.current?.contains(target);
+      const inMobile = mobileSearchContainerRef.current?.contains(target);
+      if (!inDesktop && !inMobile) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [searchFocused]);
 
   useEffect(() => {
     if (!accountDropdownOpen) return;
@@ -127,7 +169,18 @@ export const Navbar: React.FC = () => {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (
+      showSearchSuggestions &&
+      activeSuggestionIdx >= 0 &&
+      activeSuggestionIdx < liveSearchResults.items.length
+    ) {
+      const picked = liveSearchResults.items[activeSuggestionIdx];
+      setSearchFocused(false);
+      navigate('product', { productId: picked.id });
+      return;
+    }
     const trimmed = localSearch.trim();
+    setSearchFocused(false);
     setSearchQuery(trimmed);
     navigate('shop', { category: 'All', search: trimmed });
   };
@@ -143,9 +196,128 @@ export const Navbar: React.FC = () => {
 
   const handleSearchChange = (value: string) => {
     setLocalSearch(value);
-    if (value === '' && currentPage === 'shop' && searchQuery !== '') {
+    if (currentPage === 'shop') {
+      setSearchQuery(value);
+    } else if (value === '' && searchQuery !== '') {
       setSearchQuery('');
     }
+  };
+
+  const handleClearSearch = () => {
+    setLocalSearch('');
+    setActiveSuggestionIdx(-1);
+    if (currentPage === 'shop' && searchQuery !== '') {
+      setSearchQuery('');
+    }
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      if (showSearchSuggestions) {
+        e.preventDefault();
+        setSearchFocused(false);
+      } else if (localSearch) {
+        e.preventDefault();
+        handleClearSearch();
+      }
+      return;
+    }
+    if (!showSearchSuggestions || liveSearchResults.items.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveSuggestionIdx((prev) =>
+        prev < liveSearchResults.items.length - 1 ? prev + 1 : 0
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveSuggestionIdx((prev) =>
+        prev > 0 ? prev - 1 : liveSearchResults.items.length - 1
+      );
+    }
+  };
+
+  const renderSearchSuggestionsPanel = (listboxId: string) => {
+    if (!showSearchSuggestions) return null;
+    const trimmed = localSearch.trim();
+    return (
+      <div
+        id={listboxId}
+        role="listbox"
+        aria-label="Matching snacks"
+        className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-2xl border border-[#DCE6CF] shadow-[0_18px_40px_-14px_rgba(8,72,45,0.22)] overflow-hidden z-50"
+      >
+        {liveSearchResults.items.length === 0 ? (
+          <div className="px-4 py-3 text-xs text-[#5E5E61]">
+            No snacks matching <strong className="text-[#101410]">“{trimmed}”</strong>
+          </div>
+        ) : (
+          <>
+            {liveSearchResults.hasFuzzyOnlyResults && (
+              <div className="px-3.5 py-1.5 bg-[#F5F8EF] border-b border-[#EAE6DC] text-[11px] font-medium text-[#08482D]">
+                Closest matches for “{trimmed}”
+              </div>
+            )}
+            <div className="divide-y divide-[#F2EFE8]">
+              {liveSearchResults.items.map((prod, idx) => {
+                const pricing = getPackPricing(prod, prod.defaultSize);
+                const highlighted = idx === activeSuggestionIdx;
+                return (
+                  <button
+                    key={prod.id}
+                    type="button"
+                    role="option"
+                    aria-selected={highlighted}
+                    onMouseDown={(ev) => ev.preventDefault()}
+                    onClick={() => {
+                      setSearchFocused(false);
+                      navigate('product', { productId: prod.id });
+                    }}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                      highlighted ? 'bg-[#F5F8EF]' : 'hover:bg-[#FBF9F4]'
+                    }`}
+                  >
+                    <div className="w-10 h-10 rounded-lg bg-[#FBF9F4] border border-[#EAE5D9] p-1 shrink-0">
+                      <ProductImage
+                        src={prod.image}
+                        alt={prod.name}
+                        className="w-full h-full object-contain mix-blend-multiply"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-xs sm:text-sm font-semibold text-[#101410] truncate">
+                        {prod.name}
+                      </p>
+                      <p className="text-[11px] text-[#5E5E61] truncate">
+                        {prod.category}
+                        {prod.subcategory ? ` · ${prod.subcategory}` : ''}
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold text-[#08482D] tabular-nums shrink-0">
+                      ₹{pricing?.price ?? 0}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {liveSearchResults.totalCount > liveSearchResults.items.length && (
+              <button
+                type="button"
+                onMouseDown={(ev) => ev.preventDefault()}
+                onClick={() => {
+                  setSearchFocused(false);
+                  setSearchQuery(trimmed);
+                  navigate('shop', { category: 'All', search: trimmed });
+                }}
+                className="w-full px-3.5 py-2 bg-[#FBF9F4] hover:bg-[#F5F8EF] border-t border-[#EAE6DC] text-xs font-display font-semibold text-[#08482D] text-center cursor-pointer transition-colors"
+              >
+                View all {liveSearchResults.totalCount} results for “{trimmed}”
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    );
   };
 
   const handleLogoutClick = () => {
@@ -417,29 +589,49 @@ export const Navbar: React.FC = () => {
                 </button>
               </nav>
 
-              <form
-                onSubmit={handleSearchSubmit}
-                onFocus={() => setSearchFocused(true)}
-                onBlur={() => setSearchFocused(false)}
-                className="flex-1 min-w-[155px] lg:min-w-[220px] max-w-[230px] lg:max-w-[345px] xl:max-w-[368px] h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] focus-within:shadow-[0_0_0_3px_rgba(8,72,45,0.08)] transition-all duration-150"
+              <div
+                ref={desktopSearchContainerRef}
+                className="relative flex-1 min-w-[155px] lg:min-w-[220px] max-w-[230px] lg:max-w-[345px] xl:max-w-[368px]"
               >
-                <input
-                  type="search"
-                  value={localSearch}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                  placeholder="Search makhana, chips..."
-                  aria-label="Search Barely Junk products"
-                  className="flex-1 pl-4 pr-2 py-2 text-sm text-[#101410] placeholder:text-[#5E5E61]/75 bg-transparent focus:outline-none min-w-0"
-                />
-                <motion.button
-                  type="submit"
-                  aria-label="Submit search"
-                  whileTap={{ scale: 0.94 }}
-                  className="h-full px-3.5 bg-[#08482D] hover:bg-[#063822] text-white transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                <form
+                  onSubmit={handleSearchSubmit}
+                  onFocus={() => setSearchFocused(true)}
+                  className="w-full h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] focus-within:shadow-[0_0_0_3px_rgba(8,72,45,0.08)] transition-all duration-150"
                 >
-                  <Search className="w-4 h-4" />
-                </motion.button>
-              </form>
+                  <input
+                    type="text"
+                    role="combobox"
+                    aria-expanded={showSearchSuggestions}
+                    aria-controls="desktop-search-suggestions"
+                    aria-autocomplete="list"
+                    value={localSearch}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder="Search makhana, chips..."
+                    aria-label="Search Barely Junk products"
+                    className="flex-1 pl-4 pr-1 py-2 text-sm text-[#101410] placeholder:text-[#5E5E61]/75 bg-transparent focus:outline-none min-w-0"
+                  />
+                  {localSearch && (
+                    <button
+                      type="button"
+                      onClick={handleClearSearch}
+                      aria-label="Clear search"
+                      className="p-1.5 mr-0.5 text-[#5E5E61] hover:text-[#101410] cursor-pointer shrink-0 flex items-center justify-center rounded-full"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <motion.button
+                    type="submit"
+                    aria-label="Submit search"
+                    whileTap={{ scale: 0.94 }}
+                    className="h-full px-3.5 bg-[#08482D] hover:bg-[#063822] text-white transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                  >
+                    <Search className="w-4 h-4" />
+                  </motion.button>
+                </form>
+                {renderSearchSuggestionsPanel('desktop-search-suggestions')}
+              </div>
             </div>
           </div>
 
@@ -528,32 +720,49 @@ export const Navbar: React.FC = () => {
 
       {/* Mobile Search Bar (Inline quick search slides with header cleanly) */}
       <div className="md:hidden border-b border-[#DCE6CF] bg-[#F5F8EF]/88 backdrop-blur-md px-4 pb-2.5 pt-0.5">
-        <form
-          onSubmit={handleSearchSubmit}
-          onFocus={() => setSearchFocused(true)}
-          onBlur={() => setSearchFocused(false)}
-          className="h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] transition-colors shadow-[0_4px_12px_-8px_rgba(8,72,45,0.12)]"
-        >
-          <span className="pl-3.5 text-[#5E5E61] shrink-0">
-            <Search className="w-4 h-4" />
-          </span>
-          <input
-            type="search"
-            value={localSearch}
-            onChange={(e) => handleSearchChange(e.target.value)}
-            placeholder="Search makhana, chips, cookies..."
-            aria-label="Search Barely Junk products"
-            className="flex-1 px-2.5 py-2 text-sm text-[#101410] placeholder:text-[#5E5E61]/75 bg-transparent focus:outline-none min-w-0"
-          />
-          {localSearch.trim() && (
-            <button
-              type="submit"
-              className="h-full px-4 bg-[#08482D] text-white text-xs font-display font-semibold cursor-pointer shrink-0"
-            >
-              Go
-            </button>
-          )}
-        </form>
+        <div ref={mobileSearchContainerRef} className="relative">
+          <form
+            onSubmit={handleSearchSubmit}
+            onFocus={() => setSearchFocused(true)}
+            className="h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] transition-colors shadow-[0_4px_12px_-8px_rgba(8,72,45,0.12)]"
+          >
+            <span className="pl-3.5 text-[#5E5E61] shrink-0">
+              <Search className="w-4 h-4" />
+            </span>
+            <input
+              type="text"
+              role="combobox"
+              aria-expanded={showSearchSuggestions}
+              aria-controls="mobile-search-suggestions"
+              aria-autocomplete="list"
+              value={localSearch}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              placeholder="Search makhana, chips, cookies..."
+              aria-label="Search Barely Junk products"
+              className="flex-1 px-2.5 py-2 text-sm text-[#101410] placeholder:text-[#5E5E61]/75 bg-transparent focus:outline-none min-w-0"
+            />
+            {localSearch && (
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                aria-label="Clear mobile search"
+                className="p-1.5 mr-0.5 text-[#5E5E61] hover:text-[#101410] cursor-pointer shrink-0 flex items-center justify-center rounded-full"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {localSearch.trim() && (
+              <button
+                type="submit"
+                className="h-full px-4 bg-[#08482D] text-white text-xs font-display font-semibold cursor-pointer shrink-0"
+              >
+                Go
+              </button>
+            )}
+          </form>
+          {renderSearchSuggestionsPanel('mobile-search-suggestions')}
+        </div>
       </div>
     </div>
   );

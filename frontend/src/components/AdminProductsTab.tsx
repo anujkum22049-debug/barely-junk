@@ -41,6 +41,7 @@ import {
   formatReadableBytes,
 } from '../utils/imageUpload';
 import { comparePackSizes, normalizePackSizeLabel } from '../../../shared/packSize.ts';
+import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
 import { ProductImage } from './ProductImage';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 
@@ -383,21 +384,18 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     return Array.from(list).sort((a, b) => a.localeCompare(b));
   }, [categories, formState.category, formState.subcategory]);
 
-  const filteredProducts = useMemo(() => {
-    const query = productSearch.trim().toLowerCase();
-    return products.filter((p) => {
-      if (productCategoryFilter !== 'All' && p.category !== productCategoryFilter) return false;
-      if (!query) return true;
-      return (
-        p.name.toLowerCase().includes(query) ||
-        p.shortName.toLowerCase().includes(query) ||
-        p.category.toLowerCase().includes(query) ||
-        (p.subcategory ?? '').toLowerCase().includes(query) ||
-        p.shortDescription.toLowerCase().includes(query) ||
-        p.availableSizes.some((s) => s.toLowerCase().includes(query))
-      );
-    });
+  const searchOutcome = useMemo(() => {
+    const categoryFiltered =
+      productCategoryFilter === 'All'
+        ? products
+        : products.filter((p) => p.category === productCategoryFilter);
+    return searchProductsByIdentity(categoryFiltered, productSearch);
   }, [productCategoryFilter, productSearch, products]);
+
+  const filteredProducts = useMemo(
+    () => searchOutcome.matches.map((match) => match.item),
+    [searchOutcome]
+  );
 
   const totalUploadedImagesCount = useMemo(() => {
     const mainCount = formState.image.trim() ? 1 : 0;
@@ -1226,18 +1224,52 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     ))}
                   </select>
 
-                  <div className="relative flex-1 sm:w-64">
-                    <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <div className="relative flex-1 sm:w-72">
+                    <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
-                      type="search"
+                      type="text"
+                      role="searchbox"
+                      aria-label="Search product by name, flavor, or category"
                       value={productSearch}
                       onChange={(e) => setProductSearch(e.target.value)}
-                      placeholder="Search product..."
-                      className="w-full pl-8 pr-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && productSearch) {
+                          e.preventDefault();
+                          setProductSearch('');
+                        }
+                      }}
+                      placeholder="Search name, flavor, category..."
+                      className="w-full pl-8 pr-8 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl text-[#1D3F1E] placeholder:text-neutral-400 focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                     />
+                    {productSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setProductSearch('')}
+                        aria-label="Clear product search"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-neutral-400 hover:text-[#1D3F1E] hover:bg-[#EAE5D9]/60 cursor-pointer transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
+
+              {searchOutcome.hasFuzzyOnlyResults && productSearch.trim() && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 text-xs text-neutral-600">
+                  <span>
+                    Showing closest matches for{' '}
+                    <strong className="text-[#1D3F1E]">“{productSearch.trim()}”</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setProductSearch('')}
+                    className="font-semibold text-[#3a6b35] hover:underline cursor-pointer"
+                  >
+                    Clear search
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -2230,8 +2262,37 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
           {/* Product Catalog Cards (Purely Catalog & Pricing — NO Stock Numbers!) */}
           {filteredProducts.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center text-sm text-neutral-600">
-              No products match the current filter.
+            <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center space-y-3">
+              <p className="text-sm font-semibold text-[#1D3F1E]">
+                {productSearch.trim()
+                  ? `No products match “${productSearch.trim()}”`
+                  : 'No products match the current filter.'}
+              </p>
+              <p className="text-xs text-neutral-500">
+                Try searching by snack name, flavor, category, or pack size, or reset your filters.
+              </p>
+              {(productSearch.trim() || productCategoryFilter !== 'All') && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {productSearch.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setProductSearch('')}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Clear Search
+                    </button>
+                  )}
+                  {productCategoryFilter !== 'All' && (
+                    <button
+                      type="button"
+                      onClick={() => setProductCategoryFilter('All')}
+                      className="px-3.5 py-1.5 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
+                    >
+                      Show All Categories
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-3">

@@ -17,6 +17,7 @@ import {
   extractPackSizes,
   interleaveProductsByCategory,
 } from '../utils/catalog';
+import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
 
 export const ShopPage: React.FC = () => {
   const {
@@ -98,42 +99,42 @@ export const ShopPage: React.FC = () => {
     setSelectedPackSizes([]);
   };
 
-  const filteredProducts = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-
-    const matching = products.filter((product) => {
+  const searchOutcome = useMemo(() => {
+    const preFiltered = products.filter((product) => {
       if (product.isActive === false) {
         return false;
       }
       if (shopCategory !== 'All' && product.category !== shopCategory) {
         return false;
       }
-
-      if (query) {
-        const matches =
-          product.name.toLowerCase().includes(query) ||
-          product.shortName.toLowerCase().includes(query) ||
-          product.category.toLowerCase().includes(query) ||
-          (product.subcategory ?? '').toLowerCase().includes(query) ||
-          product.shortDescription.toLowerCase().includes(query) ||
-          product.ingredients.toLowerCase().includes(query);
-        if (!matches) return false;
-      }
-
       if (
         selectedPackSizes.length > 0 &&
         !selectedPackSizes.some((size) => product.availableSizes.includes(size))
       ) {
         return false;
       }
-
       return true;
     });
 
-    return shopCategory === 'All'
-      ? interleaveProductsByCategory(matching)
-      : matching;
+    if (!searchQuery.trim()) {
+      const ordered =
+        shopCategory === 'All'
+          ? interleaveProductsByCategory(preFiltered)
+          : preFiltered;
+      return {
+        items: ordered,
+        hasFuzzyOnlyResults: false,
+      };
+    }
+
+    const result = searchProductsByIdentity(preFiltered, searchQuery);
+    return {
+      items: result.matches.map((match) => match.item),
+      hasFuzzyOnlyResults: result.hasFuzzyOnlyResults,
+    };
   }, [products, shopCategory, searchQuery, selectedPackSizes]);
+
+  const filteredProducts = searchOutcome.items;
 
   const activeFilterCount =
     (shopCategory !== 'All' ? 1 : 0) + selectedPackSizes.length;
@@ -221,7 +222,8 @@ export const ShopPage: React.FC = () => {
               <>
                 <span aria-hidden="true">·</span>
                 <span>
-                  for <strong className="text-[#101410]">“{searchQuery.trim()}”</strong>
+                  {searchOutcome.hasFuzzyOnlyResults ? 'closest matches for ' : 'for '}
+                  <strong className="text-[#101410]">“{searchQuery.trim()}”</strong>
                 </span>
                 <button
                   type="button"
@@ -263,10 +265,14 @@ export const ShopPage: React.FC = () => {
         {filteredProducts.length === 0 ? (
           <Card className="rounded-[24px] border-[#D6E1C8] p-10 sm:p-14 text-center space-y-3 shadow-xs">
             <p className="font-display text-lg sm:text-xl font-bold text-[#101410]">
-              No snacks match your selection
+              {searchQuery.trim()
+                ? `No snacks match “${searchQuery.trim()}”`
+                : 'No snacks match your selection'}
             </p>
             <p className="text-sm text-[#5E5E61] max-w-md mx-auto">
-              Try clearing your active filters or selecting another category.
+              {searchQuery.trim()
+                ? 'Try searching by snack name, flavor (like Peri Peri or Achaari), or category.'
+                : 'Try clearing your active filters or selecting another category.'}
             </p>
             {hasAnyActiveFilter && (
               <Button

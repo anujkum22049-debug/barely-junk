@@ -881,4 +881,111 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await expect(updatedCard).toContainText('200g');
     await expect(updatedCard).not.toContainText('100g');
   });
+
+  test('prevents description noise in Admin & Storefront search while supporting typo-tolerant fuzzy search', async ({
+    page,
+  }) => {
+    const searchCatalog = [
+      {
+        ...SAMPLE_PRODUCTS[1],
+        id: 'chips-caramel',
+        slug: 'chips-caramel',
+        name: 'Chips Caramel',
+        shortName: 'Chips Caramel',
+        category: 'Chips',
+        subcategory: 'Flavour',
+        shortDescription: 'Crisp potato chips drizzled with sweet, buttery amber caramel.',
+      },
+      {
+        ...SAMPLE_PRODUCTS[0],
+        id: 'makhana-tomato',
+        slug: 'makhana-tomato',
+        name: 'Makhana Tomato',
+        shortName: 'Makhana Tomato',
+        category: 'Makhana',
+        subcategory: 'Tomato',
+        shortDescription:
+          'Brings your favorite classic tomato chips flavor to healthy makhana.',
+      },
+      {
+        ...SAMPLE_PRODUCTS[0],
+        id: 'makhana-achaari',
+        slug: 'makhana-achaari',
+        name: 'Makhana Achaari',
+        shortName: 'Makhana Achaari',
+        category: 'Makhana',
+        subcategory: 'Achaari',
+        shortDescription: 'Bursting with the bold flavor of traditional Indian spice pickles.',
+      },
+      {
+        ...SAMPLE_PRODUCTS[0],
+        id: 'namkeen-trail-mix',
+        slug: 'namkeen-peri-peri-trail-mix',
+        name: 'Namkeen Peri-Peri Trail Mix',
+        shortName: 'Peri-Peri Trail Mix',
+        category: 'Namkeen',
+        subcategory: 'Flavours',
+        shortDescription:
+          'A fiery blend of roasted peanuts, makhana, and crunchy lentils with peri-peri spice.',
+        ingredients: 'Peanuts, Makhana, Lentils',
+      },
+    ];
+
+    await setupMockApi(page, {
+      admin: true,
+      products: searchCatalog,
+    });
+
+    // 1. Admin Products search: "Chips" and "Makhana" never match unrelated descriptions, while typos match cleanly
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Operations Console' })).toBeVisible();
+    await page.locator('aside').getByRole('button', { name: /Products/i }).click();
+
+    const adminSearch = page.getByRole('searchbox', {
+      name: 'Search product by name, flavor, or category',
+    });
+
+    await adminSearch.fill('Chips');
+    await expect(page.locator('article').filter({ hasText: 'Chips Caramel' })).toBeVisible();
+    await expect(page.locator('article').filter({ hasText: 'Makhana Tomato' })).toHaveCount(0);
+
+    await adminSearch.fill('Makhana');
+    await expect(page.locator('article').filter({ hasText: 'Makhana Achaari' })).toBeVisible();
+    await expect(page.locator('article').filter({ hasText: 'Makhana Tomato' })).toBeVisible();
+    await expect(
+      page.locator('article').filter({ hasText: 'Namkeen Peri-Peri Trail Mix' })
+    ).toHaveCount(0);
+
+    // Typo search in Admin ("makahna") -> fuzzy recovery notice + accurate results
+    await adminSearch.fill('makahna');
+    await expect(page.getByText('Showing closest matches for')).toBeVisible();
+    await expect(page.locator('article').filter({ hasText: 'Makhana Achaari' })).toBeVisible();
+    await expect(
+      page.locator('article').filter({ hasText: 'Namkeen Peri-Peri Trail Mix' })
+    ).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Clear product search' }).click();
+    await expect(adminSearch).toHaveValue('');
+    await expect(page.locator('article')).toHaveCount(4);
+
+    // 2. Storefront Navbar live suggestions + Categories page fuzzy search
+    await page.goto('/shop');
+    const navSearch = page
+      .getByRole('combobox', { name: 'Search Barely Junk products' })
+      .first();
+    await navSearch.click();
+    await navSearch.fill('makahna');
+
+    const suggestions = page.locator('#desktop-search-suggestions');
+    await expect(suggestions).toBeVisible();
+    await expect(suggestions).toContainText('Closest matches for “makahna”');
+    await expect(suggestions).toContainText('Makhana Achaari');
+    await expect(suggestions).not.toContainText('Namkeen Peri-Peri Trail Mix');
+
+    await navSearch.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Makhana Achaari' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Namkeen Peri-Peri Trail Mix' })).toHaveCount(
+      0
+    );
+  });
 });
