@@ -102,9 +102,11 @@ async function setupMockApi(
   page: Page,
   options: {
     admin?: boolean;
+    products?: Array<Record<string, unknown>>;
     onPatchSettings?: (payload: Record<string, unknown>) => void;
     onGetSettings?: () => void;
     onCreateProduct?: (payload: Record<string, unknown>) => void;
+    onUpdateProduct?: (productId: string, payload: Record<string, unknown>) => void;
     failState?: {
       orders?: boolean;
       refunds?: boolean;
@@ -113,6 +115,7 @@ async function setupMockApi(
   } = {}
 ) {
   let currentSettings = { ...BASE_SETTINGS };
+  const catalogProducts = (options.products ?? SAMPLE_PRODUCTS) as Array<Record<string, unknown>>;
 
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -143,7 +146,7 @@ async function setupMockApi(
     }
 
     if (pathname === '/api/products') {
-      return jsonResponse(route, { products: SAMPLE_PRODUCTS });
+      return jsonResponse(route, { products: catalogProducts });
     }
 
     if (pathname === '/api/auth/me') {
@@ -256,7 +259,7 @@ async function setupMockApi(
     }
 
     if (pathname === '/api/admin/products' && method === 'GET') {
-      return jsonResponse(route, { products: SAMPLE_PRODUCTS });
+      return jsonResponse(route, { products: catalogProducts });
     }
 
     if (pathname === '/api/admin/products' && method === 'POST') {
@@ -274,6 +277,24 @@ async function setupMockApi(
         },
         201
       );
+    }
+
+    if (pathname.startsWith('/api/admin/products/') && method === 'PATCH') {
+      const productId = pathname.replace('/api/admin/products/', '');
+      const body = JSON.parse(req.postData() || '{}') as Record<string, unknown>;
+      options.onUpdateProduct?.(productId, body);
+      const targetIndex = catalogProducts.findIndex((p) => p.id === productId);
+      const existing =
+        (targetIndex >= 0 ? catalogProducts[targetIndex] : catalogProducts[0]) ?? SAMPLE_PRODUCTS[0];
+      const updated = {
+        ...existing,
+        ...body,
+        id: productId,
+      };
+      if (targetIndex >= 0) {
+        catalogProducts[targetIndex] = updated;
+      }
+      return jsonResponse(route, { product: updated });
     }
 
     if (pathname === '/api/admin/categories') {
@@ -620,5 +641,85 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
       { label: 'Energy', per100g: '410 kcal' },
       { label: 'Protein', per100g: '9.5 g' },
     ]);
+  });
+
+  test('opens Edit Product in a centered modal preserving scroll position and clearly separate from Add New Product', async ({
+    page,
+  }) => {
+    const manyProducts = Array.from({ length: 16 }, (_, idx) => ({
+      ...SAMPLE_PRODUCTS[idx % 2],
+      id: `snack-item-${idx + 1}`,
+      slug: `snack-item-${idx + 1}`,
+      name: `Snack Item ${idx + 1}`,
+      shortName: `Snack ${idx + 1}`,
+      nutrition: [{ label: 'Energy', per100g: `${400 + idx} kcal` }],
+    }));
+
+    let updatedCall: { id: string; payload: Record<string, unknown> } | null = null;
+    await setupMockApi(page, {
+      admin: true,
+      products: manyProducts,
+      onUpdateProduct: (id, payload) => {
+        updatedCall = { id, payload };
+      },
+    });
+
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Operations Console' })).toBeVisible();
+    await page.locator('aside').getByRole('button', { name: /Products/i }).click();
+
+    // 1. Add New Product stays clearly distinct from Edit Product
+    await page.getByRole('button', { name: 'Add Product' }).click();
+    await expect(page.getByRole('heading', { name: 'Add New Product' })).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close Form' }).click();
+
+    // 2. Scroll near bottom product card and click Edit
+    const lastCard = page.locator('article').filter({ hasText: 'Snack Item 16' });
+    await lastCard.scrollIntoViewIfNeeded();
+    const scrollBeforeOpen = await page.evaluate(() => window.scrollY);
+    expect(scrollBeforeOpen).toBeGreaterThan(300);
+
+    await lastCard.getByRole('button', { name: 'Edit' }).click();
+
+    // 3. Dedicated centered Edit Product modal opens in current viewport with exact title
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole('heading', { name: 'Edit Product – Snack Item 16' })
+    ).toBeVisible();
+    await expect(dialog.locator('#product-name-input')).toHaveValue('Snack Item 16');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Save Changes' })).toBeVisible();
+
+    const viewport = page.viewportSize()!;
+    const dialogBox = await dialog.boundingBox();
+    expect(dialogBox).not.toBeNull();
+    expect(dialogBox!.y).toBeGreaterThanOrEqual(0);
+    expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(viewport.height + 2);
+
+    const scrollWhileOpen = await page.evaluate(() => window.scrollY);
+    expect(Math.abs(scrollWhileOpen - scrollBeforeOpen)).toBeLessThan(10);
+
+    // 4. Escape closes modal without losing page scroll position
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    const scrollAfterEscape = await page.evaluate(() => window.scrollY);
+    expect(Math.abs(scrollAfterEscape - scrollBeforeOpen)).toBeLessThan(10);
+
+    // 5. Re-open, edit details & click Save Changes -> sends PATCH, updates card, preserves scroll
+    await lastCard.getByRole('button', { name: 'Edit' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.locator('#product-name-input').fill('Snack Item 16 Updated');
+    await dialog.getByRole('button', { name: 'Save Changes' }).click();
+
+    await expect.poll(() => updatedCall).not.toBeNull();
+    expect(updatedCall?.id).toBe('snack-item-16');
+    expect(updatedCall?.payload.name).toBe('Snack Item 16 Updated');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Snack Item 16 Updated' })).toBeVisible();
+
+    const scrollAfterSave = await page.evaluate(() => window.scrollY);
+    expect(Math.abs(scrollAfterSave - scrollBeforeOpen)).toBeLessThan(20);
   });
 });

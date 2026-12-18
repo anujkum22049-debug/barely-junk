@@ -1,4 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeft,
   Check,
@@ -40,6 +42,7 @@ import {
 } from '../utils/imageUpload';
 import { comparePackSizes, normalizePackSizeLabel } from '../../../shared/packSize.ts';
 import { ProductImage } from './ProductImage';
+import { EASE_OUT_EXPO } from './MotionPrimitives';
 
 interface AdminProductsTabProps {
   products: Product[];
@@ -259,6 +262,32 @@ function productToFormState(
   };
 }
 
+function serializeProductFormSnapshot(state: ProductFormState): string {
+  return JSON.stringify({
+    name: state.name,
+    shortName: state.shortName,
+    category: state.category,
+    subcategory: state.subcategory,
+    shortDescription: state.shortDescription,
+    fullDescription: state.fullDescription,
+    ingredients: state.ingredients,
+    image: state.image,
+    gallery: state.gallery,
+    isActive: state.isActive,
+    isBestSeller: state.isBestSeller,
+    isNew: state.isNew,
+    popularityScore: state.popularityScore,
+    dietary: state.dietary,
+    nutritionText: state.nutritionText,
+    defaultSize: state.defaultSize,
+    packRows: state.packRows.map((r) => ({
+      packSize: r.packSize,
+      price: r.price,
+      mrp: r.mrp,
+    })),
+  });
+}
+
 export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   products,
   rawProductMedia,
@@ -276,7 +305,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const [productSearch, setProductSearch] = useState('');
   const [productCategoryFilter, setProductCategoryFilter] = useState('All');
 
-  // Add / Edit Product Drawer/Form
+  // Add / Edit Product Form & Modal State
+  const prefersReducedMotion = useReducedMotion();
   const [formMode, setFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [formState, setFormState] = useState<ProductFormState>(() =>
@@ -285,6 +315,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const [savingForm, setSavingForm] = useState(false);
   const [customSubcategoryMode, setCustomSubcategoryMode] = useState(false);
   const [newPackSizeInput, setNewPackSizeInput] = useState('');
+  const [showDiscardPrompt, setShowDiscardPrompt] = useState(false);
+  const initialEditSnapshotRef = useRef<string>('');
+  const editModalRef = useRef<HTMLDivElement | null>(null);
+  const lastEditTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Image upload state (Max 3 images per product)
   const primaryFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -577,6 +611,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   // Open / Submit Product Form
   // -------------------------------------------------------------------------
 
+  const isEditModalOpen = formMode === 'edit' && editingProduct !== null;
+
+  const isEditFormDirty = useMemo(() => {
+    if (!isEditModalOpen) return false;
+    return serializeProductFormSnapshot(formState) !== initialEditSnapshotRef.current;
+  }, [formState, isEditModalOpen]);
+
   const openCreateForm = () => {
     const initial = createNewProductForm(categories);
     const matchingCat = categories.find(
@@ -584,29 +625,122 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     );
     setFormMode('create');
     setEditingProduct(null);
+    setShowDiscardPrompt(false);
     setFormState(initial);
     setUploadStatsLabel('');
     setNewPackSizeInput('');
     setCustomSubcategoryMode((matchingCat?.subcategories.length ?? 0) === 0);
   };
 
-  const openEditForm = (product: Product) => {
+  const openEditForm = (product: Product, triggerEl?: HTMLButtonElement | null) => {
+    if (triggerEl) {
+      lastEditTriggerRef.current = triggerEl;
+    }
     const initial = productToFormState(product, rawProductMedia[product.id]);
     const matchingCat = categories.find(
       (c) => c.name.trim().toLowerCase() === initial.category.trim().toLowerCase()
     );
+    initialEditSnapshotRef.current = serializeProductFormSnapshot(initial);
     setFormMode('edit');
     setEditingProduct(product);
+    setShowDiscardPrompt(false);
     setFormState(initial);
     setUploadStatsLabel('');
     setNewPackSizeInput('');
     setCustomSubcategoryMode((matchingCat?.subcategories.length ?? 0) === 0);
   };
 
-  const closeProductForm = () => {
+  const closeProductForm = useCallback(() => {
+    const wasEdit = formMode === 'edit';
     setFormMode('closed');
     setEditingProduct(null);
-  };
+    setShowDiscardPrompt(false);
+    if (wasEdit) {
+      const trigger = lastEditTriggerRef.current;
+      lastEditTriggerRef.current = null;
+      if (trigger && trigger.isConnected) {
+        requestAnimationFrame(() => {
+          trigger.focus({ preventScroll: true });
+        });
+      }
+    }
+  }, [formMode]);
+
+  const handleBackdropDismiss = useCallback(() => {
+    if (savingForm) return;
+    if (isEditFormDirty) {
+      setShowDiscardPrompt(true);
+      return;
+    }
+    closeProductForm();
+  }, [closeProductForm, isEditFormDirty, savingForm]);
+
+  // Body scroll lock, initial focus, Escape dismissal, and Tab focus trap for Edit Modal
+  useEffect(() => {
+    if (!isEditModalOpen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    const prevPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+
+    document.body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      document.body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+
+    const focusTimer = requestAnimationFrame(() => {
+      const modalNode = editModalRef.current;
+      if (!modalNode) return;
+      const firstInput = modalNode.querySelector<HTMLElement>('#product-name-input');
+      if (firstInput) {
+        firstInput.focus({ preventScroll: true });
+      } else {
+        modalNode.focus({ preventScroll: true });
+      }
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (savingForm) return;
+        e.preventDefault();
+        closeProductForm();
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const modalNode = editModalRef.current;
+        if (!modalNode) return;
+        const focusable = Array.from(
+          modalNode.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (e.shiftKey) {
+          if (!active || !modalNode.contains(active) || active === first) {
+            e.preventDefault();
+            last.focus({ preventScroll: true });
+          }
+        } else if (!active || !modalNode.contains(active) || active === last) {
+          e.preventDefault();
+          first.focus({ preventScroll: true });
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      cancelAnimationFrame(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+      document.body.style.paddingRight = prevPaddingRight;
+    };
+  }, [closeProductForm, isEditModalOpen, savingForm]);
 
   const handleSaveProductForm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1349,182 +1483,159 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       )}
 
       {/* =================================================================== */}
-      {/* ADD / EDIT PRODUCT FORM & PRODUCT LIST                              */}
+      {/* ADD NEW PRODUCT FORM & PRODUCT LIST                                 */}
       {/* =================================================================== */}
-      {subView === 'products' && (
-        <div className="space-y-4">
-          {/* Add / Edit Product Form (Matches Hand-Drawn Add Product Wireframe) */}
-          {formMode !== 'closed' && (
-            <form
-              onSubmit={(e) => void handleSaveProductForm(e)}
-              className="bg-white rounded-2xl border border-[#3a6b35]/60 p-5 sm:p-6 space-y-5 shadow-xs"
-            >
-              {/* Header: New Product + Close x */}
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#EAE6DC]">
-                <h3 className="font-display text-lg font-bold text-[#1D3F1E]">
-                  {formMode === 'create'
-                    ? 'New Product'
-                    : `Edit Product · ${editingProduct?.name ?? ''}`}
-                </h3>
+      {subView === 'products' && (() => {
+        const renderProductFormFields = () => (
+          <>
+            {/* Hidden file inputs (accepts all image formats, compressed automatically) */}
+            <input
+              ref={primaryFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handleUploadPrimaryImage(e)}
+              className="hidden"
+            />
+            <input
+              ref={galleryFileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) => void handleUploadGalleryImages(e)}
+              className="hidden"
+            />
+
+            {/* Section 1: Product Media */}
+            <section className="space-y-3 pb-4 border-b border-[#EAE6DC]">
+              <div className="flex flex-wrap items-center gap-4">
+                {/* Main Product Image Square */}
+                <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-[#FBF9F4] border border-[#EAE5D9] p-2 shrink-0 flex flex-col items-center justify-center text-center overflow-hidden">
+                  {formState.image.trim() ? (
+                    <>
+                      <ProductImage
+                        src={resolveCatalogImage(formState.image, editingProduct?.id)}
+                        alt={formState.name || 'Main product image'}
+                        className="w-full h-full object-contain mix-blend-multiply"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleRemoveMainImage}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                        aria-label="Remove main product image"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <div className="space-y-1 px-1">
+                      <ImagePlus className="w-5 h-5 text-neutral-400 mx-auto" />
+                      <p className="text-[11px] font-medium text-neutral-500 leading-tight">
+                        Main product image
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Upload Image / File Button + Limit Info */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={uploadingPrimary}
+                      onClick={() => primaryFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3a6b35]/40"
+                    >
+                      {uploadingPrimary ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {uploadingPrimary ? 'Compressing...' : 'Upload image / file'}
+                      </span>
+                    </button>
+
+                    <span className="text-xs font-semibold text-neutral-600 tabular-nums">
+                      {totalUploadedImagesCount} / {MAX_PRODUCT_IMAGES} images
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-neutral-500">
+                    PNG, JPG, WebP, GIF, AVIF supported — compressed automatically (max{' '}
+                    {MAX_PRODUCT_IMAGES} images per product).
+                  </p>
+
+                  {uploadStatsLabel && (
+                    <p className="text-[11px] font-semibold text-[#3a6b35] tabular-nums">
+                      {uploadStatsLabel}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* + Add more image row & extra thumbnails */}
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={closeProductForm}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer"
+                  disabled={
+                    uploadingGallery || totalUploadedImagesCount >= MAX_PRODUCT_IMAGES
+                  }
+                  onClick={() => galleryFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3a6b35]/35"
                 >
-                  <span>Close</span>
-                  <X className="w-3.5 h-3.5" />
+                  {uploadingGallery ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {totalUploadedImagesCount >= MAX_PRODUCT_IMAGES
+                      ? `Max ${MAX_PRODUCT_IMAGES} images added`
+                      : uploadingGallery
+                        ? 'Uploading...'
+                        : 'Add more image'}
+                  </span>
                 </button>
-              </div>
 
-              {/* Hidden file inputs (accepts all image formats, compressed automatically) */}
-              <input
-                ref={primaryFileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={(e) => void handleUploadPrimaryImage(e)}
-                className="hidden"
-              />
-              <input
-                ref={galleryFileInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={(e) => void handleUploadGalleryImages(e)}
-                className="hidden"
-              />
-
-              {/* Image Upload Block: Main product image + Upload image / file + Add more image (Max 3 images) */}
-              <div className="space-y-3 pb-4 border-b border-[#EAE6DC]">
-                <div className="flex flex-wrap items-center gap-4">
-                  {/* Main Product Image Square */}
-                  <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-[#FBF9F4] border border-[#EAE5D9] p-2 shrink-0 flex flex-col items-center justify-center text-center overflow-hidden">
-                    {formState.image.trim() ? (
-                      <>
-                        <ProductImage
-                          src={resolveCatalogImage(formState.image, editingProduct?.id)}
-                          alt={formState.name || 'Main product image'}
-                          className="w-full h-full object-contain mix-blend-multiply"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleRemoveMainImage}
-                          className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer"
-                          aria-label="Remove main product image"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </>
-                    ) : (
-                      <div className="space-y-1 px-1">
-                        <ImagePlus className="w-5 h-5 text-neutral-400 mx-auto" />
-                        <p className="text-[11px] font-medium text-neutral-500 leading-tight">
-                          Main product image
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Upload Image / File Button + Limit Info */}
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <button
-                        type="button"
-                        disabled={uploadingPrimary}
-                        onClick={() => primaryFileInputRef.current?.click()}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
-                      >
-                        {uploadingPrimary ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Upload className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {uploadingPrimary
-                            ? 'Compressing...'
-                            : 'Upload image / file'}
-                        </span>
-                      </button>
-
-                      <span className="text-xs font-semibold text-neutral-600 tabular-nums">
-                        {totalUploadedImagesCount} / {MAX_PRODUCT_IMAGES} images
-                      </span>
-                    </div>
-
-                    <p className="text-[11px] text-neutral-500">
-                      PNG, JPG, WebP, GIF, AVIF supported — compressed automatically (max{' '}
-                      {MAX_PRODUCT_IMAGES} images per product).
-                    </p>
-
-                    {uploadStatsLabel && (
-                      <p className="text-[11px] font-semibold text-[#3a6b35] tabular-nums">
-                        {uploadStatsLabel}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* + Add more image row & extra thumbnails */}
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    disabled={
-                      uploadingGallery || totalUploadedImagesCount >= MAX_PRODUCT_IMAGES
-                    }
-                    onClick={() => galleryFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                {formState.gallery.map((gImg, idx) => (
+                  <div
+                    key={`${gImg}-${idx}`}
+                    className="relative flex items-center gap-2 pr-2 pl-1.5 py-1 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]"
                   >
-                    {uploadingGallery ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Plus className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {totalUploadedImagesCount >= MAX_PRODUCT_IMAGES
-                        ? `Max ${MAX_PRODUCT_IMAGES} images added`
-                        : uploadingGallery
-                          ? 'Uploading...'
-                          : 'Add more image'}
-                    </span>
-                  </button>
-
-                  {formState.gallery.map((gImg, idx) => (
-                    <div
-                      key={`${gImg}-${idx}`}
-                      className="relative flex items-center gap-2 pr-2 pl-1.5 py-1 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]"
-                    >
-                      <div className="w-10 h-10 rounded-lg bg-white border border-[#EAE5D9] p-1 shrink-0">
-                        <ProductImage
-                          src={resolveCatalogImage(gImg, editingProduct?.id)}
-                          alt={`Product photo ${idx + 2}`}
-                          className="w-full h-full object-contain mix-blend-multiply"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handlePromoteGalleryImageToMain(idx)}
-                        className="text-[11px] font-semibold text-[#3a6b35] hover:underline whitespace-nowrap cursor-pointer"
-                      >
-                        Set main
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveGalleryImage(idx)}
-                        className="w-4 h-4 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer"
-                        aria-label={`Remove additional image ${idx + 1}`}
-                      >
-                        <X className="w-2.5 h-2.5" />
-                      </button>
+                    <div className="w-10 h-10 rounded-lg bg-white border border-[#EAE5D9] p-1 shrink-0">
+                      <ProductImage
+                        src={resolveCatalogImage(gImg, editingProduct?.id)}
+                        alt={`Product photo ${idx + 2}`}
+                        className="w-full h-full object-contain mix-blend-multiply"
+                      />
                     </div>
-                  ))}
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => handlePromoteGalleryImageToMain(idx)}
+                      className="text-[11px] font-semibold text-[#3a6b35] hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      Set main
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveGalleryImage(idx)}
+                      className="w-5 h-5 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer"
+                      aria-label={`Remove additional image ${idx + 1}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
               </div>
+            </section>
 
-              {/* Row 1: Product name * | Category * | Subcategory * */}
+            {/* Section 2: Product Identity & Status */}
+            <section className="space-y-3.5">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                 <div>
                   <label
                     htmlFor="product-name-input"
-                    className="block text-xs font-semibold text-[#1D3F1E] mb-1"
+                    className="block text-xs font-semibold text-[#1D3F1E] mb-1.5"
                   >
                     Product name *
                   </label>
@@ -1537,14 +1648,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       setFormState((p) => ({ ...p, name: e.target.value }))
                     }
                     placeholder="e.g. Makhana – Peri Peri"
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] focus-visible:ring-2 focus-visible:ring-[#3a6b35]/20"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="product-category-select"
-                    className="block text-xs font-semibold text-[#1D3F1E] mb-1"
+                    className="block text-xs font-semibold text-[#1D3F1E] mb-1.5"
                   >
                     Category *
                   </label>
@@ -1565,7 +1676,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       }));
                       setCustomSubcategoryMode((matchCat?.subcategories.length ?? 0) === 0);
                     }}
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] focus-visible:ring-2 focus-visible:ring-[#3a6b35]/20"
                   >
                     {availableCategoryNames.length === 0 && (
                       <option value="Makhana">Makhana</option>
@@ -1579,7 +1690,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between mb-1.5">
                     <label
                       htmlFor="product-subcategory-field"
                       className="block text-xs font-semibold text-[#1D3F1E]"
@@ -1611,7 +1722,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                           setFormState((p) => ({ ...p, subcategory: e.target.value }));
                         }
                       }}
-                      className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                      className="w-full min-h-[40px] px-3 py-2 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] focus-visible:ring-2 focus-visible:ring-[#3a6b35]/20"
                     >
                       <option value="">Select subcategory</option>
                       {subcategoriesForSelectedCategory.map((sub) => (
@@ -1631,18 +1742,18 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         setFormState((p) => ({ ...p, subcategory: e.target.value }))
                       }
                       placeholder="e.g. Peri Peri, Cream & Onion"
-                      className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                      className="w-full min-h-[40px] px-3 py-2 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] focus-visible:ring-2 focus-visible:ring-[#3a6b35]/20"
                     />
                   )}
                 </div>
               </div>
 
-              {/* Row 2: Short Description * + Product Status */}
+              {/* Short Description * + Product Status */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-start">
                 <div className="md:col-span-2">
                   <label
                     htmlFor="product-short-desc-input"
-                    className="block text-xs font-semibold text-[#1D3F1E] mb-1"
+                    className="block text-xs font-semibold text-[#1D3F1E] mb-1.5"
                   >
                     Short Description *
                   </label>
@@ -1655,14 +1766,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       setFormState((p) => ({ ...p, shortDescription: e.target.value }))
                     }
                     placeholder="Crisp roasted lotus seeds tossed in bold peri peri spice."
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] focus-visible:ring-2 focus-visible:ring-[#3a6b35]/20"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="product-status-select"
-                    className="block text-xs font-semibold text-[#1D3F1E] mb-1"
+                    className="block text-xs font-semibold text-[#1D3F1E] mb-1.5"
                   >
                     Product Status
                   </label>
@@ -1672,192 +1783,359 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     onChange={(e) =>
                       setFormState((p) => ({ ...p, isActive: e.target.value === 'active' }))
                     }
-                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] focus-visible:ring-2 focus-visible:ring-[#3a6b35]/20"
                   >
                     <option value="active">Active (Visible on Storefront)</option>
                     <option value="inactive">Inactive (Hidden from Storefront)</option>
                   </select>
                 </div>
               </div>
+            </section>
 
-              {/* Row 3: Nutrition info * */}
-              <div>
-                <label
-                  htmlFor="product-nutrition-input"
-                  className="block text-xs font-semibold text-[#1D3F1E] mb-1"
-                >
-                  Nutrition info *
-                </label>
-                <textarea
-                  id="product-nutrition-input"
-                  rows={4}
-                  required
-                  value={formState.nutritionText}
-                  onChange={(e) =>
-                    setFormState((p) => ({ ...p, nutritionText: e.target.value }))
-                  }
-                  placeholder={`Energy: 410 kcal\nProtein: 9.5 g\nTotal Fat: 11 g\nCarbohydrates: 68 g`}
-                  className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] resize-y leading-relaxed"
-                />
-                <p className="text-[11px] text-neutral-500 mt-1">
-                  Enter each nutritional value on a new line (press Enter for the next line) or separate with commas.
-                </p>
-              </div>
+            {/* Section 3: Nutrition info * */}
+            <section>
+              <label
+                htmlFor="product-nutrition-input"
+                className="block text-xs font-semibold text-[#1D3F1E] mb-1.5"
+              >
+                Nutrition info *
+              </label>
+              <textarea
+                id="product-nutrition-input"
+                rows={4}
+                required
+                value={formState.nutritionText}
+                onChange={(e) =>
+                  setFormState((p) => ({ ...p, nutritionText: e.target.value }))
+                }
+                placeholder={`Energy: 410 kcal\nProtein: 9.5 g\nTotal Fat: 11 g\nCarbohydrates: 68 g`}
+                className="w-full px-3 py-2.5 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] focus-visible:ring-2 focus-visible:ring-[#3a6b35]/20 resize-y leading-relaxed"
+              />
+              <p className="text-[11px] text-neutral-500 mt-1">
+                Enter each nutritional value on a new line (press Enter for the next line) or separate with commas.
+              </p>
+            </section>
 
-              {/* Pack Size & Price * Section */}
-              <div className="rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-4 space-y-3">
-                <p className="text-xs font-bold text-[#1D3F1E]">
-                  Pack size &amp; Price *
-                </p>
+            {/* Section 4: Pack Size & Price * */}
+            <section className="rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-4 space-y-3">
+              <p className="text-xs font-bold text-[#1D3F1E]">
+                Pack size &amp; Price *
+              </p>
 
-                <div className="space-y-2">
-                  {formState.packRows.map((row) => {
-                    const isDefault = formState.defaultSize === row.packSize;
-                    return (
-                      <div
-                        key={row.id}
-                        className="grid grid-cols-12 gap-2 items-center bg-white rounded-xl border border-[#EAE5D9] p-2.5"
-                      >
-                        <div className="col-span-4 sm:col-span-3">
-                          <input
-                            type="text"
-                            required
-                            aria-label="Pack size"
-                            value={row.packSize}
-                            onChange={(e) => {
-                              const nextVal = e.target.value;
-                              setFormState((prev) => ({
-                                ...prev,
-                                defaultSize:
-                                  prev.defaultSize === row.packSize ? nextVal : prev.defaultSize,
-                                packRows: prev.packRows.map((r) =>
-                                  r.id === row.id ? { ...r, packSize: nextVal } : r
-                                ),
-                              }));
-                            }}
-                            placeholder="50g"
-                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
-                          />
-                        </div>
-
-                        <div className="col-span-4 sm:col-span-3">
-                          <input
-                            type="number"
-                            min="1"
-                            step="1"
-                            required
-                            aria-label={`Selling Price for ${row.packSize || 'pack'}`}
-                            value={row.price}
-                            onChange={(e) =>
-                              setFormState((prev) => ({
-                                ...prev,
-                                packRows: prev.packRows.map((r) =>
-                                  r.id === row.id ? { ...r, price: e.target.value } : r
-                                ),
-                              }))
-                            }
-                            placeholder="Selling Price"
-                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
-                          />
-                        </div>
-
-                        <div className="col-span-4 sm:col-span-3">
-                          <input
-                            type="number"
-                            min="1"
-                            step="1"
-                            required
-                            aria-label={`MRP for ${row.packSize || 'pack'}`}
-                            value={row.mrp}
-                            onChange={(e) =>
-                              setFormState((prev) => ({
-                                ...prev,
-                                packRows: prev.packRows.map((r) =>
-                                  r.id === row.id ? { ...r, mrp: e.target.value } : r
-                                ),
-                              }))
-                            }
-                            placeholder="MRP"
-                            className="w-full px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums text-neutral-700 focus:outline-none focus:bg-white focus:border-[#3a6b35]"
-                          />
-                        </div>
-
-                        <div className="col-span-12 sm:col-span-3 flex items-center justify-between sm:justify-end gap-3 pt-1 sm:pt-0">
-                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D3F1E] cursor-pointer whitespace-nowrap">
-                            <input
-                              type="radio"
-                              name="default-pack-size"
-                              checked={isDefault}
-                              onChange={() =>
-                                setFormState((prev) => ({
-                                  ...prev,
-                                  defaultSize: row.packSize,
-                                }))
-                              }
-                            />
-                            <span>Default</span>
-                          </label>
-
-                          <button
-                            type="button"
-                            disabled={formState.packRows.length <= 1}
-                            onClick={() => removePackSizeRow(row.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 whitespace-nowrap cursor-pointer disabled:opacity-40"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Delete</span>
-                          </button>
-                        </div>
+              <div className="space-y-2">
+                {formState.packRows.map((row) => {
+                  const isDefault = formState.defaultSize === row.packSize;
+                  return (
+                    <div
+                      key={row.id}
+                      className="grid grid-cols-12 gap-2 items-center bg-white rounded-xl border border-[#EAE5D9] p-2.5"
+                    >
+                      <div className="col-span-4 sm:col-span-3">
+                        <input
+                          type="text"
+                          required
+                          aria-label="Pack size"
+                          value={row.packSize}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setFormState((prev) => ({
+                              ...prev,
+                              defaultSize:
+                                prev.defaultSize === row.packSize ? nextVal : prev.defaultSize,
+                              packRows: prev.packRows.map((r) =>
+                                r.id === row.id ? { ...r, packSize: nextVal } : r
+                              ),
+                            }));
+                          }}
+                          placeholder="50g"
+                          className="w-full min-h-[38px] px-2.5 py-1.5 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                        />
                       </div>
-                    );
-                  })}
-                </div>
 
-                {/* Add Size & Prices row matching sketch */}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={newPackSizeInput}
-                    onChange={(e) => setNewPackSizeInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addPackSizeRow();
-                      }
-                    }}
-                    placeholder="Size & Prices (e.g. 200g or 200g 185 230)"
-                    className="flex-1 min-w-[200px] sm:max-w-xs px-3 py-2 text-xs bg-white border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => addPackSizeRow()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:border-[#3a6b35] text-[#1D3F1E] text-xs font-semibold whitespace-nowrap cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Pack size</span>
-                  </button>
-                </div>
+                      <div className="col-span-4 sm:col-span-3">
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          required
+                          aria-label={`Selling Price for ${row.packSize || 'pack'}`}
+                          value={row.price}
+                          onChange={(e) =>
+                            setFormState((prev) => ({
+                              ...prev,
+                              packRows: prev.packRows.map((r) =>
+                                r.id === row.id ? { ...r, price: e.target.value } : r
+                              ),
+                            }))
+                          }
+                          placeholder="Selling Price"
+                          className="w-full min-h-[38px] px-2.5 py-1.5 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                        />
+                      </div>
+
+                      <div className="col-span-4 sm:col-span-3">
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          required
+                          aria-label={`MRP for ${row.packSize || 'pack'}`}
+                          value={row.mrp}
+                          onChange={(e) =>
+                            setFormState((prev) => ({
+                              ...prev,
+                              packRows: prev.packRows.map((r) =>
+                                r.id === row.id ? { ...r, mrp: e.target.value } : r
+                              ),
+                            }))
+                          }
+                          placeholder="MRP"
+                          className="w-full min-h-[38px] px-2.5 py-1.5 text-xs sm:text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums text-neutral-700 focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                        />
+                      </div>
+
+                      <div className="col-span-12 sm:col-span-3 flex items-center justify-between sm:justify-end gap-3 pt-1 sm:pt-0">
+                        <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D3F1E] cursor-pointer whitespace-nowrap min-h-[36px]">
+                          <input
+                            type="radio"
+                            name="default-pack-size"
+                            checked={isDefault}
+                            onChange={() =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                defaultSize: row.packSize,
+                              }))
+                            }
+                          />
+                          <span>Default</span>
+                        </label>
+
+                        <button
+                          type="button"
+                          disabled={formState.packRows.length <= 1}
+                          onClick={() => removePackSizeRow(row.id)}
+                          className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 whitespace-nowrap cursor-pointer disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              {/* Bottom Footer: Cancel + Save */}
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#EAE6DC]">
+              {/* Add Size & Prices row */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={newPackSizeInput}
+                  onChange={(e) => setNewPackSizeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addPackSizeRow();
+                    }
+                  }}
+                  placeholder="Size & Prices (e.g. 200g or 200g 185 230)"
+                  className="flex-1 min-w-[200px] sm:max-w-xs min-h-[40px] px-3 py-2 text-xs sm:text-sm bg-white border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
+                />
                 <button
                   type="button"
-                  onClick={closeProductForm}
-                  className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-neutral-400 text-xs font-semibold text-neutral-700 whitespace-nowrap cursor-pointer"
+                  onClick={() => addPackSizeRow()}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:border-[#3a6b35] text-[#1D3F1E] text-xs font-semibold whitespace-nowrap cursor-pointer"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingForm || uploadingPrimary || uploadingGallery}
-                  className="px-5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
-                >
-                  {savingForm ? 'Saving...' : 'Save'}
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Pack size</span>
                 </button>
               </div>
-            </form>
-          )}
+            </section>
+          </>
+        );
+
+        const editModalNode =
+          typeof document !== 'undefined'
+            ? createPortal(
+                <AnimatePresence>
+                  {isEditModalOpen && editingProduct && (
+                    <div
+                      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
+                      role="presentation"
+                    >
+                      {/* Semi-transparent Dimmed Backdrop keeping catalog visible behind */}
+                      <motion.div
+                        aria-hidden="true"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
+                        onClick={handleBackdropDismiss}
+                        className="fixed inset-0 bg-black/50 backdrop-blur-[4px]"
+                      />
+
+                      {/* Centered Edit Product Modal */}
+                      <motion.div
+                        ref={editModalRef}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="edit-product-modal-title"
+                        tabIndex={-1}
+                        initial={
+                          prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }
+                        }
+                        animate={
+                          prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }
+                        }
+                        exit={
+                          prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }
+                        }
+                        transition={{
+                          duration: prefersReducedMotion ? 0.08 : 0.22,
+                          ease: EASE_OUT_EXPO,
+                        }}
+                        className="relative z-10 w-full max-w-3xl max-h-[90dvh] bg-white rounded-2xl border border-[#D8E3CA] shadow-2xl flex flex-col overflow-hidden focus:outline-none"
+                      >
+                        <form
+                          id="edit-product-modal-form"
+                          onSubmit={(e) => void handleSaveProductForm(e)}
+                          className="flex flex-col flex-1 min-h-0"
+                        >
+                          {/* Fixed Modal Header */}
+                          <header className="shrink-0 flex items-start justify-between gap-4 px-5 sm:px-6 py-4 border-b border-[#EAE6DC] bg-white">
+                            <div className="min-w-0 space-y-0.5">
+                              <h3
+                                id="edit-product-modal-title"
+                                className="font-display text-lg sm:text-xl font-bold text-[#1D3F1E] leading-snug break-words"
+                              >
+                                Edit Product – {editingProduct.name}
+                              </h3>
+                              <p className="text-xs text-neutral-500">
+                                {editingProduct.category}
+                                {editingProduct.subcategory
+                                  ? ` · ${editingProduct.subcategory}`
+                                  : ''}{' '}
+                                · Update product details, nutrition, and pack pricing
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={closeProductForm}
+                              aria-label="Close edit product modal"
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] px-3 py-2 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3a6b35]/40"
+                            >
+                              <span className="hidden sm:inline">Close</span>
+                              <X className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </header>
+
+                          {/* Scrollable Modal Body */}
+                          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-5 space-y-5">
+                            {renderProductFormFields()}
+                          </div>
+
+                          {/* Fixed Modal Footer */}
+                          <footer className="shrink-0 border-t border-[#EAE6DC] bg-[#FBF9F4] px-5 sm:px-6 py-3.5 space-y-2.5">
+                            {showDiscardPrompt && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">
+                                <span className="font-semibold">
+                                  You have unsaved changes. Discard them?
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowDiscardPrompt(false)}
+                                    className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white hover:bg-amber-100/60 font-semibold text-amber-950 cursor-pointer"
+                                  >
+                                    Keep Editing
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={closeProductForm}
+                                    className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer"
+                                  >
+                                    Discard Changes
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex items-center justify-end gap-2.5">
+                              <button
+                                type="button"
+                                disabled={savingForm}
+                                onClick={closeProductForm}
+                                className="min-h-[40px] px-4 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:border-neutral-400 text-xs sm:text-sm font-semibold text-neutral-700 whitespace-nowrap cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400/40"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={savingForm || uploadingPrimary || uploadingGallery}
+                                className="min-h-[40px] px-5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3a6b35]/40"
+                              >
+                                {savingForm ? 'Saving Changes...' : 'Save Changes'}
+                              </button>
+                            </div>
+                          </footer>
+                        </form>
+                      </motion.div>
+                    </div>
+                  )}
+                </AnimatePresence>,
+                document.body
+              )
+            : null;
+
+        return (
+          <div className="space-y-4">
+            {/* Dedicated Inline Form for ADD NEW PRODUCT Only */}
+            {formMode === 'create' && (
+              <form
+                onSubmit={(e) => void handleSaveProductForm(e)}
+                className="bg-white rounded-2xl border-2 border-[#3a6b35]/45 p-5 sm:p-6 space-y-5 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#EAE6DC]">
+                  <div className="space-y-0.5">
+                    <h3 className="font-display text-lg font-bold text-[#1D3F1E]">
+                      Add New Product
+                    </h3>
+                    <p className="text-xs text-neutral-500">
+                      Create a new catalog item and set its pack pricing tiers.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeProductForm}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer"
+                  >
+                    <span>Close</span>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {renderProductFormFields()}
+
+                <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#EAE6DC]">
+                  <button
+                    type="button"
+                    onClick={closeProductForm}
+                    className="min-h-[40px] px-4 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-neutral-400 text-xs font-semibold text-neutral-700 whitespace-nowrap cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingForm || uploadingPrimary || uploadingGallery}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    {savingForm ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {editModalNode}
 
           {/* Product Catalog Cards (Purely Catalog & Pricing — NO Stock Numbers!) */}
           {filteredProducts.length === 0 ? (
@@ -1911,7 +2189,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => openEditForm(product)}
+                          onClick={(e) => openEditForm(product, e.currentTarget)}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
@@ -1986,8 +2264,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               })}
             </div>
           )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
     </div>
   );
 };
