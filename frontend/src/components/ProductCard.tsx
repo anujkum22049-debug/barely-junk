@@ -79,7 +79,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
     >
       <div>
         {/* 1. Product Image */}
-        <div className="relative w-full aspect-square rounded-[10px] sm:rounded-[12px] bg-[#ECF2E3] overflow-hidden flex items-center justify-center p-2.5 sm:p-3 mb-2.5 sm:mb-3">
+        <div className="relative w-full aspect-square rounded-[10px] sm:rounded-[12px] bg-[#ECF2E3] overflow-hidden flex items-center justify-center p-2.5 sm:p-3 mb-2 sm:mb-2.5">
           <ProductImage
             src={product.image}
             alt={product.name}
@@ -99,8 +99,8 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
           )}
         </div>
 
-        {/* 2. Category + 3. Product Name + 4. Short Description + 5. Rating + 6. Pack Size Pills */}
-        <div className="pt-0.5 flex flex-col">
+        {/* 2. Category + 3. Product Name + 4. Rating + 5. Pack Size Pills */}
+        <div className="flex flex-col">
           <p className="text-[11.5px] sm:text-[12px] font-medium text-[#5E5E61] truncate">
             {product.category}
           </p>
@@ -108,10 +108,6 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
           <h3 className="mt-0.5 font-display text-[14px] sm:text-[15.5px] font-bold text-[#101410] leading-[1.28] line-clamp-2 min-h-[2.3rem] sm:min-h-[2.5rem]">
             {product.name}
           </h3>
-
-          <p className="mt-1 text-[11.5px] sm:text-[12.5px] text-[#5E5E61] leading-[1.38] line-clamp-2 min-h-[2.05rem] sm:min-h-[2.2rem]">
-            {product.shortDescription}
-          </p>
 
           <button
             type="button"

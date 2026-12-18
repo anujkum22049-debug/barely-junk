@@ -440,27 +440,35 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await page.getByRole('button', { name: /Shop Now/i }).click();
     await expect(page).toHaveURL(/\/shop/);
 
-    // Visit Product 1 -> UI "Back to Categories" -> Visit Product 2 -> UI "Back to Categories" -> Visit Product 1
+    // Product cards should not show shortDescription on Categories grid
+    await expect(
+      page.getByText('Crisp slow-roasted fox nuts dusted with zesty peri peri spice.')
+    ).toHaveCount(0);
+
+    // Add Product 1 to cart on /shop so we can switch to it directly from the Cart Drawer later
+    await page.getByRole('button', { name: /Add Peri Peri Makhana to cart/i }).click();
+
+    // Visit Product 1 -> Back button -> Visit Product 2 -> Switch to Product 1 via Cart Drawer
     await page.getByRole('heading', { name: 'Peri Peri Roasted Makhana' }).click();
     await expect(page).toHaveURL(/\/product\/roasted-makhana-peri-peri/);
+    await expect(page.getByRole('button', { name: /Back to Categories/i })).toHaveCount(0);
 
-    await page.getByRole('button', { name: /Back to Categories/i }).click();
+    await page.goBack();
     await expect(page).toHaveURL(/\/shop/);
 
     await page.getByRole('heading', { name: 'Himalayan Pink Salt Potato Chips' }).click();
     await expect(page).toHaveURL(/\/product\/potato-chips-classic-salted/);
 
-    await page.getByRole('button', { name: /Back to Categories/i }).click();
-    await expect(page).toHaveURL(/\/shop/);
-
-    await page.getByRole('heading', { name: 'Peri Peri Roasted Makhana' }).click();
+    // Switch directly to Product 1 via Cart Drawer while on Product 2 (replaces entry in-place)
+    await page.getByRole('button', { name: /Shopping cart with 1 item/i }).first().click();
+    await page.getByRole('button', { name: 'Peri Peri Roasted Makhana' }).last().click();
     await expect(page).toHaveURL(/\/product\/roasted-makhana-peri-peri/);
 
     // At most 2 entries added beyond initial Home entry (/shop + current /product)
     const lengthAfterMultipleProducts = await page.evaluate(() => window.history.length);
     expect(lengthAfterMultipleProducts - initialLength).toBeLessThanOrEqual(2);
 
-    // First browser Back returns directly to Categories (/shop), skipping Product 2 & prior visits
+    // First browser Back returns directly to Categories (/shop), skipping Product 2
     await page.goBack();
     await expect(page).toHaveURL(/\/shop/);
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Minus, Plus, ShoppingCart } from 'lucide-react';
+import { Minus, Plus, ShoppingCart } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Footer } from '../components/Footer';
 import { EASE_OUT_EXPO, SPRING_TACTILE } from '../components/MotionPrimitives';
@@ -35,8 +35,6 @@ export const ProductDetailsPage: React.FC = () => {
   const hasExactMatch = products.some((item) => item.id === selectedProductId);
   const product = resolveProductById(products, selectedProductId);
   const returnCategory = shopCategory || 'All';
-  const backLabel =
-    returnCategory === 'All' ? 'Back to Categories' : `Back to ${returnCategory}`;
 
   const [selectedSize, setSelectedSize] = useState<PackSize>(product.defaultSize);
   const [quantity, setQuantity] = useState<number>(1);
@@ -122,22 +120,8 @@ export const ProductDetailsPage: React.FC = () => {
 
   return (
     <div className="bg-transparent min-h-[calc(100vh-4rem)] flex flex-col">
-      <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-2.5 pb-8 sm:pt-3.5 sm:pb-10">
+      <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 pb-8 sm:pt-4 sm:pb-10">
         <OfflineCatalogBanner compact />
-
-        {/* Back to exact Category where product was opened */}
-        <div className="mb-3 sm:mb-3.5">
-          <Button
-            type="button"
-            variant="warmOutline"
-            size="pill"
-            onClick={() => navigate('shop', { category: returnCategory })}
-            className="h-9 sm:h-10 px-3.5 sm:px-4 gap-2 text-[13px] sm:text-[13.5px] font-display font-semibold text-[#08482D] bg-white border-[#D6E1C8] hover:border-[#08482D]/45 hover:bg-[#ECF2E3] active:scale-[0.97]"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>{backLabel}</span>
-          </Button>
-        </div>
 
         {/* Main 2-Column Contiguous Purchase Module */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
