@@ -104,6 +104,7 @@ async function setupMockApi(
     admin?: boolean;
     onPatchSettings?: (payload: Record<string, unknown>) => void;
     onGetSettings?: () => void;
+    onCreateProduct?: (payload: Record<string, unknown>) => void;
     failState?: {
       orders?: boolean;
       refunds?: boolean;
@@ -254,8 +255,25 @@ async function setupMockApi(
       });
     }
 
-    if (pathname === '/api/admin/products') {
+    if (pathname === '/api/admin/products' && method === 'GET') {
       return jsonResponse(route, { products: SAMPLE_PRODUCTS });
+    }
+
+    if (pathname === '/api/admin/products' && method === 'POST') {
+      const body = JSON.parse(req.postData() || '{}') as Record<string, unknown>;
+      options.onCreateProduct?.(body);
+      return jsonResponse(
+        route,
+        {
+          product: {
+            ...SAMPLE_PRODUCTS[0],
+            id: 'created-product-1',
+            slug: 'created-product-1',
+            ...body,
+          },
+        },
+        201
+      );
     }
 
     if (pathname === '/api/admin/categories') {
@@ -308,6 +326,10 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await page.goto('/');
 
     await expect(page.getByText('What We Sell').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Popcorns', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Namkeen', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Wafers', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Chocolate', exact: true })).toHaveCount(0);
 
     await page.goto('/terms');
     const termsContent = await page.locator('main').innerText();
@@ -319,6 +341,9 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await page.getByRole('heading', { name: 'Peri Peri Roasted Makhana' }).click();
 
     await expect(page.getByRole('button', { name: /add to/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Description', exact: true })).toHaveCount(0);
+    await expect(page.getByText('Approximate values per 100g serving')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Nutritional Info', exact: true })).toBeVisible();
     await page.getByRole('button', { name: /add to/i }).first().click();
 
     await page.goto('/cart');
@@ -546,5 +571,54 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await expect(cardHeadings).toHaveCount(4);
     const makhanaOnlyTitles = await cardHeadings.allTextContents();
     expect(makhanaOnlyTitles.every((title) => title.startsWith('Makhana'))).toBe(true);
+  });
+
+  test('supports multiline Enter in Admin Nutrition info without auto-submitting product form', async ({
+    page,
+  }) => {
+    let createdPayload: Record<string, unknown> | null = null;
+    await setupMockApi(page, {
+      admin: true,
+      onCreateProduct: (payload) => {
+        createdPayload = payload;
+      },
+    });
+
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Operations Console' })).toBeVisible();
+
+    await page.locator('aside').getByRole('button', { name: /Products/i }).click();
+    await page.getByRole('button', { name: 'Add Product' }).click();
+
+    await page.locator('#product-name-input').fill('Makhana Achaari');
+    await page.locator('#product-subcategory-field').fill('Achaari');
+    await page
+      .locator('#product-short-desc-input')
+      .fill('Tangy roasted lotus seeds dusted in traditional achaari spices.');
+
+    const nutritionField = page.locator('#product-nutrition-input');
+    await nutritionField.click();
+    await nutritionField.type('Energy: 410 kcal');
+    await nutritionField.press('Enter');
+    await nutritionField.type('Protein: 9.5 g');
+
+    // Pressing Enter inside Nutrition info must insert a newline and NOT submit the form
+    expect(createdPayload).toBeNull();
+    await expect(nutritionField).toHaveValue('Energy: 410 kcal\nProtein: 9.5 g');
+
+    // Fill required pack prices and MRP, then submit explicitly via Save button
+    const priceInputs = page.locator('input[placeholder="Selling Price"]');
+    const mrpInputs = page.locator('input[placeholder="MRP"]');
+    await priceInputs.nth(0).fill('59');
+    await mrpInputs.nth(0).fill('75');
+    await priceInputs.nth(1).fill('99');
+    await mrpInputs.nth(1).fill('120');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await expect.poll(() => createdPayload).not.toBeNull();
+    expect(createdPayload?.nutrition).toEqual([
+      { label: 'Energy', per100g: '410 kcal' },
+      { label: 'Protein', per100g: '9.5 g' },
+    ]);
   });
 });

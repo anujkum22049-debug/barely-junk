@@ -247,7 +247,7 @@ export const AmbientIngredientBackdrop: React.FC = () => {
         ref={parallaxRef}
         className="w-full h-full will-change-transform"
       >
-        {/* Layer 1: Pure Barely Junk snack doodles (Makhana, Chips, Nuts, Cookies, Namkeen, Wafers) */}
+        {/* Layer 1: Pure Barely Junk snack doodles (Makhana, Chips, Nuts, Cookies, Namkeen, Popcorns) */}
         <div
           className="bj-doodle-layer-primary absolute top-0 left-0 w-[calc(100vw+460px)] h-[calc(100vh+460px)]"
           style={{

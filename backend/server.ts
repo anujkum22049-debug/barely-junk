@@ -463,7 +463,7 @@ export function createApp(options: CreateAppOptions = {}) {
     addEntry('/refund-policy', 'monthly', '0.5');
     addEntry('/shipping-policy', 'monthly', '0.5');
 
-    for (const coreCategory of ['Makhana', 'Chips', 'Nuts', 'Wafers', 'Cookies', 'Chocolate', 'Namkeen']) {
+    for (const coreCategory of ['Makhana', 'Chips', 'Nuts', 'Popcorns', 'Cookies', 'Namkeen']) {
       addEntry(`/shop?category=${encodeURIComponent(coreCategory)}`, 'weekly', '0.8');
     }
 

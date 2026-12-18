@@ -6,8 +6,8 @@ import canisterMakhanaImg from '../assets/images/bj_canister_makhana_17972653276
 import canisterChipsImg from '../assets/images/bj_canister_chips_1797265327111.jpg';
 import canisterCookiesImg from '../assets/images/bj_canister_cookies_1797265326502.jpg';
 import canisterNutsImg from '../assets/images/bj_canister_nuts_1797265329281.jpg';
-import canisterWafersImg from '../assets/images/bj_canister_wafers_1797265329141.jpg';
-import canisterChocolateImg from '../assets/images/bj_canister_chocolate_1797265329331.jpg';
+import canisterPopcornsImg from '../assets/images/bj_canister_popcorn_1797609394334.jpg';
+import canisterNamkeenImg from '../assets/images/bj_canister_namkeen_1797609393784.jpg';
 import sourCreamImg from '../assets/images/product_sour_cream_onion_1794508253532.jpg';
 import tangyMasalaImg from '../assets/images/product_tangy_masala_1794508253909.jpg';
 import chatpataMixImg from '../assets/images/product_chatpata_mix_1794508254630.jpg';
@@ -30,8 +30,8 @@ export const HERO_CANISTER_IMAGES = {
   chips: canisterChipsImg,
   cookies: canisterCookiesImg,
   nuts: canisterNutsImg,
-  wafers: canisterWafersImg,
-  chocolate: canisterChocolateImg,
+  popcorns: canisterPopcornsImg,
+  namkeen: canisterNamkeenImg,
 };
 
 export const PRODUCTS: Product[] = [

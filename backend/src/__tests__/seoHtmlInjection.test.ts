@@ -275,8 +275,9 @@ describe('Server-side HTML SEO metadata injection', () => {
       const sitemapRes = await fetch(`${baseUrl}/sitemap.xml`);
       assert.equal(sitemapRes.status, 200);
       const sitemapXml = await sitemapRes.text();
-      assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Wafers/);
+      assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Popcorns/);
       assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Cookies/);
+      assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Namkeen/);
 
       const gscRes = await fetch(`${baseUrl}/google77045d154f5d4dbd.html`);
       assert.equal(gscRes.status, 200);

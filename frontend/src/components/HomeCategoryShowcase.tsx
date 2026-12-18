@@ -36,11 +36,11 @@ export const HOME_CATEGORIES: HomeCategoryItem[] = [
     image: HERO_CANISTER_IMAGES.nuts,
   },
   {
-    id: 'wafers',
-    name: 'Wafers',
+    id: 'popcorns',
+    name: 'Popcorns',
     tagline:
-      'Light, crispy wafer treats with delicious cream-filled varieties and different flavour combinations.',
-    image: HERO_CANISTER_IMAGES.wafers,
+      'Air-popped golden kernels tossed in Himalayan salt, light butter, and clean flavour seasonings.',
+    image: HERO_CANISTER_IMAGES.popcorns,
   },
   {
     id: 'cookies',
@@ -50,11 +50,11 @@ export const HOME_CATEGORIES: HomeCategoryItem[] = [
     image: HERO_CANISTER_IMAGES.cookies,
   },
   {
-    id: 'chocolate',
-    name: 'Chocolate',
+    id: 'namkeen',
+    name: 'Namkeen',
     tagline:
-      'Discover rich chocolate bites with different cacao profiles and indulgent chocolate flavours.',
-    image: HERO_CANISTER_IMAGES.chocolate,
+      'Crunchy roasted chickpea sev, peanuts, and spiced lentil mixtures for bold everyday snacking.',
+    image: HERO_CANISTER_IMAGES.namkeen,
   },
 ];
 

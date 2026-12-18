@@ -41,18 +41,18 @@ const CANISTER_CATALOG: Omit<CylindricalSnackCard, 'slotKey'>[] = [
     fallbackSearch: 'Nuts',
   },
   {
-    id: 'wafers-pistachio-cream',
-    category: 'Wafers',
-    flavor: 'Pistachio Cream',
-    image: HERO_CANISTER_IMAGES.wafers,
-    fallbackSearch: 'Wafers',
+    id: 'popcorns-sea-salt',
+    category: 'Popcorns',
+    flavor: 'Himalayan Sea Salt',
+    image: HERO_CANISTER_IMAGES.popcorns,
+    fallbackSearch: 'Popcorn',
   },
   {
-    id: 'chocolate-dark-cacao',
-    category: 'Chocolate',
-    flavor: '70% Dark Cacao',
-    image: HERO_CANISTER_IMAGES.chocolate,
-    fallbackSearch: 'Chocolate',
+    id: 'namkeen-chatpata-mix',
+    category: 'Namkeen',
+    flavor: 'Chatpata Mix',
+    image: HERO_CANISTER_IMAGES.namkeen,
+    fallbackSearch: 'Namkeen',
   },
 ];
 

@@ -188,11 +188,13 @@ export default defineConfig(() => {
       },
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': FRONTEND_ROOT,
       },
     },
     optimizeDeps: {
+      entries: ['index.html', 'src/**/*.tsx', 'src/**/*.ts'],
       include: [
         'react',
         'react-dom',

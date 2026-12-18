@@ -85,6 +85,24 @@ class AppErrorBoundary extends Component<
     return { hasError: true };
   }
 
+  componentDidCatch(error: Error) {
+    const message = error?.message || '';
+    const isStaleReactChunk =
+      /Invalid hook call|Cannot read properties of null \(reading '(useState|useEffect|useMemo|useRef|useCallback|useContext|useLayoutEffect)'\)/i.test(
+        message
+      );
+    if (!isStaleReactChunk || typeof window === 'undefined') return;
+    try {
+      const key = 'barely_junk_chunk_resynced';
+      if (!window.sessionStorage.getItem(key)) {
+        window.sessionStorage.setItem(key, '1');
+        window.location.reload();
+      }
+    } catch {
+      // Ignore storage errors and keep fallback UI visible
+    }
+  }
+
   render() {
     if (this.state.hasError) {
       return (

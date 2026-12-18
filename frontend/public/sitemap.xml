@@ -26,17 +26,12 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://barelyjunk.tech/shop?category=Wafers</loc>
+    <loc>https://barelyjunk.tech/shop?category=Popcorns</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://barelyjunk.tech/shop?category=Cookies</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://barelyjunk.tech/shop?category=Chocolate</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>

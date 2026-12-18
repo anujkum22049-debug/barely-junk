@@ -92,8 +92,14 @@ function makeRowId(): string {
 function formatNutritionRowsToText(rows: NutritionRow[]): string {
   return rows
     .filter((n) => n.label.trim() && n.per100g.trim())
-    .map((n) => `${n.label.trim()}: ${n.per100g.trim()}`)
-    .join(', ');
+    .map((n) => {
+      const label = n.label.trim();
+      const val = n.per100g.trim();
+      return /^(per\s*100\s*g|note(?:\s*\d+)?)$/i.test(label)
+        ? val
+        : `${label}: ${val}`;
+    })
+    .join('\n');
 }
 
 function parseNutritionTextToRows(raw: string): NutritionRow[] {
@@ -137,7 +143,7 @@ function parseNutritionTextToRows(raw: string): NutritionRow[] {
     }
 
     rows.push({
-      label: rows.length === 0 ? 'Per 100g' : `Nutrient ${rows.length + 1}`,
+      label: rows.length === 0 ? 'Note' : `Note ${rows.length + 1}`,
       per100g: part.slice(0, 60),
     });
   }
@@ -1682,19 +1688,19 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 >
                   Nutrition info *
                 </label>
-                <input
+                <textarea
                   id="product-nutrition-input"
-                  type="text"
+                  rows={4}
                   required
                   value={formState.nutritionText}
                   onChange={(e) =>
                     setFormState((p) => ({ ...p, nutritionText: e.target.value }))
                   }
-                  placeholder="e.g. Energy: 410 kcal, Protein: 9.5 g, Total Fat: 11 g, Carbohydrates: 68 g"
-                  className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                  placeholder={`Energy: 410 kcal\nProtein: 9.5 g\nTotal Fat: 11 g\nCarbohydrates: 68 g`}
+                  className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35] resize-y leading-relaxed"
                 />
                 <p className="text-[11px] text-neutral-500 mt-1">
-                  Approximate values per 100g separated by commas (shown in the Nutritional Info table on the product page).
+                  Enter each nutritional value on a new line (press Enter for the next line) or separate with commas.
                 </p>
               </div>
 

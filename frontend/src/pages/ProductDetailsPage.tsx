@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Minus, Plus, ShoppingCart } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import { Footer } from '../components/Footer';
-import { EASE_OUT_EXPO, SPRING_TACTILE } from '../components/MotionPrimitives';
 import { OfflineCatalogBanner } from '../components/OfflineIndicator';
 import { ProductImage } from '../components/ProductImage';
 import { ProductReviewsSection } from '../components/ProductReviewsSection';
@@ -19,8 +17,6 @@ import {
   isVariantInStock,
   resolveProductById,
 } from '../utils/catalog';
-
-type DetailTab = 'description' | 'nutrition';
 
 export const ProductDetailsPage: React.FC = () => {
   const {
@@ -39,7 +35,6 @@ export const ProductDetailsPage: React.FC = () => {
   const [selectedSize, setSelectedSize] = useState<PackSize>(product.defaultSize);
   const [quantity, setQuantity] = useState<number>(1);
   const [activeImageIdx, setActiveImageIdx] = useState<number>(0);
-  const [activeTab, setActiveTab] = useState<DetailTab>('description');
   const [publicSummary, setPublicSummary] = useState<ProductReviewSummary | null>(
     null
   );
@@ -48,7 +43,6 @@ export const ProductDetailsPage: React.FC = () => {
     setSelectedSize(product.defaultSize);
     setQuantity(1);
     setActiveImageIdx(0);
-    setActiveTab('description');
     setPublicSummary(null);
   }, [product.id, product.defaultSize]);
 
@@ -315,88 +309,41 @@ export const ProductDetailsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Unboxed Product Tabs */}
+        {/* Nutritional Info */}
         <Separator className="mt-7" />
         <div className="pt-3">
-          <div className="flex items-center gap-7 border-b border-[#D6E1C8] overflow-x-auto no-scrollbar">
-            {(
-              [
-                { id: 'description', label: 'Description' },
-                { id: 'nutrition', label: 'Nutritional Info' },
-              ] as { id: DetailTab; label: string }[]
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative min-h-[40px] pb-2 text-sm font-display whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
-                  activeTab === tab.id
-                    ? 'font-bold text-[#08482D]'
-                    : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
-                }`}
-              >
-                {tab.label}
-                {activeTab === tab.id && (
-                  <motion.span
-                    layoutId="pdp-tab-underline"
-                    transition={SPRING_TACTILE}
-                    className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]"
-                  />
-                )}
-              </button>
-            ))}
+          <div className="flex items-center border-b border-[#D6E1C8]">
+            <h2 className="relative min-h-[40px] pb-2 text-sm font-display font-bold text-[#08482D] inline-flex items-center">
+              Nutritional Info
+              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+            </h2>
           </div>
 
-          <div className="pt-4">
-            <AnimatePresence mode="wait" initial={false}>
-              {activeTab === 'description' ? (
-                <motion.div
-                  key="pdp-tab-description"
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
-                  className="space-y-3.5 max-w-3xl"
-                >
-                  <p className="text-[14.5px] sm:text-[15.5px] text-[#101410]/85 leading-relaxed">
-                    {product.fullDescription}
-                  </p>
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-[#101410] mb-1">
-                      Ingredients
-                    </h3>
-                    <p className="text-sm text-[#5E5E61] leading-relaxed">
-                      {product.ingredients}
-                    </p>
-                  </div>
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="pdp-tab-nutrition"
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
-                  className="max-w-md"
-                >
-                  <p className="text-xs text-[#5E5E61] mb-2.5">
-                    Approximate values per 100g serving
-                  </p>
-                  <table className="w-full text-sm">
-                    <tbody className="divide-y divide-[#D6E1C8]/80">
-                      {product.nutrition.map((row) => (
-                        <tr key={row.label}>
+          <div className="pt-4 max-w-md">
+            <table className="w-full text-sm">
+              <tbody className="divide-y divide-[#D6E1C8]/80">
+                {product.nutrition.map((row, idx) => {
+                  const isHiddenPlaceholderLabel =
+                    /^(per\s*100\s*g|note(?:\s*\d+)?)$/i.test(row.label.trim());
+                  return (
+                    <tr key={`${row.label}-${idx}`}>
+                      {isHiddenPlaceholderLabel ? (
+                        <td colSpan={2} className="py-2 text-[#101410] font-medium">
+                          {row.per100g}
+                        </td>
+                      ) : (
+                        <>
                           <td className="py-2 text-[#5E5E61]">{row.label}</td>
                           <td className="py-2 text-right font-display font-semibold text-[#101410] tabular-nums">
                             {row.per100g}
                           </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </motion.div>
-              )}
-            </AnimatePresence>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
 

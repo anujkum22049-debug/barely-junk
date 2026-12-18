@@ -20,8 +20,8 @@ const MAJOR_CATEGORIES = [
     summary: 'Roasted almonds, cashews, and clean trail blends',
   },
   {
-    name: 'Wafers',
-    summary: 'Crisp layered and rolled wafers with clean-label fillings',
+    name: 'Popcorns',
+    summary: 'Air-popped golden kernels tossed in Himalayan salt and clean spices',
   },
   {
     name: 'Cookies',
@@ -63,7 +63,7 @@ export function buildLlmsTxt(ctx: LlmsContext): string {
   const lines: string[] = [
     `# ${storeName}`,
     '',
-    `> ${storeName}${entityLabel} is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, crispy wafers, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.`,
+    `> ${storeName}${entityLabel} is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, air-popped popcorns, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.`,
     '',
     `- Website: ${ctx.baseUrl}/`,
     `- Full Catalog Guide for LLMs: ${ctx.baseUrl}/llms-full.txt`,

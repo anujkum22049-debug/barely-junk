@@ -1,6 +1,6 @@
 # Barely Junk
 
-> Barely Junk is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, crispy wafers, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.
+> Barely Junk is an Indian better-for-you snack brand offering roasted makhana, kettle-cooked chips, roasted nuts, cookies, air-popped popcorns, and roasted namkeen mixes made with clean ingredients, zero maida, and zero palm oil.
 
 - Website: https://barelyjunk.tech/
 - Full Catalog Guide for LLMs: https://barelyjunk.tech/llms-full.txt
@@ -20,7 +20,7 @@
 - [Makhana](https://barelyjunk.tech/shop?category=Makhana): Roasted fox nuts (lotus seeds) in herb and masala seasonings
 - [Chips](https://barelyjunk.tech/shop?category=Chips): Kettle-cooked potato chips in cold-pressed oil with pink salt
 - [Nuts](https://barelyjunk.tech/shop?category=Nuts): Roasted almonds, cashews, and clean trail blends
-- [Wafers](https://barelyjunk.tech/shop?category=Wafers): Crisp layered and rolled wafers with clean-label fillings
+- [Popcorns](https://barelyjunk.tech/shop?category=Popcorns): Air-popped golden kernels tossed in Himalayan salt and clean spices
 - [Cookies](https://barelyjunk.tech/shop?category=Cookies): Small-batch oatmeal and choco-chip cookies with zero maida
 - [Namkeen](https://barelyjunk.tech/shop?category=Namkeen): Roasted chickpea sev, peanuts, and lentil chaat mixtures
 - [Healthy Snacks](https://barelyjunk.tech/shop?category=Healthy%20Snacks): Everyday guilt-free roasted Indian snacks
