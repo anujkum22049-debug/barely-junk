@@ -1,4 +1,3 @@
-import heroBannerImg from '../assets/images/hero_banner.webp';
 import logoImg from '../assets/images/barely_junk_logo.webp';
 import bunnyMaskImg from '../assets/images/barely_junk_bunny_mask.webp';
 import wordmarkMaskImg from '../assets/images/barely_junk_wordmark_mask.webp';
@@ -18,7 +17,6 @@ import makhanaBowlImg from '../assets/images/login_makhana_bowl_1794508256213.jp
 import { Product } from '../types';
 
 export const BRAND_IMAGES = {
-  heroBanner: heroBannerImg,
   logo: logoImg,
   bunnyMask: bunnyMaskImg,
   wordmarkMask: wordmarkMaskImg,

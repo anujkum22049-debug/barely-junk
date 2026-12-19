@@ -40,7 +40,7 @@ export const CartDrawer: React.FC = () => {
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={SPRING_DRAWER}
-            className="relative z-10 w-full max-w-md h-full bg-[#FBF9F4] shadow-2xl flex flex-col"
+            className="relative z-10 w-full max-w-md h-[100dvh] bg-[#FBF9F4] shadow-2xl flex flex-col"
           >
             <CartContent mode="drawer" onClose={closeCartDrawer} />
           </motion.aside>

@@ -275,6 +275,8 @@ export const AddressForm: React.FC<AddressFormProps> = ({
             ref={fullNameRef}
             id="addr-full-name"
             type="text"
+            autoComplete="name"
+            enterKeyHint="next"
             placeholder="e.g. Anuj Sharma"
             value={fullName}
             onChange={(e) => {
@@ -304,6 +306,9 @@ export const AddressForm: React.FC<AddressFormProps> = ({
           <input
             id="addr-mobile"
             type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            enterKeyHint="next"
             placeholder="10-digit mobile number"
             value={phone}
             onChange={(e) => {
@@ -337,6 +342,8 @@ export const AddressForm: React.FC<AddressFormProps> = ({
             ref={houseRef}
             id="addr-house"
             type="text"
+            autoComplete="address-line1"
+            enterKeyHint="next"
             placeholder="Flat no., floor, building name"
             value={houseBuilding}
             onChange={(e) => {
@@ -368,6 +375,8 @@ export const AddressForm: React.FC<AddressFormProps> = ({
             id="addr-pincode"
             type="text"
             inputMode="numeric"
+            autoComplete="postal-code"
+            enterKeyHint="next"
             maxLength={6}
             placeholder="e.g. 110016"
             value={pincode}
@@ -401,6 +410,8 @@ export const AddressForm: React.FC<AddressFormProps> = ({
           <input
             id="addr-street"
             type="text"
+            autoComplete="address-line2"
+            enterKeyHint="next"
             placeholder="Road, sector, colony, locality"
             value={streetArea}
             onChange={(e) => {
@@ -451,6 +462,8 @@ export const AddressForm: React.FC<AddressFormProps> = ({
           <input
             id="addr-city"
             type="text"
+            autoComplete="address-level2"
+            enterKeyHint="next"
             placeholder="e.g. New Delhi"
             value={city}
             onChange={(e) => {
@@ -480,6 +493,8 @@ export const AddressForm: React.FC<AddressFormProps> = ({
           <input
             id="addr-state"
             type="text"
+            autoComplete="address-level1"
+            enterKeyHint="done"
             placeholder="e.g. Delhi"
             value={stateName}
             onChange={(e) => {

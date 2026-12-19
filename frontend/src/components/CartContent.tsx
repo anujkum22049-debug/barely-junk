@@ -195,7 +195,7 @@ export const CartContent: React.FC<CartContentProps> = ({ mode, onClose }) => {
                           onClick={() =>
                             updateQuantity(item.productId, item.packSize, item.quantity - 1)
                           }
-                          className="px-2.5 py-1.5 hover:bg-[#2c5228] rounded-l-lg transition-colors cursor-pointer"
+                          className="px-3 py-2 sm:px-2.5 sm:py-1.5 hover:bg-[#2c5228] rounded-l-lg transition-colors cursor-pointer"
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
@@ -208,7 +208,7 @@ export const CartContent: React.FC<CartContentProps> = ({ mode, onClose }) => {
                           onClick={() =>
                             updateQuantity(item.productId, item.packSize, item.quantity + 1)
                           }
-                          className="px-2.5 py-1.5 hover:bg-[#2c5228] rounded-r-lg transition-colors cursor-pointer"
+                          className="px-3 py-2 sm:px-2.5 sm:py-1.5 hover:bg-[#2c5228] rounded-r-lg transition-colors cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>

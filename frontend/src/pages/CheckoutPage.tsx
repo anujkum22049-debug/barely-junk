@@ -631,8 +631,15 @@ export const CheckoutPage: React.FC = () => {
 
   const stepIndex = step === 'address' ? 1 : step === 'summary' ? 2 : 3;
 
+  const showMobileStickyCta =
+    step !== 'address' || (!isNewCustomer && formMode === 'none');
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-10">
+    <div
+      className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7 sm:pt-10 ${
+        showMobileStickyCta ? 'pb-28 lg:pb-10' : 'pb-7 sm:pb-10'
+      }`}
+    >
       {!isOnline && (
         <div
           role="alert"
@@ -923,7 +930,7 @@ export const CheckoutPage: React.FC = () => {
 
             {/* Continue Button for Returning Customers */}
             {!isNewCustomer && formMode === 'none' && (
-              <div className="pt-1 flex justify-end">
+              <div className="pt-1 hidden lg:flex justify-end">
                 <button
                   type="button"
                   disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
@@ -1162,7 +1169,7 @@ export const CheckoutPage: React.FC = () => {
               type="button"
               disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
               onClick={handleProceedToPayment}
-              className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold hidden lg:inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <span>Proceed to Payment</span>
               <ArrowRight className="w-4 h-4" />
@@ -1401,7 +1408,7 @@ export const CheckoutPage: React.FC = () => {
               type="button"
               disabled={!hasValidSelectedAddress || isSubmittingPayment || checkoutBlockedByStore}
               onClick={handlePlaceOrder}
-              className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold hidden lg:inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               {isSubmittingPayment ? (
                 <>
@@ -1422,6 +1429,73 @@ export const CheckoutPage: React.FC = () => {
               )}
             </button>
           </aside>
+        </div>
+      )}
+
+      {/* Mobile-only Sticky Bottom Checkout Action Bar */}
+      {showMobileStickyCta && (
+        <div className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur-sm border-t border-[#EAE5D9] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-6px_20px_rgba(29,63,30,0.08)]">
+          <div className="flex items-center gap-3">
+            <div className="shrink-0 leading-tight">
+              <span className="block font-display text-lg font-extrabold text-[#1D3F1E] tabular-nums">
+                ₹{total}
+              </span>
+              <span className="block text-[10px] font-semibold tracking-wider text-neutral-500 uppercase">
+                Total
+              </span>
+            </div>
+
+            {step === 'address' && (
+              <button
+                type="button"
+                disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
+                onClick={handleContinueFromSavedList}
+                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span className="truncate">Continue</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            )}
+
+            {step === 'summary' && (
+              <button
+                type="button"
+                disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
+                onClick={handleProceedToPayment}
+                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span className="truncate">Proceed to Payment</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            )}
+
+            {step === 'payment' && (
+              <button
+                type="button"
+                disabled={!hasValidSelectedAddress || isSubmittingPayment || checkoutBlockedByStore}
+                onClick={handlePlaceOrder}
+                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                {isSubmittingPayment ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span className="truncate">{submittingLabel}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="truncate">
+                      {!isOnline
+                        ? 'Reconnect to Pay'
+                        : onlineCheckoutReady
+                          ? 'Pay with Cashfree'
+                          : 'Payment Unavailable'}
+                    </span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
