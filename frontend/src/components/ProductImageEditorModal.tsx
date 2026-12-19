@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  Eye,
   Grid3x3,
   Loader2,
   Maximize2,
   Minimize2,
+  Move,
   RotateCcw,
   RotateCw,
   ShoppingCart,
@@ -41,14 +43,14 @@ export interface ProductImageEditorModalProps {
   onApply: (compressed: CompressedImageResult) => Promise<void> | void;
 }
 
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-interface CropBox {
+/**
+ * Square crop box stored in image-pixel coordinates relative to the displayed stage.
+ * `x`, `y` = top-left in rotated image space [0..effW, 0..effH]
+ * `size` = side length in rotated image space [minSize..Math.min(effW, effH)]
+ * Keeping this independent of zoom, spacing, and cornerRadius guarantees changing
+ * one control never shrinks, resets, or clips the others.
+ */
+interface SquareCrop {
   x: number;
   y: number;
   size: number;
@@ -57,12 +59,12 @@ interface CropBox {
 type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
 
 const OUTPUT_CANVAS_SIZE = 900;
-const STAGE_CANVAS_RES = 720;
 const PREVIEW_CANVAS_RES = 480;
+const STAGE_MAX_PX = 420;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
-const MIN_CROP_SIZE = 0.16;
-const DEFAULT_FIT_PADDING_PCT = 0;
+const DEFAULT_CORNER_RADIUS_PX = 16;
+const DEFAULT_OUTER_SPACING_PX = 0;
 
 function normalizeRotation(deg: number): number {
   return ((deg % 360) + 360) % 360;
@@ -76,78 +78,49 @@ function getEffectiveImageDims(image: HTMLImageElement, rotation: number): { w: 
   return swapDims ? { w: srcH, h: srcW } : { w: srcW, h: srcH };
 }
 
-/**
- * Returns the displayed image rectangle and clamped interactive bounds inside normalized [0, 1] stage coordinates.
- * The image remains stationary while the crop box drags/resizes within `bounds`.
- */
-function computeStageLayout(
-  image: HTMLImageElement,
-  rotation: number,
-  zoom: number
-): { imgRect: Rect; bounds: Rect; fitScale: number; scale: number; effW: number; effH: number } {
-  const { w: effW, h: effH } = getEffectiveImageDims(image, rotation);
-  const fitScale = Math.min(1 / effW, 1 / effH);
-  const scale = fitScale * zoom;
-  const w = effW * scale;
-  const h = effH * scale;
-  const x = 0.5 - w / 2;
-  const y = 0.5 - h / 2;
-
-  const left = Math.max(0, x);
-  const top = Math.max(0, y);
-  const right = Math.min(1, x + w);
-  const bottom = Math.min(1, y + h);
-
+function getDefaultCrop(effW: number, effH: number): SquareCrop {
+  const size = Math.min(effW, effH);
   return {
-    imgRect: { x, y, w, h },
-    bounds: { x: left, y: top, w: Math.max(0, right - left), h: Math.max(0, bottom - top) },
-    fitScale,
-    scale,
-    effW,
-    effH,
-  };
-}
-
-function getDefaultCropForBounds(bounds: Rect): CropBox {
-  const size = Math.min(bounds.w, bounds.h);
-  return {
-    x: bounds.x + (bounds.w - size) / 2,
-    y: bounds.y + (bounds.h - size) / 2,
+    x: (effW - size) / 2,
+    y: (effH - size) / 2,
     size,
   };
 }
 
-function clampCropToBounds(crop: CropBox, bounds: Rect): CropBox {
-  const maxSize = Math.min(bounds.w, bounds.h);
+function clampCrop(crop: SquareCrop, effW: number, effH: number): SquareCrop {
+  const maxSize = Math.min(effW, effH);
   if (maxSize <= 0) return { x: 0, y: 0, size: 1 };
-  const minSize = Math.min(MIN_CROP_SIZE, maxSize);
+  const minSize = Math.min(maxSize * 0.2, maxSize);
   const size = Math.max(minSize, Math.min(maxSize, crop.size));
-  const x = Math.max(bounds.x, Math.min(bounds.x + bounds.w - size, crop.x));
-  const y = Math.max(bounds.y, Math.min(bounds.y + bounds.h - size, crop.y));
+  const x = Math.max(0, Math.min(effW - size, crop.x));
+  const y = Math.max(0, Math.min(effH - size, crop.y));
   return { x, y, size };
 }
 
-function getFillZoomForImage(image: HTMLImageElement, rotation: number): number {
-  const { w: effW, h: effH } = getEffectiveImageDims(image, rotation);
-  const minDim = Math.min(effW, effH);
-  if (minDim <= 0) return 1;
-  return Math.max(1, Math.min(MAX_ZOOM, Math.round((Math.max(effW, effH) / minDim) * 100) / 100));
+function computeStageDisplaySize(effW: number, effH: number): { width: number; height: number } {
+  if (!effW || !effH) return { width: STAGE_MAX_PX, height: STAGE_MAX_PX };
+  const scale = Math.min(STAGE_MAX_PX / effW, STAGE_MAX_PX / effH);
+  return {
+    width: Math.max(180, Math.round(effW * scale)),
+    height: Math.max(180, Math.round(effH * scale)),
+  };
 }
 
-function computeResizedCrop(
-  origin: CropBox,
+function computeDraggedCrop(
+  origin: SquareCrop,
   handle: DragHandle,
-  dx: number,
-  dy: number,
-  bounds: Rect
-): CropBox {
-  const maxSize = Math.min(bounds.w, bounds.h);
-  const minSize = Math.min(MIN_CROP_SIZE, maxSize);
+  dxEff: number,
+  dyEff: number,
+  effW: number,
+  effH: number
+): SquareCrop {
+  const maxSize = Math.min(effW, effH);
+  const minSize = Math.min(maxSize * 0.2, maxSize);
 
   if (handle === 'move') {
     return {
-      x: Math.max(bounds.x, Math.min(bounds.x + bounds.w - origin.size, origin.x + dx)),
-      y: Math.max(bounds.y, Math.min(bounds.y + bounds.h - origin.size, origin.y + dy)),
+      x: Math.max(0, Math.min(effW - origin.size, origin.x + dxEff)),
+      y: Math.max(0, Math.min(effH - origin.size, origin.y + dyEff)),
       size: origin.size,
     };
   }
@@ -157,76 +130,95 @@ function computeResizedCrop(
   const centerX = origin.x + origin.size / 2;
   const centerY = origin.y + origin.size / 2;
 
-  // Corner handles anchor the opposite corner and keep a strict 1:1 square
+  // Corner handles anchor the opposite corner and keep a locked 1:1 square
   if (handle === 'se') {
-    const rawW = origin.size + dx;
-    const rawH = origin.size + dy;
-    const desired = Math.max(rawW, rawH);
-    const limit = Math.min(bounds.x + bounds.w - origin.x, bounds.y + bounds.h - origin.y);
+    const desired = Math.max(origin.size + dxEff, origin.size + dyEff);
+    const limit = Math.min(effW - origin.x, effH - origin.y);
     const size = Math.max(minSize, Math.min(limit, desired));
     return { x: origin.x, y: origin.y, size };
   }
 
   if (handle === 'sw') {
-    const rawW = origin.size - dx;
-    const rawH = origin.size + dy;
-    const desired = Math.max(rawW, rawH);
-    const limit = Math.min(originRight - bounds.x, bounds.y + bounds.h - origin.y);
+    const desired = Math.max(origin.size - dxEff, origin.size + dyEff);
+    const limit = Math.min(originRight, effH - origin.y);
     const size = Math.max(minSize, Math.min(limit, desired));
     return { x: originRight - size, y: origin.y, size };
   }
 
   if (handle === 'ne') {
-    const rawW = origin.size + dx;
-    const rawH = origin.size - dy;
-    const desired = Math.max(rawW, rawH);
-    const limit = Math.min(bounds.x + bounds.w - origin.x, originBottom - bounds.y);
+    const desired = Math.max(origin.size + dxEff, origin.size - dyEff);
+    const limit = Math.min(effW - origin.x, originBottom);
     const size = Math.max(minSize, Math.min(limit, desired));
     return { x: origin.x, y: originBottom - size, size };
   }
 
   if (handle === 'nw') {
-    const rawW = origin.size - dx;
-    const rawH = origin.size - dy;
-    const desired = Math.max(rawW, rawH);
-    const limit = Math.min(originRight - bounds.x, originBottom - bounds.y);
+    const desired = Math.max(origin.size - dxEff, origin.size - dyEff);
+    const limit = Math.min(originRight, originBottom);
     const size = Math.max(minSize, Math.min(limit, desired));
     return { x: originRight - size, y: originBottom - size, size };
   }
 
-  // Edge pill handles anchor the opposite edge and keep a strict 1:1 square
+  // Middle edge pill handles anchor the opposite edge and keep a locked 1:1 square
   if (handle === 'n') {
-    const desired = origin.size - dy;
-    const limit = Math.min(originBottom - bounds.y, bounds.w);
+    const desired = origin.size - dyEff;
+    const limit = Math.min(originBottom, effW);
     const size = Math.max(minSize, Math.min(limit, desired));
-    const x = Math.max(bounds.x, Math.min(bounds.x + bounds.w - size, centerX - size / 2));
+    const x = Math.max(0, Math.min(effW - size, centerX - size / 2));
     return { x, y: originBottom - size, size };
   }
 
   if (handle === 's') {
-    const desired = origin.size + dy;
-    const limit = Math.min(bounds.y + bounds.h - origin.y, bounds.w);
+    const desired = origin.size + dyEff;
+    const limit = Math.min(effH - origin.y, effW);
     const size = Math.max(minSize, Math.min(limit, desired));
-    const x = Math.max(bounds.x, Math.min(bounds.x + bounds.w - size, centerX - size / 2));
+    const x = Math.max(0, Math.min(effW - size, centerX - size / 2));
     return { x, y: origin.y, size };
   }
 
   if (handle === 'w') {
-    const desired = origin.size - dx;
-    const limit = Math.min(originRight - bounds.x, bounds.h);
+    const desired = origin.size - dxEff;
+    const limit = Math.min(originRight, effH);
     const size = Math.max(minSize, Math.min(limit, desired));
-    const y = Math.max(bounds.y, Math.min(bounds.y + bounds.h - size, centerY - size / 2));
+    const y = Math.max(0, Math.min(effH - size, centerY - size / 2));
     return { x: originRight - size, y, size };
   }
 
   // handle === 'e'
-  const desired = origin.size + dx;
-  const limit = Math.min(bounds.x + bounds.w - origin.x, bounds.h);
+  const desired = origin.size + dxEff;
+  const limit = Math.min(effW - origin.x, effH);
   const size = Math.max(minSize, Math.min(limit, desired));
-  const y = Math.max(bounds.y, Math.min(bounds.y + bounds.h - size, centerY - size / 2));
+  const y = Math.max(0, Math.min(effH - size, centerY - size / 2));
   return { x: origin.x, y, size };
 }
 
+/**
+ * Computes the exact source rectangle (in rotated image coords) currently visible
+ * inside the full-bleed editing stage under the selected square crop box.
+ */
+function getSourceCropRect(
+  crop: SquareCrop,
+  effW: number,
+  effH: number,
+  zoom: number
+): SquareCrop {
+  const safeZoom = Math.max(MIN_ZOOM, zoom);
+  const visW = effW / safeZoom;
+  const visH = effH / safeZoom;
+  const visX = (effW - visW) / 2;
+  const visY = (effH - visH) / 2;
+
+  return {
+    x: visX + crop.x / safeZoom,
+    y: visY + crop.y / safeZoom,
+    size: crop.size / safeZoom,
+  };
+}
+
+/**
+ * Renders the stationary uploaded image filling 100% of the stage canvas edge-to-edge,
+ * scaled solely by `zoom` (completely independent of outer spacing & crop frame radius).
+ */
 function drawStageImageCanvas(params: {
   canvas: HTMLCanvasElement;
   image: HTMLImageElement;
@@ -237,63 +229,62 @@ function drawStageImageCanvas(params: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const size = canvas.width;
+  const { w: effW, h: effH } = getEffectiveImageDims(image, rotation);
   const srcW = image.naturalWidth || image.width;
   const srcH = image.naturalHeight || image.height;
-  if (!srcW || !srcH || !size) return;
+  if (!srcW || !srcH || !effW || !effH) return;
 
-  const { scale } = computeStageLayout(image, rotation, zoom);
+  const cw = canvas.width;
+  const ch = canvas.height;
   const normalizedRot = normalizeRotation(rotation);
+  const scaleX = (cw / effW) * zoom;
+  const scaleY = (ch / effH) * zoom;
+  const scale = Math.min(scaleX, scaleY);
 
-  ctx.clearRect(0, 0, size, size);
+  ctx.clearRect(0, 0, cw, ch);
   ctx.save();
-  ctx.translate(size / 2, size / 2);
+  ctx.translate(cw / 2, ch / 2);
   ctx.rotate((normalizedRot * Math.PI) / 180);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  const drawW = srcW * scale * size;
-  const drawH = srcH * scale * size;
-  ctx.drawImage(image, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.drawImage(image, (-srcW * scale) / 2, (-srcH * scale) / 2, srcW * scale, srcH * scale);
   ctx.restore();
 }
 
 /**
- * Draws strictly the cropped square region (sharp square corners, transparent canvas)
- * for both the live storefront preview and the final 900x900 exported image.
+ * Renders strictly the selected 1:1 square crop onto the target canvas with zero
+ * artificial padding, zero unwanted background, and sharp square edges so the
+ * exported file matches the preview pixel-for-pixel.
  */
-function drawCroppedOutputCanvas(params: {
+function drawExactSquareCropCanvas(params: {
   canvas: HTMLCanvasElement;
   image: HTMLImageElement;
   rotation: number;
   zoom: number;
-  crop: CropBox;
-  fitMode: ImageFitMode;
-  paddingPct: number;
+  crop: SquareCrop;
 }) {
-  const { canvas, image, rotation, zoom, crop, fitMode, paddingPct } = params;
+  const { canvas, image, rotation, zoom, crop } = params;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
   const outSize = canvas.width;
   const srcW = image.naturalWidth || image.width;
   const srcH = image.naturalHeight || image.height;
-  if (!srcW || !srcH || !outSize || crop.size <= 0) return;
+  const { w: effW, h: effH } = getEffectiveImageDims(image, rotation);
+  if (!srcW || !srcH || !effW || !effH || !outSize) return;
 
-  const { scale } = computeStageLayout(image, rotation, zoom);
+  const sourceRect = getSourceCropRect(crop, effW, effH, zoom);
+  if (sourceRect.size <= 0) return;
+
   const normalizedRot = normalizeRotation(rotation);
-  const safePadding = fitMode === 'fit' ? Math.max(0, Math.min(20, paddingPct)) / 100 : 0;
-  const avail = outSize * (1 - safePadding * 2);
-  const outPerStage = avail / crop.size;
-
-  const outCenterX = outSize * safePadding + (0.5 - crop.x) * outPerStage;
-  const outCenterY = outSize * safePadding + (0.5 - crop.y) * outPerStage;
-  const drawScale = scale * outPerStage;
+  const drawScale = outSize / sourceRect.size;
+  const outCenterX = (effW / 2 - sourceRect.x) * drawScale;
+  const outCenterY = (effH / 2 - sourceRect.y) * drawScale;
 
   ctx.clearRect(0, 0, outSize, outSize);
   ctx.save();
-  // Clip strictly to sharp square bounds so rounded editor UI corners are never exported
   ctx.beginPath();
-  ctx.rect(outSize * safePadding, outSize * safePadding, avail, avail);
+  ctx.rect(0, 0, outSize, outSize);
   ctx.clip();
 
   ctx.translate(outCenterX, outCenterY);
@@ -324,13 +315,12 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const stageCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
     handle: DragHandle;
     startX: number;
     startY: number;
-    originCrop: CropBox;
+    originCrop: SquareCrop;
   } | null>(null);
 
   const [loadedImage, setLoadedImage] = useState<HTMLImageElement | null>(null);
@@ -339,30 +329,47 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState('');
 
-  // Editor state: stationary image + draggable/resizable rounded 1:1 crop frame
+  // Completely independent image editor controls
   const [fitMode, setFitMode] = useState<ImageFitMode>('fit');
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
-  const [paddingPct, setPaddingPct] = useState(DEFAULT_FIT_PADDING_PCT);
+  const [outerSpacingPx, setOuterSpacingPx] = useState(DEFAULT_OUTER_SPACING_PX);
+  const [cornerRadiusPx, setCornerRadiusPx] = useState(DEFAULT_CORNER_RADIUS_PX);
   const [showGrid, setShowGrid] = useState(true);
-  const [crop, setCrop] = useState<CropBox>({ x: 0, y: 0, size: 1 });
+  const [crop, setCrop] = useState<SquareCrop>({ x: 0, y: 0, size: 1 });
   const [activeHandle, setActiveHandle] = useState<DragHandle | null>(null);
 
-  const initializeForImage = useCallback(
-    (img: HTMLImageElement, mode: ImageFitMode = 'fit', nextRotation = 0) => {
-      const nextZoom = mode === 'fill' ? getFillZoomForImage(img, nextRotation) : 1;
-      const { bounds } = computeStageLayout(img, nextRotation, nextZoom);
-      setFitMode(mode);
-      setZoom(nextZoom);
-      setRotation(normalizeRotation(nextRotation));
-      setPaddingPct(DEFAULT_FIT_PADDING_PCT);
-      setCrop(getDefaultCropForBounds(bounds));
-      setApplyError('');
-    },
-    []
+  const effDims = useMemo(() => {
+    if (!loadedImage) return { w: 1, h: 1 };
+    return getEffectiveImageDims(loadedImage, rotation);
+  }, [loadedImage, rotation]);
+
+  const stageSize = useMemo(
+    () => computeStageDisplaySize(effDims.w, effDims.h),
+    [effDims.h, effDims.w]
   );
 
-  // Load image whenever modal opens with a new source
+  // Full canvas backing resolution keeps image razor-sharp on retina displays
+  const stageBackingSize = useMemo(() => {
+    const scale = 2;
+    return {
+      width: Math.max(360, stageSize.width * scale),
+      height: Math.max(360, stageSize.height * scale),
+    };
+  }, [stageSize.height, stageSize.width]);
+
+  const initializeForImage = useCallback((img: HTMLImageElement, nextRotation = 0) => {
+    const { w, h } = getEffectiveImageDims(img, nextRotation);
+    setFitMode('fit');
+    setZoom(1);
+    setRotation(normalizeRotation(nextRotation));
+    setOuterSpacingPx(DEFAULT_OUTER_SPACING_PX);
+    setCornerRadiusPx(DEFAULT_CORNER_RADIUS_PX);
+    setCrop(getDefaultCrop(w, h));
+    setApplyError('');
+  }, []);
+
+  // Load selected image whenever modal opens with a new source
   useEffect(() => {
     if (!open || !sourceUrl) {
       setLoadedImage(null);
@@ -380,7 +387,7 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
       .then((img) => {
         if (cancelled) return;
         setLoadedImage(img);
-        initializeForImage(img, 'fit', 0);
+        initializeForImage(img, 0);
         setLoadingImage(false);
       })
       .catch((err) => {
@@ -397,31 +404,28 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
     };
   }, [initializeForImage, open, sourceUrl]);
 
-  // Draw the stationary image underneath and the exact cropped live storefront preview
+  // Draw full-area stationary image canvas whenever zoom, rotation, or image changes
   useEffect(() => {
-    if (!open || loadingImage || !loadedImage) return;
+    if (!open || loadingImage || !loadedImage || !stageCanvasRef.current) return;
+    drawStageImageCanvas({
+      canvas: stageCanvasRef.current,
+      image: loadedImage,
+      rotation,
+      zoom,
+    });
+  }, [loadedImage, loadingImage, open, rotation, stageBackingSize, zoom]);
 
-    if (stageCanvasRef.current) {
-      drawStageImageCanvas({
-        canvas: stageCanvasRef.current,
-        image: loadedImage,
-        rotation,
-        zoom,
-      });
-    }
-
-    if (previewCanvasRef.current) {
-      drawCroppedOutputCanvas({
-        canvas: previewCanvasRef.current,
-        image: loadedImage,
-        rotation,
-        zoom,
-        crop,
-        fitMode,
-        paddingPct,
-      });
-    }
-  }, [crop, fitMode, loadedImage, loadingImage, open, paddingPct, rotation, zoom]);
+  // Draw exact square crop on live storefront preview (independent of outerSpacingPx & cornerRadiusPx)
+  useEffect(() => {
+    if (!open || loadingImage || !loadedImage || !previewCanvasRef.current) return;
+    drawExactSquareCropCanvas({
+      canvas: previewCanvasRef.current,
+      image: loadedImage,
+      rotation,
+      zoom,
+      crop,
+    });
+  }, [crop, loadedImage, loadingImage, open, rotation, zoom]);
 
   // Intercept Escape so closing the image editor never closes the underlying Product modal
   useEffect(() => {
@@ -443,18 +447,13 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
     };
   }, [applying, onCancel, open]);
 
-  const applyZoom = useCallback(
-    (nextZoomRaw: number) => {
-      if (!loadedImage) return;
-      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(nextZoomRaw * 100) / 100));
-      const { bounds } = computeStageLayout(loadedImage, rotation, nextZoom);
-      setZoom(nextZoom);
-      setCrop((prev) => clampCropToBounds(prev, bounds));
-    },
-    [loadedImage, rotation]
-  );
+  // Zoom only changes image magnification — never resets crop box, spacing, or corner radius
+  const applyZoom = useCallback((nextZoomRaw: number) => {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(nextZoomRaw * 100) / 100));
+    setZoom(clamped);
+  }, []);
 
-  // Non-passive wheel listener to zoom the image smoothly beneath the crop frame
+  // Non-passive wheel listener zooms the image smoothly underneath the crop frame
   useEffect(() => {
     const stageEl = stageContainerRef.current;
     if (!stageEl || !open || loadingImage || !loadedImage || applying) return;
@@ -462,33 +461,49 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
     const onNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.08 : -0.08;
-      applyZoom(zoom + delta);
+      setZoom((prev) =>
+        Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round((prev + delta) * 100) / 100))
+      );
     };
 
     stageEl.addEventListener('wheel', onNativeWheel, { passive: false });
     return () => {
       stageEl.removeEventListener('wheel', onNativeWheel);
     };
-  }, [applyZoom, applying, loadedImage, loadingImage, open, zoom]);
+  }, [applying, loadedImage, loadingImage, open]);
 
   const handleModeChange = (nextMode: ImageFitMode) => {
     if (!loadedImage) return;
-    initializeForImage(loadedImage, nextMode, rotation);
+    setFitMode(nextMode);
+    if (nextMode === 'fit') {
+      // Show full uploaded image at 100% magnification without resetting spacing or corner radius
+      setZoom(1);
+    } else {
+      // Fill zoom magnifies the image underneath so the subject fills the crop nicely
+      const { w, h } = getEffectiveImageDims(loadedImage, rotation);
+      const fillRatio = Math.max(w, h) / Math.max(1, Math.min(w, h));
+      setZoom(Math.max(1.25, Math.min(MAX_ZOOM, Math.round(fillRatio * 100) / 100)));
+    }
   };
 
   const handleRotate = (delta: number) => {
     if (!loadedImage) return;
     const nextRot = normalizeRotation(rotation + delta);
-    const nextZoom = fitMode === 'fill' ? getFillZoomForImage(loadedImage, nextRot) : zoom;
-    const { bounds } = computeStageLayout(loadedImage, nextRot, nextZoom);
+    const { w, h } = getEffectiveImageDims(loadedImage, nextRot);
     setRotation(nextRot);
-    setZoom(nextZoom);
-    setCrop(getDefaultCropForBounds(bounds));
+    setCrop((prev) => {
+      const nextSize = Math.min(w, h, prev.size > 0 ? prev.size : Math.min(w, h));
+      return clampCrop(
+        { x: (w - nextSize) / 2, y: (h - nextSize) / 2, size: nextSize },
+        w,
+        h
+      );
+    });
   };
 
   const handleReset = () => {
     if (!loadedImage) return;
-    initializeForImage(loadedImage, 'fit', 0);
+    initializeForImage(loadedImage, 0);
   };
 
   const handleCropPointerDown = (
@@ -517,10 +532,9 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
     const rect = stageEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    const dx = (e.clientX - drag.startX) / rect.width;
-    const dy = (e.clientY - drag.startY) / rect.height;
-    const { bounds } = computeStageLayout(loadedImage, rotation, zoom);
-    setCrop(computeResizedCrop(drag.originCrop, drag.handle, dx, dy, bounds));
+    const dxEff = ((e.clientX - drag.startX) / rect.width) * effDims.w;
+    const dyEff = ((e.clientY - drag.startY) / rect.height) * effDims.h;
+    setCrop(computeDraggedCrop(drag.originCrop, drag.handle, dxEff, dyEff, effDims.w, effDims.h));
   };
 
   const handleCropPointerUpOrCancel = (e: React.PointerEvent<HTMLElement>) => {
@@ -541,14 +555,12 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
       const exportCanvas = document.createElement('canvas');
       exportCanvas.width = OUTPUT_CANVAS_SIZE;
       exportCanvas.height = OUTPUT_CANVAS_SIZE;
-      drawCroppedOutputCanvas({
+      drawExactSquareCropCanvas({
         canvas: exportCanvas,
         image: loadedImage,
         rotation,
         zoom,
         crop,
-        fitMode,
-        paddingPct,
       });
 
       const compressed = await compressCanvasForUpload(
@@ -571,6 +583,21 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
       setApplying(false);
     }
   };
+
+  // Crop box CSS percentages relative to the full-bleed rotated image stage
+  const cropBoxStyle = useMemo<React.CSSProperties>(() => {
+    const leftPct = (crop.x / effDims.w) * 100;
+    const topPct = (crop.y / effDims.h) * 100;
+    const widthPct = (crop.size / effDims.w) * 100;
+    const heightPct = (crop.size / effDims.h) * 100;
+    return {
+      left: `${leftPct}%`,
+      top: `${topPct}%`,
+      width: `${widthPct}%`,
+      height: `${heightPct}%`,
+      borderRadius: `${cornerRadiusPx}px`,
+    };
+  }, [cornerRadiusPx, crop.size, crop.x, crop.y, effDims.h, effDims.w]);
 
   const imageDimensionsLabel = useMemo(() => {
     if (!loadedImage) return '';
@@ -608,7 +635,6 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
           />
 
           <motion.div
-            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="product-image-editor-title"
@@ -638,8 +664,8 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                   )}
                 </div>
                 <p className="text-xs text-neutral-500">
-                  Drag the rounded crop frame to pick the exact area, resize with the corner or
-                  edge handles, and zoom independently
+                  Drag the crop box to select the area you want, resize from corners or edges, or
+                  use zoom independently
                   {imageDimensionsLabel ? ` · Original ${imageDimensionsLabel}` : ''}.
                 </p>
               </div>
@@ -676,194 +702,238 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  {/* Left: Stationary Image + Draggable Rounded Crop Selection */}
-                  <div className="lg:col-span-7 space-y-3.5">
-                    <div className="relative mx-auto w-full max-w-[444px] p-3 sm:p-4 select-none touch-none">
-                      <div
-                        ref={stageContainerRef}
-                        className="relative w-full aspect-square rounded-2xl bg-neutral-100 border border-neutral-200"
-                      >
-                        {/* Clipped layer: stationary image + darkened cutout mask outside the rounded crop frame */}
-                        <div className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none">
-                          <canvas
-                            ref={stageCanvasRef}
-                            width={STAGE_CANVAS_RES}
-                            height={STAGE_CANVAS_RES}
-                            aria-label="Uploaded product image crop stage"
-                            className="w-full h-full block"
-                          />
-                          <div
-                            aria-hidden="true"
-                            style={{
-                              left: `${crop.x * 100}%`,
-                              top: `${crop.y * 100}%`,
-                              width: `${crop.size * 100}%`,
-                              height: `${crop.size * 100}%`,
-                              boxShadow: '0 0 0 9999px rgba(15, 23, 20, 0.54)',
-                            }}
-                            className="absolute rounded-[16px]"
-                          />
-                        </div>
-
-                        {/* Unclipped interactive layer: draggable rounded border, thirds grid, circular corner handles & pill side handles */}
+                  {/* Left: Full-Image Editing Area + Persistent Rounded Draggable Crop Frame */}
+                  <div className="lg:col-span-7 space-y-4">
+                    <div className="rounded-2xl border border-[#EAE6DC] bg-white p-4 sm:p-5">
+                      <div className="flex items-center justify-center">
                         <div
-                          role="region"
-                          aria-label="Draggable 1:1 crop selection frame"
-                          onPointerDown={(e) => handleCropPointerDown(e, 'move')}
-                          onPointerMove={handleCropPointerMove}
-                          onPointerUp={handleCropPointerUpOrCancel}
-                          onPointerCancel={handleCropPointerUpOrCancel}
+                          ref={stageContainerRef}
                           style={{
-                            left: `${crop.x * 100}%`,
-                            top: `${crop.y * 100}%`,
-                            width: `${crop.size * 100}%`,
-                            height: `${crop.size * 100}%`,
+                            width: `${stageSize.width}px`,
+                            maxWidth: '100%',
+                            aspectRatio: `${effDims.w} / ${effDims.h}`,
                           }}
-                          className={`absolute rounded-[16px] border-2 border-white shadow-[0_0_0_1px_rgba(29,63,30,0.22)] touch-none ${
-                            activeHandle === 'move' ? 'cursor-grabbing' : 'cursor-move'
-                          }`}
+                          className="relative select-none touch-none"
                         >
-                          {/* Subtle Rule-of-Thirds Alignment Grid */}
-                          {showGrid && (
+                          {/* Clipped full-bleed image stage + dimmed cutout mask outside the rounded crop frame */}
+                          <div
+                            className="absolute inset-0 overflow-hidden bg-neutral-100 pointer-events-none"
+                            style={{ borderRadius: `${cornerRadiusPx}px` }}
+                          >
+                            <canvas
+                              ref={stageCanvasRef}
+                              width={stageBackingSize.width}
+                              height={stageBackingSize.height}
+                              aria-label="Uploaded product image full editing stage"
+                              className="w-full h-full block"
+                            />
                             <div
                               aria-hidden="true"
-                              className="pointer-events-none absolute inset-0 rounded-[14px] overflow-hidden grid grid-cols-3 grid-rows-3"
+                              style={{
+                                ...cropBoxStyle,
+                                boxShadow: '0 0 0 9999px rgba(15, 23, 20, 0.45)',
+                              }}
+                              className="absolute"
+                            />
+                          </div>
+
+                          {/* Floating helper pill at top center of the editing workspace */}
+                          <div
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] font-semibold text-[#101410] shadow-sm whitespace-nowrap transition-opacity duration-150 ${
+                              activeHandle ? 'opacity-0' : 'opacity-100'
+                            }`}
+                          >
+                            <Move className="w-3 h-3 text-[#1D3F1E]" />
+                            <span>Drag to move crop area</span>
+                          </div>
+
+                          {/* Unclipped interactive rounded crop frame & circular/pill handles */}
+                          <div
+                            role="region"
+                            aria-label="Draggable 1:1 crop selection frame"
+                            onPointerDown={(e) => handleCropPointerDown(e, 'move')}
+                            onPointerMove={handleCropPointerMove}
+                            onPointerUp={handleCropPointerUpOrCancel}
+                            onPointerCancel={handleCropPointerUpOrCancel}
+                            style={cropBoxStyle}
+                            className={`absolute border-2 border-white touch-none z-20 ${
+                              activeHandle === 'move' ? 'cursor-grabbing' : 'cursor-move'
+                            }`}
+                          >
+                            {/* Subtle dashed rule-of-thirds grid clipped to the same rounded radius */}
+                            {showGrid && (
+                              <div
+                                aria-hidden="true"
+                                style={{ borderRadius: `${Math.max(0, cornerRadiusPx - 2)}px` }}
+                                className="pointer-events-none absolute inset-0 overflow-hidden grid grid-cols-3 grid-rows-3"
+                              >
+                                <div className="border-r border-b border-dashed border-white/60" />
+                                <div className="border-r border-b border-dashed border-white/60" />
+                                <div className="border-b border-dashed border-white/60" />
+                                <div className="border-r border-b border-dashed border-white/60" />
+                                <div className="border-r border-b border-dashed border-white/60" />
+                                <div className="border-b border-dashed border-white/60" />
+                                <div className="border-r border-dashed border-white/60" />
+                                <div className="border-r border-dashed border-white/60" />
+                                <div />
+                              </div>
+                            )}
+
+                            {/* 4 Circular White Corner Handles (always visible, never clipped) */}
+                            <button
+                              type="button"
+                              aria-label="Resize crop top-left corner"
+                              onPointerDown={(e) => handleCropPointerDown(e, 'nw')}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUpOrCancel}
+                              onPointerCancel={handleCropPointerUpOrCancel}
+                              className="absolute -top-4 -left-4 w-8 h-8 flex items-center justify-center cursor-nwse-resize touch-none z-20"
                             >
-                              <div className="border-r border-b border-white/50" />
-                              <div className="border-r border-b border-white/50" />
-                              <div className="border-b border-white/50" />
-                              <div className="border-r border-b border-white/50" />
-                              <div className="border-r border-b border-white/50" />
-                              <div className="border-b border-white/50" />
-                              <div className="border-r border-white/50" />
-                              <div className="border-r border-white/50" />
-                              <div />
-                            </div>
-                          )}
+                              <span className="w-5 h-5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.28)] pointer-events-none" />
+                            </button>
 
-                          {/* 4 Circular White Corner Handles (never clipped, generous touch area) */}
-                          <button
-                            type="button"
-                            aria-label="Resize crop top-left corner"
-                            onPointerDown={(e) => handleCropPointerDown(e, 'nw')}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUpOrCancel}
-                            onPointerCancel={handleCropPointerUpOrCancel}
-                            className="absolute -top-4 -left-4 w-8 h-8 flex items-center justify-center cursor-nwse-resize touch-none z-20"
-                          >
-                            <span className="w-4 h-4 rounded-full bg-white border-2 border-[#1D3F1E] shadow-md pointer-events-none" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label="Resize crop top-right corner"
+                              onPointerDown={(e) => handleCropPointerDown(e, 'ne')}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUpOrCancel}
+                              onPointerCancel={handleCropPointerUpOrCancel}
+                              className="absolute -top-4 -right-4 w-8 h-8 flex items-center justify-center cursor-nesw-resize touch-none z-20"
+                            >
+                              <span className="w-5 h-5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.28)] pointer-events-none" />
+                            </button>
 
-                          <button
-                            type="button"
-                            aria-label="Resize crop top-right corner"
-                            onPointerDown={(e) => handleCropPointerDown(e, 'ne')}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUpOrCancel}
-                            onPointerCancel={handleCropPointerUpOrCancel}
-                            className="absolute -top-4 -right-4 w-8 h-8 flex items-center justify-center cursor-nesw-resize touch-none z-20"
-                          >
-                            <span className="w-4 h-4 rounded-full bg-white border-2 border-[#1D3F1E] shadow-md pointer-events-none" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label="Resize crop bottom-left corner"
+                              onPointerDown={(e) => handleCropPointerDown(e, 'sw')}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUpOrCancel}
+                              onPointerCancel={handleCropPointerUpOrCancel}
+                              className="absolute -bottom-4 -left-4 w-8 h-8 flex items-center justify-center cursor-nesw-resize touch-none z-20"
+                            >
+                              <span className="w-5 h-5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.28)] pointer-events-none" />
+                            </button>
 
-                          <button
-                            type="button"
-                            aria-label="Resize crop bottom-left corner"
-                            onPointerDown={(e) => handleCropPointerDown(e, 'sw')}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUpOrCancel}
-                            onPointerCancel={handleCropPointerUpOrCancel}
-                            className="absolute -bottom-4 -left-4 w-8 h-8 flex items-center justify-center cursor-nesw-resize touch-none z-20"
-                          >
-                            <span className="w-4 h-4 rounded-full bg-white border-2 border-[#1D3F1E] shadow-md pointer-events-none" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label="Resize crop bottom-right corner"
+                              onPointerDown={(e) => handleCropPointerDown(e, 'se')}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUpOrCancel}
+                              onPointerCancel={handleCropPointerUpOrCancel}
+                              className="absolute -bottom-4 -right-4 w-8 h-8 flex items-center justify-center cursor-nwse-resize touch-none z-20"
+                            >
+                              <span className="w-5 h-5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.28)] pointer-events-none" />
+                            </button>
 
-                          <button
-                            type="button"
-                            aria-label="Resize crop bottom-right corner"
-                            onPointerDown={(e) => handleCropPointerDown(e, 'se')}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUpOrCancel}
-                            onPointerCancel={handleCropPointerUpOrCancel}
-                            className="absolute -bottom-4 -right-4 w-8 h-8 flex items-center justify-center cursor-nwse-resize touch-none z-20"
-                          >
-                            <span className="w-4 h-4 rounded-full bg-white border-2 border-[#1D3F1E] shadow-md pointer-events-none" />
-                          </button>
+                            {/* 4 Rounded Pill-Shaped Middle Edge Handles */}
+                            <button
+                              type="button"
+                              aria-label="Resize crop top edge"
+                              onPointerDown={(e) => handleCropPointerDown(e, 'n')}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUpOrCancel}
+                              onPointerCancel={handleCropPointerUpOrCancel}
+                              className="absolute -top-3.5 left-1/2 -translate-x-1/2 w-12 h-7 flex items-center justify-center cursor-ns-resize touch-none z-10"
+                            >
+                              <span className="w-8 h-2.5 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.26)] pointer-events-none" />
+                            </button>
 
-                          {/* 4 Rounded Pill-Shaped Middle Edge Handles */}
-                          <button
-                            type="button"
-                            aria-label="Resize crop top edge"
-                            onPointerDown={(e) => handleCropPointerDown(e, 'n')}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUpOrCancel}
-                            onPointerCancel={handleCropPointerUpOrCancel}
-                            className="absolute -top-3.5 left-1/2 -translate-x-1/2 w-11 h-7 flex items-center justify-center cursor-ns-resize touch-none z-10"
-                          >
-                            <span className="w-7 h-2 rounded-full bg-white border border-[#1D3F1E]/85 shadow-sm pointer-events-none" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label="Resize crop bottom edge"
+                              onPointerDown={(e) => handleCropPointerDown(e, 's')}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUpOrCancel}
+                              onPointerCancel={handleCropPointerUpOrCancel}
+                              className="absolute -bottom-3.5 left-1/2 -translate-x-1/2 w-12 h-7 flex items-center justify-center cursor-ns-resize touch-none z-10"
+                            >
+                              <span className="w-8 h-2.5 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.26)] pointer-events-none" />
+                            </button>
 
-                          <button
-                            type="button"
-                            aria-label="Resize crop bottom edge"
-                            onPointerDown={(e) => handleCropPointerDown(e, 's')}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUpOrCancel}
-                            onPointerCancel={handleCropPointerUpOrCancel}
-                            className="absolute -bottom-3.5 left-1/2 -translate-x-1/2 w-11 h-7 flex items-center justify-center cursor-ns-resize touch-none z-10"
-                          >
-                            <span className="w-7 h-2 rounded-full bg-white border border-[#1D3F1E]/85 shadow-sm pointer-events-none" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label="Resize crop left edge"
+                              onPointerDown={(e) => handleCropPointerDown(e, 'w')}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUpOrCancel}
+                              onPointerCancel={handleCropPointerUpOrCancel}
+                              className="absolute top-1/2 -left-3.5 -translate-y-1/2 w-7 h-12 flex items-center justify-center cursor-ew-resize touch-none z-10"
+                            >
+                              <span className="w-2.5 h-8 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.26)] pointer-events-none" />
+                            </button>
 
-                          <button
-                            type="button"
-                            aria-label="Resize crop left edge"
-                            onPointerDown={(e) => handleCropPointerDown(e, 'w')}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUpOrCancel}
-                            onPointerCancel={handleCropPointerUpOrCancel}
-                            className="absolute top-1/2 -left-3.5 -translate-y-1/2 w-7 h-11 flex items-center justify-center cursor-ew-resize touch-none z-10"
-                          >
-                            <span className="w-2 h-7 rounded-full bg-white border border-[#1D3F1E]/85 shadow-sm pointer-events-none" />
-                          </button>
-
-                          <button
-                            type="button"
-                            aria-label="Resize crop right edge"
-                            onPointerDown={(e) => handleCropPointerDown(e, 'e')}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUpOrCancel}
-                            onPointerCancel={handleCropPointerUpOrCancel}
-                            className="absolute top-1/2 -right-3.5 -translate-y-1/2 w-7 h-11 flex items-center justify-center cursor-ew-resize touch-none z-10"
-                          >
-                            <span className="w-2 h-7 rounded-full bg-white border border-[#1D3F1E]/85 shadow-sm pointer-events-none" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label="Resize crop right edge"
+                              onPointerDown={(e) => handleCropPointerDown(e, 'e')}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUpOrCancel}
+                              onPointerCancel={handleCropPointerUpOrCancel}
+                              className="absolute top-1/2 -right-3.5 -translate-y-1/2 w-7 h-12 flex items-center justify-center cursor-ew-resize touch-none z-10"
+                            >
+                              <span className="w-2.5 h-8 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.26)] pointer-events-none" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
 
-                    <p className="text-center text-[11px] text-neutral-500">
-                      Drag inside the rounded frame to move the crop box · Drag any corner or side
-                      handle to resize (1:1 locked).
-                    </p>
-
-                    {/* Controls Bar */}
+                    {/* Independent Controls Bar */}
                     <div className="space-y-4 rounded-2xl bg-[#FBF9F4] border border-[#EAE5D9] p-4">
-                      {/* Row 1: Fit / Fill, Rotate, Grid, Reset */}
-                      <div className="flex flex-wrap items-center justify-between gap-2.5">
-                        <div
-                          role="group"
-                          aria-label="Image framing mode"
-                          className="inline-flex items-center p-1 rounded-xl bg-white border border-[#EAE5D9]"
-                        >
+                      {/* Zoom Slider (independent of outer spacing & crop frame radius) */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs font-semibold text-[#1D3F1E]">
+                          <label htmlFor="image-editor-zoom">Zoom</label>
+                          <span className="tabular-nums text-[#3a6b35]">
+                            {Math.round(zoom * 100)}%
+                            {rotation !== 0 ? ` · ${rotation}°` : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => applyZoom(zoom - 0.1)}
+                            aria-label="Zoom out"
+                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-[#1D3F1E] cursor-pointer"
+                          >
+                            <ZoomOut className="w-4 h-4" />
+                          </button>
+                          <input
+                            id="image-editor-zoom"
+                            type="range"
+                            min={MIN_ZOOM}
+                            max={MAX_ZOOM}
+                            step={0.02}
+                            value={zoom}
+                            onChange={(e) => applyZoom(Number(e.target.value))}
+                            className="flex-1 accent-[#08482D] cursor-pointer"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => applyZoom(zoom + 0.1)}
+                            aria-label="Zoom in"
+                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-[#1D3F1E] cursor-pointer"
+                          >
+                            <ZoomIn className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Action Buttons: Fit, Fill, Rotate, Grid, Reset */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EAE6DC]">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleModeChange('fit')}
                             aria-pressed={fitMode === 'fit'}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                               fitMode === 'fit'
-                                ? 'bg-[#1D3F1E] text-white'
-                                : 'text-[#1D3F1E] hover:bg-[#ECF2E3]'
+                                ? 'bg-[#08482D] border-[#08482D] text-white'
+                                : 'bg-white border-[#EAE5D9] text-[#1D3F1E] hover:border-[#3a6b35]'
                             }`}
                           >
                             <Minimize2 className="w-3.5 h-3.5" />
@@ -873,10 +943,10 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                             type="button"
                             onClick={() => handleModeChange('fill')}
                             aria-pressed={fitMode === 'fill'}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                               fitMode === 'fill'
-                                ? 'bg-[#1D3F1E] text-white'
-                                : 'text-[#1D3F1E] hover:bg-[#ECF2E3]'
+                                ? 'bg-[#08482D] border-[#08482D] text-white'
+                                : 'bg-white border-[#EAE5D9] text-[#1D3F1E] hover:border-[#3a6b35]'
                             }`}
                           >
                             <Maximize2 className="w-3.5 h-3.5" />
@@ -890,7 +960,7 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                             onClick={() => handleRotate(-90)}
                             aria-label="Rotate left 90 degrees"
                             title="Rotate left 90°"
-                            className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] px-2.5 rounded-xl bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
+                            className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] px-2.5 rounded-full bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                           </button>
@@ -899,7 +969,7 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                             onClick={() => handleRotate(90)}
                             aria-label="Rotate right 90 degrees"
                             title="Rotate right 90°"
-                            className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] px-2.5 rounded-xl bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
+                            className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] px-2.5 rounded-full bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] cursor-pointer"
                           >
                             <RotateCw className="w-3.5 h-3.5" />
                           </button>
@@ -909,7 +979,7 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                             aria-pressed={showGrid}
                             aria-label="Toggle alignment grid"
                             title="Toggle alignment grid"
-                            className={`inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                            className={`inline-flex items-center gap-1 min-h-[36px] px-3 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
                               showGrid
                                 ? 'bg-[#ECF2E3] border-[#BFD3A7] text-[#1D3F1E]'
                                 : 'bg-white border-[#EAE5D9] text-neutral-600 hover:border-[#3a6b35]'
@@ -921,88 +991,75 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                           <button
                             type="button"
                             onClick={handleReset}
-                            className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-xl bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer"
+                            className="inline-flex items-center gap-1 min-h-[36px] px-3.5 rounded-full bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer"
                           >
                             Reset
                           </button>
                         </div>
                       </div>
 
-                      {/* Row 2: Independent Zoom Slider */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs font-semibold text-[#1D3F1E]">
-                          <label htmlFor="image-editor-zoom">Zoom image</label>
-                          <span className="tabular-nums text-[#3a6b35]">
-                            {Math.round(zoom * 100)}%
-                            {rotation !== 0 ? ` · ${rotation}°` : ''}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => applyZoom(zoom - 0.1)}
-                            aria-label="Zoom out"
-                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-[#1D3F1E] cursor-pointer"
-                          >
-                            <ZoomOut className="w-4 h-4" />
-                          </button>
-                          <input
-                            id="image-editor-zoom"
-                            type="range"
-                            min={MIN_ZOOM}
-                            max={MAX_ZOOM}
-                            step={0.02}
-                            value={zoom}
-                            onChange={(e) => applyZoom(Number(e.target.value))}
-                            className="flex-1 accent-[#1D3F1E] cursor-pointer"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => applyZoom(zoom + 0.1)}
-                            aria-label="Zoom in"
-                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl bg-white border border-[#EAE5D9] hover:border-[#3a6b35] text-[#1D3F1E] cursor-pointer"
-                          >
-                            <ZoomIn className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Row 3: Outer Spacing (Fit mode only) */}
-                      {fitMode === 'fit' && (
-                        <div className="space-y-1.5 pt-1 border-t border-[#EAE6DC]">
+                      {/* Independent Corner Radius & Outer Spacing Sliders */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#EAE6DC]">
+                        <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs font-semibold text-[#1D3F1E]">
-                            <label htmlFor="image-editor-padding">Outer spacing</label>
-                            <span className="tabular-nums text-neutral-600">{paddingPct}%</span>
+                            <label htmlFor="image-editor-radius">Corner radius</label>
+                            <span className="tabular-nums text-neutral-600">{cornerRadiusPx}px</span>
                           </div>
                           <input
-                            id="image-editor-padding"
+                            id="image-editor-radius"
+                            type="range"
+                            min={0}
+                            max={28}
+                            step={1}
+                            value={cornerRadiusPx}
+                            onChange={(e) => setCornerRadiusPx(Number(e.target.value))}
+                            className="w-full accent-[#08482D] cursor-pointer"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs font-semibold text-[#1D3F1E]">
+                            <label htmlFor="image-editor-spacing">Outer spacing</label>
+                            <span className="tabular-nums text-neutral-600">{outerSpacingPx}px</span>
+                          </div>
+                          <input
+                            id="image-editor-spacing"
                             type="range"
                             min={0}
                             max={20}
                             step={1}
-                            value={paddingPct}
-                            onChange={(e) => setPaddingPct(Number(e.target.value))}
+                            value={outerSpacingPx}
+                            onChange={(e) => setOuterSpacingPx(Number(e.target.value))}
                             className="w-full accent-[#3a6b35] cursor-pointer"
                           />
                         </div>
-                      )}
+                      </div>
                     </div>
                   </div>
 
                   {/* Right: Live Storefront Product Card Preview */}
                   <div className="lg:col-span-5 flex flex-col items-center lg:items-stretch space-y-3">
-                    <div className="w-full flex items-baseline justify-between">
-                      <h4 className="font-display text-sm font-bold text-[#1D3F1E]">
-                        Live storefront preview
-                      </h4>
+                    <div className="w-full flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Eye className="w-4 h-4 text-[#08482D]" aria-hidden="true" />
+                        <h4 className="font-display text-sm font-bold text-[#1D3F1E]">
+                          Live Storefront Preview
+                        </h4>
+                      </div>
                       <span className="text-[11px] font-medium text-neutral-500">
                         1:1 square · exact crop
                       </span>
                     </div>
 
-                    {/* Exact Replica of Barely Junk Customer-Facing ProductCard */}
-                    <div className="w-full max-w-[290px] mx-auto rounded-[22px] border border-[#D8E3CA] bg-white p-3.5 shadow-[0_14px_30px_-20px_rgba(8,72,45,0.22)]">
-                      <div className="relative w-full aspect-square rounded-[12px] bg-white overflow-hidden flex items-center justify-center mb-2.5">
+                    {/* Replica of Barely Junk Customer-Facing ProductCard */}
+                    <div
+                      style={{ padding: `${14 + outerSpacingPx}px` }}
+                      className="w-full max-w-[310px] mx-auto rounded-[22px] border border-[#D8E3CA] bg-white shadow-[0_14px_30px_-20px_rgba(8,72,45,0.2)] transition-[padding] duration-150"
+                    >
+                      <div
+                        style={{ borderRadius: `${cornerRadiusPx}px` }}
+                        className="relative w-full aspect-square bg-white overflow-hidden flex items-center justify-center mb-3"
+                      >
                         <canvas
                           ref={previewCanvasRef}
                           width={PREVIEW_CANVAS_RES}
@@ -1036,17 +1093,18 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                         </div>
                         <span className="h-8 px-3.5 rounded-full bg-[#08482D] text-white text-[12px] font-semibold inline-flex items-center gap-1.5">
                           <ShoppingCart className="w-3.5 h-3.5" />
-                          <span>Cart</span>
+                          <span>Add to Cart</span>
                         </span>
                       </div>
                     </div>
 
-                    <div className="w-full max-w-[290px] mx-auto rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] px-3.5 py-2.5 text-[11px] text-neutral-600 leading-relaxed space-y-1">
+                    <div className="w-full max-w-[310px] mx-auto rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] px-3.5 py-2.5 text-[11px] text-neutral-600 leading-relaxed space-y-1">
                       <p className="font-semibold text-[#1D3F1E]">Output specification</p>
                       <p>
                         Exports only the selected{' '}
-                        <strong className="font-semibold">900 × 900</strong> square crop with sharp
-                        corners and original colors — no rounded cutout or extra background added.
+                        <strong className="font-semibold">900 × 900</strong> square crop with
+                        original colors — outer spacing and corner radius never shrink or clip the
+                        saved source image.
                       </p>
                     </div>
                   </div>
