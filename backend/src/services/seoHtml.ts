@@ -264,6 +264,13 @@ export function renderSeoHeadTags(resolved: ResolvedServerSeo): string {
     `<meta property="og:description" content="${escapeHtml(descriptor.description)}" />`,
     `<meta property="og:url" content="${escapeHtml(descriptor.canonicalUrl)}" />`,
     `<meta property="og:image" content="${escapeHtml(descriptor.ogImageUrl)}" />`,
+    ...(descriptor.ogImageUrl.endsWith('/assets/products/og-share-card.jpg')
+      ? [
+          `<meta property="og:image:type" content="image/jpeg" />`,
+          `<meta property="og:image:width" content="1200" />`,
+          `<meta property="og:image:height" content="630" />`,
+        ]
+      : []),
     `<meta property="og:image:alt" content="${escapeHtml(descriptor.title)}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtml(descriptor.title)}" />`,

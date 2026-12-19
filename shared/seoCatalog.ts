@@ -1,6 +1,6 @@
 import type { Product, ProductCategory } from './types.ts';
 
-export const DEFAULT_PUBLIC_OG_IMAGE_PATH = '/assets/products/hero-banner.webp';
+export const DEFAULT_PUBLIC_OG_IMAGE_PATH = '/assets/products/og-share-card.jpg';
 export const DEFAULT_PUBLIC_LOGO_PATH = '/assets/products/barely-junk-logo.webp';
 
 export const PUBLIC_PRODUCT_OG_IMAGE_BY_KEY: Record<string, string> = {

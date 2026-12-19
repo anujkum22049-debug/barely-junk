@@ -35,7 +35,6 @@ export function buildPageSeoDescriptor(params: {
 }): PageSeoDescriptor {
   return buildCorePageSeoDescriptor({
     ...params,
-    defaultOgImageAsset: BRAND_IMAGES.heroBanner,
     logoAsset: BRAND_IMAGES.logo,
     strictProductMatch: false,
   });
