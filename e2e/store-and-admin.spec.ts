@@ -687,7 +687,7 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await mrpInputs.nth(0).fill('75');
     await priceInputs.nth(1).fill('99');
     await mrpInputs.nth(1).fill('120');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Create Product', exact: true }).click();
 
     await expect.poll(() => createdPayload).not.toBeNull();
     expect(createdPayload?.nutrition).toEqual([
@@ -721,11 +721,14 @@ test.describe('Barely Junk Storefront & Admin E2E (Mocked APIs)', () => {
     await expect(page.getByRole('heading', { name: 'Operations Console' })).toBeVisible();
     await page.locator('aside').getByRole('button', { name: /Products/i }).click();
 
-    // 1. Add New Product stays clearly distinct from Edit Product
+    // 1. Add New Product opens in a large centered modal with Create Product action
     await page.getByRole('button', { name: 'Add Product' }).click();
-    await expect(page.getByRole('heading', { name: 'Add New Product' })).toBeVisible();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Close Form' }).click();
+    const addDialog = page.getByRole('dialog');
+    await expect(addDialog).toBeVisible();
+    await expect(addDialog.getByRole('heading', { name: 'Add New Product' })).toBeVisible();
+    await expect(addDialog.getByRole('button', { name: 'Create Product' })).toBeVisible();
+    await addDialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(addDialog).toHaveCount(0);
 
     // 2. Scroll near bottom product card and click Edit
     const lastCard = page.locator('article').filter({ hasText: 'Snack Item 16' });

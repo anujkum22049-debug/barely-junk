@@ -71,68 +71,59 @@ function formatReadableBytes(bytes: number): string {
 
 export { formatReadableBytes };
 
-export async function compressImageFileForUpload(
-  file: File,
+export async function compressCanvasForUpload(
+  sourceCanvas: HTMLCanvasElement,
+  originalBytes: number,
   options?: {
     maxDimension?: number;
     targetBytes?: number;
   }
 ): Promise<CompressedImageResult> {
-  if (!file) {
-    throw new Error('No image file selected.');
-  }
-  if (file.size === 0) {
-    throw new Error('Selected image file is empty.');
-  }
-  if (file.size > MAX_SOURCE_FILE_BYTES) {
-    throw new Error('Image file is larger than 20 MB. Please choose a smaller image.');
+  const srcWidth = sourceCanvas.width;
+  const srcHeight = sourceCanvas.height;
+  if (!srcWidth || !srcHeight) {
+    throw new Error('Could not determine canvas dimensions.');
   }
 
   const maxDimLimit = options?.maxDimension ?? DEFAULT_MAX_DIMENSION;
   const targetBytes = options?.targetBytes ?? TARGET_MAX_COMPRESSED_BYTES;
-
-  const dataUrl = await readFileAsDataUrl(file);
-  const img = await loadHtmlImage(dataUrl);
-
-  const srcWidth = img.naturalWidth || img.width;
-  const srcHeight = img.naturalHeight || img.height;
-  if (!srcWidth || !srcHeight) {
-    throw new Error('Could not determine image dimensions.');
-  }
-
   const scale = Math.min(1, maxDimLimit / Math.max(srcWidth, srcHeight));
+
   let bestBlob: Blob | null = null;
   let bestMime: 'image/webp' | 'image/jpeg' = 'image/webp';
   let bestWidth = Math.max(1, Math.round(srcWidth * scale));
   let bestHeight = Math.max(1, Math.round(srcHeight * scale));
 
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
+  const workCanvas = document.createElement('canvas');
+  const ctx = workCanvas.getContext('2d');
   if (!ctx) {
     throw new Error('Browser image compression context is unavailable.');
   }
 
-  // Try progressive quality and dimension steps until under target size
-  const dimensionFactors = [1, 0.8, 0.65, 0.5];
-  const qualities = [0.82, 0.72, 0.62, 0.52, 0.44];
+  const dimensionFactors = [1, 0.85, 0.72, 0.6];
+  const qualities = [0.88, 0.8, 0.72, 0.64, 0.54, 0.44];
 
   for (const dimFactor of dimensionFactors) {
     const currentScale = scale * dimFactor;
     const width = Math.max(1, Math.round(srcWidth * currentScale));
     const height = Math.max(1, Math.round(srcHeight * currentScale));
 
-    canvas.width = width;
-    canvas.height = height;
+    workCanvas.width = width;
+    workCanvas.height = height;
     ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(sourceCanvas, 0, 0, width, height);
 
     for (const quality of qualities) {
-      let blob = await canvasToBlob(canvas, 'image/webp', quality);
+      let blob = await canvasToBlob(workCanvas, 'image/webp', quality);
       let mime: 'image/webp' | 'image/jpeg' = 'image/webp';
 
       // Safari / older browsers may fall back to PNG if WebP is unsupported; check type
       if (!blob || blob.type !== 'image/webp') {
-        blob = await canvasToBlob(canvas, 'image/jpeg', quality);
+        blob = await canvasToBlob(workCanvas, 'image/jpeg', quality);
         mime = 'image/jpeg';
       }
 
@@ -150,7 +141,7 @@ export async function compressImageFileForUpload(
         return {
           mimeType: mime,
           dataBase64,
-          originalBytes: file.size,
+          originalBytes,
           compressedBytes: blob.size,
           width,
           height,
@@ -161,7 +152,7 @@ export async function compressImageFileForUpload(
 
   if (!bestBlob || bestBlob.size > HARD_MAX_COMPRESSED_BYTES) {
     throw new Error(
-      'Compressed image is still too large. Please upload a smaller image or crop it first.'
+      'Compressed image is still too large. Please try zooming out or choosing a smaller image.'
     );
   }
 
@@ -169,9 +160,68 @@ export async function compressImageFileForUpload(
   return {
     mimeType: bestMime,
     dataBase64,
-    originalBytes: file.size,
+    originalBytes,
     compressedBytes: bestBlob.size,
     width: bestWidth,
     height: bestHeight,
   };
+}
+
+export { readFileAsDataUrl };
+
+export async function loadImageSourceForEditor(src: string): Promise<HTMLImageElement> {
+  if (src.startsWith('data:') || src.startsWith('blob:')) {
+    return loadHtmlImage(src);
+  }
+
+  // Same-origin or CORS-enabled URL: try loading with anonymous crossOrigin so canvas export works cleanly
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () =>
+      reject(
+        new Error(
+          'This existing image cannot be re-edited directly due to browser security rules. Please upload the image file to adjust it.'
+        )
+      );
+    img.src = src;
+  });
+}
+
+export async function compressImageFileForUpload(
+  file: File,
+  options?: {
+    maxDimension?: number;
+    targetBytes?: number;
+  }
+): Promise<CompressedImageResult> {
+  if (!file) {
+    throw new Error('No image file selected.');
+  }
+  if (file.size === 0) {
+    throw new Error('Selected image file is empty.');
+  }
+  if (file.size > MAX_SOURCE_FILE_BYTES) {
+    throw new Error('Image file is larger than 20 MB. Please choose a smaller image.');
+  }
+
+  const dataUrl = await readFileAsDataUrl(file);
+  const img = await loadHtmlImage(dataUrl);
+  const srcWidth = img.naturalWidth || img.width;
+  const srcHeight = img.naturalHeight || img.height;
+  if (!srcWidth || !srcHeight) {
+    throw new Error('Could not determine image dimensions.');
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = srcWidth;
+  canvas.height = srcHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Browser image compression context is unavailable.');
+  }
+  ctx.drawImage(img, 0, 0, srcWidth, srcHeight);
+
+  return compressCanvasForUpload(canvas, file.size, options);
 }

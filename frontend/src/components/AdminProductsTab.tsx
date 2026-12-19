@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeft,
   Check,
+  Crop,
   Edit3,
   ImagePlus,
   Loader2,
@@ -37,12 +38,14 @@ import {
   resolveCatalogImage,
 } from '../utils/catalog';
 import {
-  compressImageFileForUpload,
+  type CompressedImageResult,
   formatReadableBytes,
+  readFileAsDataUrl,
 } from '../utils/imageUpload';
 import { comparePackSizes, normalizePackSizeLabel } from '../../../shared/packSize.ts';
 import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
 import { ProductImage } from './ProductImage';
+import { ProductImageEditorModal } from './ProductImageEditorModal';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 
 interface AdminProductsTabProps {
@@ -334,12 +337,25 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     [showToast]
   );
 
-  // Image upload state (Max 3 images per product)
+  // Image upload & editor queue state (Max 3 images per product)
   const primaryFileInputRef = useRef<HTMLInputElement | null>(null);
   const galleryFileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadingPrimary, setUploadingPrimary] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
   const [uploadStatsLabel, setUploadStatsLabel] = useState<string>('');
+  const [imageEditorQueue, setImageEditorQueue] = useState<
+    Array<{
+      sourceUrl: string;
+      originalBytes: number;
+      slot: 'primary' | 'gallery-new' | 'gallery-edit';
+      galleryIndex?: number;
+      label: string;
+    }>
+  >([]);
+  const [imageEditorTotalInBatch, setImageEditorTotalInBatch] = useState(0);
+  const [imageEditorCompletedInBatch, setImageEditorCompletedInBatch] = useState(0);
+  const activeEditorItem = imageEditorQueue[0] ?? null;
+  const isImageEditorOpen = activeEditorItem !== null;
 
   // Quick product row actions
   const [busyProductId, setBusyProductId] = useState<string | null>(null);
@@ -409,44 +425,58 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   // Image Upload + Compression Handlers (Max 3 Images Per Product)
   // -------------------------------------------------------------------------
 
+  const enqueueImageFilesForEditor = async (
+    files: File[],
+    mode: 'primary' | 'gallery'
+  ) => {
+    const validFiles: File[] = [];
+    for (const file of files) {
+      if (file.size === 0) {
+        showToast('Selected image file is empty.');
+        continue;
+      }
+      if (file.size > 20 * 1024 * 1024) {
+        showToast(`"${file.name}" exceeds 20 MB. Please choose a smaller image.`);
+        continue;
+      }
+      validFiles.push(file);
+    }
+    if (validFiles.length === 0) return;
+
+    try {
+      const items: Array<{
+        sourceUrl: string;
+        originalBytes: number;
+        slot: 'primary' | 'gallery-new' | 'gallery-edit';
+        label: string;
+      }> = [];
+      for (let idx = 0; idx < validFiles.length; idx += 1) {
+        const file = validFiles[idx];
+        const dataUrl = await readFileAsDataUrl(file);
+        const slotNumber =
+          mode === 'primary'
+            ? 1
+            : totalUploadedImagesCount + idx + 1;
+        items.push({
+          sourceUrl: dataUrl,
+          originalBytes: file.size,
+          slot: mode === 'primary' ? 'primary' : 'gallery-new',
+          label: mode === 'primary' ? 'Main Product Image' : `Product Image ${Math.min(slotNumber, MAX_PRODUCT_IMAGES)}`,
+        });
+      }
+      setImageEditorTotalInBatch(items.length);
+      setImageEditorCompletedInBatch(0);
+      setImageEditorQueue(items);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to read selected image file.');
+    }
+  };
+
   const handleUploadPrimaryImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-
-    setUploadingPrimary(true);
-    setUploadStatsLabel('');
-    try {
-      const compressed = await compressImageFileForUpload(file, {
-        maxDimension: 900,
-        targetBytes: 140 * 1024,
-      });
-      const uploaded = await uploadAdminMedia({
-        mimeType: compressed.mimeType,
-        dataBase64: compressed.dataBase64,
-      });
-      setFormState((prev) => ({
-        ...prev,
-        image: uploaded.url,
-        gallery: prev.gallery
-          .filter((g) => g !== uploaded.url)
-          .slice(0, MAX_PRODUCT_IMAGES - 1),
-      }));
-      setUploadStatsLabel(
-        `Compressed ${formatReadableBytes(compressed.originalBytes)} → ${formatReadableBytes(
-          uploaded.sizeBytes
-        )}`
-      );
-      showToast(
-        `Main image uploaded (${formatReadableBytes(compressed.originalBytes)} → ${formatReadableBytes(
-          uploaded.sizeBytes
-        )})`
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to upload image.');
-    } finally {
-      setUploadingPrimary(false);
-    }
+    await enqueueImageFilesForEditor([file], 'primary');
   };
 
   const handleUploadGalleryImages = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -464,63 +494,143 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       return;
     }
 
-    const filesToUpload = files.slice(0, remainingSlots);
-    const truncatedByLimit = files.length > remainingSlots;
+    const filesToEdit = files.slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+      showToast(
+        `You can add ${remainingSlots} more image(s). Opening the first ${remainingSlots} in the editor.`
+      );
+    }
+    await enqueueImageFilesForEditor(filesToEdit, 'gallery');
+  };
 
-    setUploadingGallery(true);
-    try {
-      const uploadedUrls: string[] = [];
-      for (const file of filesToUpload) {
-        const compressed = await compressImageFileForUpload(file, {
-          maxDimension: 900,
-          targetBytes: 130 * 1024,
-        });
+  const handleOpenEditorForExistingMain = () => {
+    const raw = formState.image.trim();
+    if (!raw) return;
+    setImageEditorTotalInBatch(1);
+    setImageEditorCompletedInBatch(0);
+    setImageEditorQueue([
+      {
+        sourceUrl: resolveCatalogImage(raw, editingProduct?.id),
+        originalBytes: 0,
+        slot: 'primary',
+        label: 'Main Product Image',
+      },
+    ]);
+  };
+
+  const handleOpenEditorForExistingGallery = (index: number) => {
+    const raw = formState.gallery[index];
+    if (!raw) return;
+    setImageEditorTotalInBatch(1);
+    setImageEditorCompletedInBatch(0);
+    setImageEditorQueue([
+      {
+        sourceUrl: resolveCatalogImage(raw, editingProduct?.id),
+        originalBytes: 0,
+        slot: 'gallery-edit',
+        galleryIndex: index,
+        label: `Product Image ${index + 2}`,
+      },
+    ]);
+  };
+
+  const handleCancelActiveImageEdit = useCallback(() => {
+    setImageEditorQueue((prev) => {
+      const next = prev.slice(1);
+      if (next.length === 0) {
+        setImageEditorTotalInBatch(0);
+        setImageEditorCompletedInBatch(0);
+      } else {
+        setImageEditorCompletedInBatch((c) => c + 1);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleApplyEditedImage = useCallback(
+    async (compressed: CompressedImageResult) => {
+      const current = imageEditorQueue[0];
+      if (!current) return;
+
+      const isPrimary = current.slot === 'primary';
+      if (isPrimary) setUploadingPrimary(true);
+      else setUploadingGallery(true);
+
+      try {
         const uploaded = await uploadAdminMedia({
           mimeType: compressed.mimeType,
           dataBase64: compressed.dataBase64,
         });
-        uploadedUrls.push(uploaded.url);
-      }
 
-      setFormState((prev) => {
-        const prevMain = prev.image.trim();
-        const combined = [...uploadedUrls];
-        if (!prevMain && combined.length > 0) {
-          const nextMain = combined[0];
-          const nextGallery = Array.from(
-            new Set([...prev.gallery, ...combined.slice(1)])
-          )
-            .filter((g) => g && g !== nextMain)
-            .slice(0, MAX_PRODUCT_IMAGES - 1);
+        setFormState((prev) => {
+          if (current.slot === 'primary') {
+            return {
+              ...prev,
+              image: uploaded.url,
+              gallery: prev.gallery
+                .filter((g) => g !== uploaded.url)
+                .slice(0, MAX_PRODUCT_IMAGES - 1),
+            };
+          }
+
+          if (current.slot === 'gallery-edit' && typeof current.galleryIndex === 'number') {
+            const nextGallery = [...prev.gallery];
+            nextGallery[current.galleryIndex] = uploaded.url;
+            return {
+              ...prev,
+              gallery: nextGallery
+                .filter((g, idx, arr) => g && g !== prev.image.trim() && arr.indexOf(g) === idx)
+                .slice(0, MAX_PRODUCT_IMAGES - 1),
+            };
+          }
+
+          // gallery-new
+          const prevMain = prev.image.trim();
+          if (!prevMain) {
+            return {
+              ...prev,
+              image: uploaded.url,
+              gallery: prev.gallery
+                .filter((g) => g && g !== uploaded.url)
+                .slice(0, MAX_PRODUCT_IMAGES - 1),
+            };
+          }
           return {
             ...prev,
-            image: nextMain,
-            gallery: nextGallery,
+            gallery: Array.from(new Set([...prev.gallery, uploaded.url]))
+              .filter((g) => g && g !== prevMain)
+              .slice(0, MAX_PRODUCT_IMAGES - 1),
           };
-        }
+        });
 
-        const nextGallery = Array.from(new Set([...prev.gallery, ...combined]))
-          .filter((g) => g && g !== prevMain)
-          .slice(0, MAX_PRODUCT_IMAGES - 1);
-        return {
-          ...prev,
-          gallery: nextGallery,
-        };
-      });
-
-      if (truncatedByLimit) {
-        showToast(
-          `Added ${uploadedUrls.length} image(s). Maximum ${MAX_PRODUCT_IMAGES} images allowed per product.`
+        setUploadStatsLabel(
+          `Square 900×900 · ${formatReadableBytes(uploaded.sizeBytes)}${
+            compressed.originalBytes > 0 && compressed.originalBytes !== 900 * 900
+              ? ` (from ${formatReadableBytes(compressed.originalBytes)})`
+              : ''
+          }`
         );
-      } else {
-        showToast(`Added ${uploadedUrls.length} compressed product photo(s).`);
+        showToast(
+          `${current.label} saved (${formatReadableBytes(uploaded.sizeBytes)})`
+        );
+
+        setImageEditorQueue((prev) => {
+          const next = prev.slice(1);
+          if (next.length === 0) {
+            setImageEditorTotalInBatch(0);
+            setImageEditorCompletedInBatch(0);
+          } else {
+            setImageEditorCompletedInBatch((c) => c + 1);
+          }
+          return next;
+        });
+      } finally {
+        if (isPrimary) setUploadingPrimary(false);
+        else setUploadingGallery(false);
       }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to upload images.');
-    } finally {
-      setUploadingGallery(false);
-    }
-  };
+    },
+    [imageEditorQueue, showToast]
+  );
 
   const handleRemoveMainImage = () => {
     setFormState((prev) => {
@@ -623,17 +733,22 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   // -------------------------------------------------------------------------
 
   const isEditModalOpen = formMode === 'edit' && editingProduct !== null;
+  const isProductModalOpen = formMode === 'create' || isEditModalOpen;
 
-  const isEditFormDirty = useMemo(() => {
-    if (!isEditModalOpen) return false;
+  const isFormDirty = useMemo(() => {
+    if (!isProductModalOpen) return false;
     return serializeProductFormSnapshot(formState) !== initialEditSnapshotRef.current;
-  }, [formState, isEditModalOpen]);
+  }, [formState, isProductModalOpen]);
 
-  const openCreateForm = () => {
+  const openCreateForm = (triggerEl?: HTMLButtonElement | null) => {
+    if (triggerEl) {
+      lastEditTriggerRef.current = triggerEl;
+    }
     const initial = createNewProductForm(categories);
     const matchingCat = categories.find(
       (c) => c.name.trim().toLowerCase() === initial.category.trim().toLowerCase()
     );
+    initialEditSnapshotRef.current = serializeProductFormSnapshot(initial);
     setFormMode('create');
     setEditingProduct(null);
     setFormError('');
@@ -641,6 +756,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setFormState(initial);
     setUploadStatsLabel('');
     setNewPackSizeInput('');
+    setImageEditorQueue([]);
+    setImageEditorTotalInBatch(0);
+    setImageEditorCompletedInBatch(0);
     setCustomSubcategoryMode((matchingCat?.subcategories.length ?? 0) === 0);
   };
 
@@ -660,39 +778,43 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setFormState(initial);
     setUploadStatsLabel('');
     setNewPackSizeInput('');
+    setImageEditorQueue([]);
+    setImageEditorTotalInBatch(0);
+    setImageEditorCompletedInBatch(0);
     setCustomSubcategoryMode((matchingCat?.subcategories.length ?? 0) === 0);
   };
 
   const closeProductForm = useCallback(() => {
-    const wasEdit = formMode === 'edit';
     setFormMode('closed');
     setEditingProduct(null);
     setFormError('');
     setShowDiscardPrompt(false);
-    if (wasEdit) {
-      const trigger = lastEditTriggerRef.current;
-      lastEditTriggerRef.current = null;
-      if (trigger && trigger.isConnected) {
-        requestAnimationFrame(() => {
-          trigger.focus({ preventScroll: true });
-        });
-      }
+    setImageEditorQueue([]);
+    setImageEditorTotalInBatch(0);
+    setImageEditorCompletedInBatch(0);
+    const trigger = lastEditTriggerRef.current;
+    lastEditTriggerRef.current = null;
+    if (trigger && trigger.isConnected) {
+      requestAnimationFrame(() => {
+        trigger.focus({ preventScroll: true });
+      });
     }
-  }, [formMode]);
+  }, []);
 
   const handleBackdropDismiss = useCallback(() => {
-    if (savingForm) return;
-    if (isEditFormDirty) {
+    if (savingForm || isImageEditorOpen) return;
+    if (isFormDirty) {
       setShowDiscardPrompt(true);
       return;
     }
     closeProductForm();
-  }, [closeProductForm, isEditFormDirty, savingForm]);
+  }, [closeProductForm, isFormDirty, isImageEditorOpen, savingForm]);
 
-  // Body scroll lock, initial focus, Escape dismissal, and Tab focus trap for Edit Modal
+  // Body scroll lock (preserving exact background scroll position), initial focus, Escape dismissal, and Tab focus trap for Add/Edit Product Modal
   useEffect(() => {
-    if (!isEditModalOpen) return;
+    if (!isProductModalOpen) return;
 
+    const savedScrollY = window.scrollY;
     const prevOverflow = document.body.style.overflow;
     const prevPaddingRight = document.body.style.paddingRight;
     const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
@@ -714,10 +836,15 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     });
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isImageEditorOpen) return;
       if (e.key === 'Escape') {
         if (savingForm) return;
         e.preventDefault();
-        closeProductForm();
+        if (isFormDirty) {
+          setShowDiscardPrompt(true);
+        } else {
+          closeProductForm();
+        }
         return;
       }
 
@@ -753,8 +880,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = prevOverflow;
       document.body.style.paddingRight = prevPaddingRight;
+      window.scrollTo({ top: savedScrollY, behavior: 'auto' });
     };
-  }, [closeProductForm, isEditModalOpen, savingForm]);
+  }, [closeProductForm, isFormDirty, isImageEditorOpen, isProductModalOpen, savingForm]);
 
   const handleSaveProductForm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1187,14 +1315,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => {
-                      if (formMode === 'create') closeProductForm();
-                      else openCreateForm();
-                    }}
+                    onClick={(e) => openCreateForm(e.currentTarget)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>{formMode === 'create' ? 'Close Form' : 'Add Product'}</span>
+                    <span>Add Product</span>
                   </button>
                 </div>
               </div>
@@ -1602,17 +1727,17 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               className="hidden"
             />
 
-            {/* Section 1: Product Media */}
-            <section className="space-y-3 pb-4 border-b border-[#EAE6DC]">
+            {/* Section 1: Product Media (1:1 Storefront Cards + Built-In Image Editor) */}
+            <section className="space-y-3.5 pb-4 border-b border-[#EAE6DC]">
               <div className="flex flex-wrap items-center gap-4">
-                {/* Main Product Image Square */}
-                <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-[#FBF9F4] border border-[#EAE5D9] p-2 shrink-0 flex flex-col items-center justify-center text-center overflow-hidden">
+                {/* Main Product Image Square matching Storefront ProductCard stage */}
+                <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-[#ECF2E3] border border-[#D8E3CA] p-2 shrink-0 flex flex-col items-center justify-center text-center overflow-hidden">
                   {formState.image.trim() ? (
                     <>
                       <ProductImage
                         src={resolveCatalogImage(formState.image, editingProduct?.id)}
                         alt={formState.name || 'Main product image'}
-                        className="w-full h-full object-contain mix-blend-multiply"
+                        className="w-full h-full object-contain object-center mix-blend-multiply"
                       />
                       <button
                         type="button"
@@ -1622,12 +1747,21 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenEditorForExistingMain}
+                        className="absolute bottom-1.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/95 hover:bg-white border border-[#D8E3CA] text-[10px] font-semibold text-[#1D3F1E] shadow-xs whitespace-nowrap cursor-pointer"
+                        aria-label="Edit main product image"
+                      >
+                        <Crop className="w-3 h-3 text-[#3a6b35]" />
+                        <span>Edit</span>
+                      </button>
                     </>
                   ) : (
                     <div className="space-y-1 px-1">
-                      <ImagePlus className="w-5 h-5 text-neutral-400 mx-auto" />
-                      <p className="text-[11px] font-medium text-neutral-500 leading-tight">
-                        Main product image
+                      <ImagePlus className="w-5 h-5 text-[#3a6b35]/60 mx-auto" />
+                      <p className="text-[11px] font-medium text-neutral-600 leading-tight">
+                        Main image
                       </p>
                     </div>
                   )}
@@ -1648,7 +1782,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         <Upload className="w-3.5 h-3.5" />
                       )}
                       <span>
-                        {uploadingPrimary ? 'Compressing...' : 'Upload image / file'}
+                        {uploadingPrimary
+                          ? 'Saving...'
+                          : formState.image.trim()
+                            ? 'Replace & edit image'
+                            : 'Upload & edit image'}
                       </span>
                     </button>
 
@@ -1657,9 +1795,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     </span>
                   </div>
 
-                  <p className="text-[11px] text-neutral-500">
-                    PNG, JPG, WebP, GIF, AVIF supported — compressed automatically (max{' '}
-                    {MAX_PRODUCT_IMAGES} images per product).
+                  <p className="text-[11px] text-neutral-500 max-w-md">
+                    Opens the 1:1 image editor automatically to crop, zoom, rotate, and preview on
+                    the storefront card. Max {MAX_PRODUCT_IMAGES} images per product.
                   </p>
 
                   {uploadStatsLabel && (
@@ -1689,7 +1827,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     {totalUploadedImagesCount >= MAX_PRODUCT_IMAGES
                       ? `Max ${MAX_PRODUCT_IMAGES} images added`
                       : uploadingGallery
-                        ? 'Uploading...'
+                        ? 'Saving...'
                         : 'Add more image'}
                   </span>
                 </button>
@@ -1697,22 +1835,33 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 {formState.gallery.map((gImg, idx) => (
                   <div
                     key={`${gImg}-${idx}`}
-                    className="relative flex items-center gap-2 pr-2 pl-1.5 py-1 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]"
+                    className="relative flex items-center gap-2 pr-2 pl-1.5 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]"
                   >
-                    <div className="w-10 h-10 rounded-lg bg-white border border-[#EAE5D9] p-1 shrink-0">
+                    <div className="w-11 h-11 rounded-lg bg-[#ECF2E3] border border-[#D8E3CA] p-1 shrink-0">
                       <ProductImage
                         src={resolveCatalogImage(gImg, editingProduct?.id)}
                         alt={`Product photo ${idx + 2}`}
-                        className="w-full h-full object-contain mix-blend-multiply"
+                        className="w-full h-full object-contain object-center mix-blend-multiply"
                       />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handlePromoteGalleryImageToMain(idx)}
-                      className="text-[11px] font-semibold text-[#3a6b35] hover:underline whitespace-nowrap cursor-pointer"
-                    >
-                      Set main
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditorForExistingGallery(idx)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D3F1E] hover:text-[#3a6b35] whitespace-nowrap cursor-pointer"
+                        aria-label={`Edit product photo ${idx + 2}`}
+                      >
+                        <Crop className="w-3 h-3 text-[#3a6b35]" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePromoteGalleryImageToMain(idx)}
+                        className="text-[11px] font-semibold text-[#3a6b35] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Set main
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => handleRemoveGalleryImage(idx)}
@@ -2056,11 +2205,18 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           </>
         );
 
-        const editModalNode =
+        const previewDefaultRow =
+          formState.packRows.find(
+            (r) =>
+              normalizePackSizeLabel(r.packSize).toLowerCase() ===
+              normalizePackSizeLabel(formState.defaultSize).toLowerCase()
+          ) ?? formState.packRows[0];
+
+        const productModalNode =
           typeof document !== 'undefined'
             ? createPortal(
                 <AnimatePresence>
-                  {isEditModalOpen && editingProduct && (
+                  {isProductModalOpen && (
                     <div
                       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
                       role="presentation"
@@ -2076,12 +2232,12 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         className="fixed inset-0 bg-black/50 backdrop-blur-[4px]"
                       />
 
-                      {/* Centered Edit Product Modal */}
+                      {/* Centered Add / Edit Product Modal */}
                       <motion.div
                         ref={editModalRef}
                         role="dialog"
                         aria-modal="true"
-                        aria-labelledby="edit-product-modal-title"
+                        aria-labelledby="product-modal-title"
                         tabIndex={-1}
                         initial={
                           prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }
@@ -2099,7 +2255,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         className="relative z-10 w-full max-w-3xl max-h-[90dvh] bg-white rounded-2xl border border-[#D8E3CA] shadow-2xl flex flex-col overflow-hidden focus:outline-none"
                       >
                         <form
-                          id="edit-product-modal-form"
+                          id={
+                            formMode === 'create'
+                              ? 'create-product-modal-form'
+                              : 'edit-product-modal-form'
+                          }
                           noValidate
                           onSubmit={(e) => void handleSaveProductForm(e)}
                           className="flex flex-col flex-1 min-h-0"
@@ -2108,24 +2268,32 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                           <header className="shrink-0 flex items-start justify-between gap-4 px-5 sm:px-6 py-4 border-b border-[#EAE6DC] bg-white">
                             <div className="min-w-0 space-y-0.5">
                               <h3
-                                id="edit-product-modal-title"
+                                id="product-modal-title"
                                 className="font-display text-lg sm:text-xl font-bold text-[#1D3F1E] leading-snug break-words"
                               >
-                                Edit Product – {editingProduct.name}
+                                {formMode === 'create'
+                                  ? 'Add New Product'
+                                  : `Edit Product – ${editingProduct?.name ?? ''}`}
                               </h3>
                               <p className="text-xs text-neutral-500">
-                                {editingProduct.category}
-                                {editingProduct.subcategory
-                                  ? ` · ${editingProduct.subcategory}`
-                                  : ''}{' '}
-                                · Update product details, nutrition, and pack pricing
+                                {formMode === 'create'
+                                  ? 'Create a new catalog item, frame square product images, and set pack pricing.'
+                                  : `${editingProduct?.category ?? ''}${
+                                      editingProduct?.subcategory
+                                        ? ` · ${editingProduct.subcategory}`
+                                        : ''
+                                    } · Update product details, nutrition, and pack pricing`}
                               </p>
                             </div>
 
                             <button
                               type="button"
-                              onClick={closeProductForm}
-                              aria-label="Close edit product modal"
+                              onClick={handleBackdropDismiss}
+                              aria-label={
+                                formMode === 'create'
+                                  ? 'Close add product modal'
+                                  : 'Close edit product modal'
+                              }
                               className="inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] px-3 py-2 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3a6b35]/40"
                             >
                               <span className="hidden sm:inline">Close</span>
@@ -2138,7 +2306,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                             {renderProductFormFields()}
                           </div>
 
-                          {/* Fixed Modal Footer */}
+                          {/* Sticky Modal Footer */}
                           <footer className="shrink-0 border-t border-[#EAE6DC] bg-[#FBF9F4] px-5 sm:px-6 py-3.5 space-y-2.5">
                             {formError && (
                               <p
@@ -2177,7 +2345,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                               <button
                                 type="button"
                                 disabled={savingForm}
-                                onClick={closeProductForm}
+                                onClick={handleBackdropDismiss}
                                 className="min-h-[40px] px-4 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:border-neutral-400 text-xs sm:text-sm font-semibold text-neutral-700 whitespace-nowrap cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400/40"
                               >
                                 Cancel
@@ -2187,7 +2355,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                                 disabled={savingForm || uploadingPrimary || uploadingGallery}
                                 className="min-h-[40px] px-5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3a6b35]/40"
                               >
-                                {savingForm ? 'Saving Changes...' : 'Save Changes'}
+                                {formMode === 'create'
+                                  ? savingForm
+                                    ? 'Creating Product...'
+                                    : 'Create Product'
+                                  : savingForm
+                                    ? 'Saving Changes...'
+                                    : 'Save Changes'}
                               </button>
                             </div>
                           </footer>
@@ -2202,63 +2376,28 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
         return (
           <div className="space-y-4">
-            {/* Dedicated Inline Form for ADD NEW PRODUCT Only */}
-            {formMode === 'create' && (
-              <form
-                noValidate
-                onSubmit={(e) => void handleSaveProductForm(e)}
-                className="bg-white rounded-2xl border-2 border-[#3a6b35]/45 p-5 sm:p-6 space-y-5 shadow-xs"
-              >
-                <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#EAE6DC]">
-                  <div className="space-y-0.5">
-                    <h3 className="font-display text-lg font-bold text-[#1D3F1E]">
-                      Add New Product
-                    </h3>
-                    <p className="text-xs text-neutral-500">
-                      Create a new catalog item and set its pack pricing tiers.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={closeProductForm}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer"
-                  >
-                    <span>Close</span>
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+            {productModalNode}
 
-                {renderProductFormFields()}
-
-                {formError && (
-                  <p
-                    role="alert"
-                    className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700"
-                  >
-                    {formError}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#EAE6DC]">
-                  <button
-                    type="button"
-                    onClick={closeProductForm}
-                    className="min-h-[40px] px-4 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-neutral-400 text-xs font-semibold text-neutral-700 whitespace-nowrap cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingForm || uploadingPrimary || uploadingGallery}
-                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
-                  >
-                    {savingForm ? 'Saving...' : 'Save'}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {editModalNode}
+            <ProductImageEditorModal
+              open={isImageEditorOpen}
+              sourceUrl={activeEditorItem?.sourceUrl ?? null}
+              originalBytes={activeEditorItem?.originalBytes ?? 0}
+              slotLabel={activeEditorItem?.label ?? 'Product Image'}
+              queueBadge={
+                imageEditorTotalInBatch > 1
+                  ? `Image ${imageEditorCompletedInBatch + 1} of ${imageEditorTotalInBatch}`
+                  : undefined
+              }
+              previewMeta={{
+                name: formState.name,
+                category: formState.category,
+                packSizeLabel: previewDefaultRow?.packSize,
+                price: previewDefaultRow ? Number(previewDefaultRow.price) : undefined,
+                mrp: previewDefaultRow ? Number(previewDefaultRow.mrp) : undefined,
+              }}
+              onCancel={handleCancelActiveImageEdit}
+              onApply={handleApplyEditedImage}
+            />
 
           {/* Product Catalog Cards (Purely Catalog & Pricing — NO Stock Numbers!) */}
           {filteredProducts.length === 0 ? (
@@ -2311,11 +2450,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                        <div className="w-16 h-16 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-1.5 shrink-0">
+                        <div className="w-16 h-16 aspect-square rounded-xl bg-[#ECF2E3] border border-[#D8E3CA] p-1.5 shrink-0 flex items-center justify-center">
                           <ProductImage
                             src={product.image}
                             alt={product.name}
-                            className="w-full h-full object-contain mix-blend-multiply"
+                            className="w-full h-full object-contain object-center mix-blend-multiply"
                           />
                         </div>
 
