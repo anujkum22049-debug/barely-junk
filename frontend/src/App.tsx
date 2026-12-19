@@ -185,8 +185,33 @@ const PageFallback: React.FC = () => {
   );
 };
 
+const NotFoundView: React.FC<{ onBackHome: () => void }> = ({ onBackHome }) => (
+  <div className="max-w-lg mx-auto px-4 sm:px-6 lg:px-8 py-16">
+    <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center space-y-4 shadow-xs">
+      <p className="font-display text-4xl font-extrabold text-[#1D3F1E] tabular-nums">
+        404
+      </p>
+      <h1 className="font-display text-2xl font-extrabold text-[#1D3F1E]">
+        Page Not Found
+      </h1>
+      <p className="text-sm text-neutral-600">
+        The page you are looking for does not exist or may have been moved.
+      </p>
+      <div className="pt-1">
+        <button
+          type="button"
+          onClick={onBackHome}
+          className="px-6 py-3 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-sm font-semibold transition-colors cursor-pointer"
+        >
+          Return to Storefront
+        </button>
+      </div>
+    </div>
+  </div>
+);
+
 const AppShell: React.FC = () => {
-  const { currentPage, toastMessage, isAuthenticated, user } = useStore();
+  const { currentPage, toastMessage, authLoading, isAuthenticated, user, navigate } = useStore();
 
   useEffect(() => {
     const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -326,6 +351,12 @@ const AppShell: React.FC = () => {
       case 'account':
         return <AccountPage />;
       case 'admin':
+        if (authLoading) {
+          return <PageFallback />;
+        }
+        if (!isAuthenticated || user.role !== 'admin' || !user.adminPanelPath) {
+          return <NotFoundView onBackHome={() => navigate('home')} />;
+        }
         return <AdminPage />;
       default:
         return <HomePage />;

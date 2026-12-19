@@ -32,7 +32,7 @@ const STATIC_ROUTE_TO_PATH: Record<Exclude<PageRoute, 'product'>, string> = {
   'refund-policy': '/refund-policy',
   'shipping-policy': '/shipping-policy',
   account: '/account',
-  admin: '/admin',
+  admin: '/',
 };
 
 const PRIVATE_NOINDEX_ROUTES = new Set<PageRoute>([
@@ -59,8 +59,16 @@ export function buildRoutePath(
     productId?: string;
     category?: ProductCategory | 'All';
     search?: string;
+    adminPath?: string;
   }
 ): string {
+  if (page === 'admin') {
+    const cleanAdminPath = options.adminPath?.trim().replace(/\/+$/, '');
+    if (cleanAdminPath && cleanAdminPath.startsWith('/') && cleanAdminPath !== '/admin') {
+      return cleanAdminPath;
+    }
+    return '/';
+  }
   if (page === 'product') {
     const prod =
       options.products.find((p) => p.id === options.productId) ??
@@ -98,10 +106,21 @@ export function parseLocationToRouteState(
   pathname: string,
   search: string,
   products: Product[],
-  options?: { strictProductMatch?: boolean }
+  options?: { strictProductMatch?: boolean; adminPath?: string }
 ): ParsedRouteLocation {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(search);
+
+  const normalizedAdminPath = options?.adminPath?.trim().replace(/\/+$/, '').toLowerCase();
+  if (
+    normalizedAdminPath &&
+    normalizedAdminPath.startsWith('/') &&
+    normalizedAdminPath !== '/admin' &&
+    (cleanPath.toLowerCase() === normalizedAdminPath ||
+      cleanPath.toLowerCase().startsWith(`${normalizedAdminPath}/`))
+  ) {
+    return { page: 'admin' };
+  }
 
   if (cleanPath === '/') {
     return { page: 'home' };
@@ -132,7 +151,7 @@ export function parseLocationToRouteState(
   }
 
   for (const [route, routePath] of Object.entries(STATIC_ROUTE_TO_PATH)) {
-    if (route !== 'home' && route !== 'shop' && cleanPath === routePath) {
+    if (route !== 'home' && route !== 'shop' && route !== 'admin' && cleanPath === routePath) {
       return { page: route as PageRoute };
     }
   }

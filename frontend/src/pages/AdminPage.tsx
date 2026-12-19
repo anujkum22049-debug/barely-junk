@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { signInWithPopup } from 'firebase/auth';
 import {
   Activity,
-  AlertCircle,
   AlertTriangle,
   Boxes,
   CheckCircle2,
@@ -14,7 +13,6 @@ import {
   IndianRupee,
   LayoutDashboard,
   Loader2,
-  Lock,
   MessageSquare,
   Package,
   Pencil,
@@ -871,52 +869,28 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || !isAdmin) {
     return (
-      <div className="max-w-xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
-        <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center space-y-4">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#e8f0e6] text-[#3a6b35] flex items-center justify-center">
-            <Lock className="w-7 h-7" />
-          </div>
+      <div className="max-w-lg mx-auto px-4 sm:px-6 lg:px-8 py-16">
+        <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center space-y-4 shadow-xs">
+          <p className="font-display text-4xl font-extrabold text-[#1D3F1E] tabular-nums">
+            404
+          </p>
           <h1 className="font-display text-2xl font-extrabold text-[#1D3F1E]">
-            Admin Sign-In Required
+            Page Not Found
           </h1>
           <p className="text-sm text-neutral-600">
-            Please sign in with an authorized administrator account to access the Barely Junk Admin Console.
+            The page you are looking for does not exist or may have been moved.
           </p>
-          <button
-            type="button"
-            onClick={() => navigate('auth')}
-            className="px-6 py-3 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-sm font-semibold transition-colors cursor-pointer"
-          >
-            Go to Sign In
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <div className="max-w-xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
-        <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center space-y-4">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 text-red-600 flex items-center justify-center">
-            <AlertCircle className="w-7 h-7" />
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => navigate('home')}
+              className="px-6 py-3 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-sm font-semibold transition-colors cursor-pointer"
+            >
+              Return to Storefront
+            </button>
           </div>
-          <h1 className="font-display text-2xl font-extrabold text-[#1D3F1E]">
-            Access Restricted
-          </h1>
-          <p className="text-sm text-neutral-600">
-            Signed in as <span className="font-semibold text-[#1D3F1E]">{user.email}</span>.
-            Administrator privileges are required to open this console.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('home')}
-            className="px-6 py-3 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-sm font-semibold transition-colors cursor-pointer"
-          >
-            Return to Storefront
-          </button>
         </div>
       </div>
     );

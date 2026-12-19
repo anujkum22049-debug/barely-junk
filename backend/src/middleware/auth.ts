@@ -422,6 +422,23 @@ export function requireAdmin(
   next();
 }
 
+export async function resolveAuthenticatedAdminFromRequest(
+  req: AuthRequest,
+  res?: Response
+): Promise<boolean> {
+  try {
+    const auth = await resolveAuthFromRequest(req, res);
+    if (!auth) return false;
+    const adminEmails = getConfiguredAdminEmails();
+    return (
+      auth.user.role === 'admin' &&
+      adminEmails.has(auth.user.email.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function requireRecentAdminAuth(
   req: AuthRequest,
   res: Response,

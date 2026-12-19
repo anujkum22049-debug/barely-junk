@@ -6,6 +6,7 @@ import { getCols, runMongoTransaction } from '../db/mongodb.ts';
 import { getConfiguredAdminEmails } from '../db/seed.ts';
 import { verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import {
+  getAdminPanelPath,
   getOtpTtlMinutes,
   getOtpTtlMs,
   getPositiveIntEnv,
@@ -1136,10 +1137,16 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
 
       await issueSession(res, result.user.id, 'email-otp', req, { role: resolvedRole });
 
+      const isVerifiedAdmin =
+        result.user.role === 'admin' &&
+        getAdminEmails().has(result.user.email.toLowerCase());
       res.json({
         ok: true,
         isReturningUser: result.isReturningUser,
-        user: serializeUser(result.user),
+        user: {
+          ...serializeUser(result.user),
+          ...(isVerifiedAdmin ? { adminPanelPath: getAdminPanelPath() } : {}),
+        },
         message: result.isReturningUser
           ? `Welcome back, ${result.user.name}!`
           : `Welcome to Barely Junk, ${result.user.name}!`,
@@ -1203,10 +1210,16 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
 
       await issueSession(res, result.user.id, 'email-otp', req, { role: resolvedRole });
 
+      const isVerifiedAdmin =
+        result.user.role === 'admin' &&
+        getAdminEmails().has(result.user.email.toLowerCase());
       res.json({
         ok: true,
         isReturningUser: result.isReturningUser,
-        user: serializeUser(result.user),
+        user: {
+          ...serializeUser(result.user),
+          ...(isVerifiedAdmin ? { adminPanelPath: getAdminPanelPath() } : {}),
+        },
         message: result.isReturningUser
           ? `Welcome back, ${result.user.name}!`
           : `Welcome to Barely Junk, ${result.user.name}!`,
@@ -1278,11 +1291,17 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
 
       await issueSession(res, outcome.user.id, 'google', req, { role: resolvedRole });
 
+      const isVerifiedAdmin =
+        outcome.user.role === 'admin' &&
+        adminEmails.has(outcome.user.email.toLowerCase());
       res.json({
         ok: true,
         isReturningUser: outcome.isReturningUser,
         linked: outcome.linked,
-        user: serializeUser(outcome.user),
+        user: {
+          ...serializeUser(outcome.user),
+          ...(isVerifiedAdmin ? { adminPanelPath: getAdminPanelPath() } : {}),
+        },
         message: outcome.linked
           ? `Google signed in & linked to your existing ${outcome.user.email} account.`
           : outcome.isReturningUser
@@ -1469,9 +1488,15 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
       res.json({ authenticated: false, user: null });
       return;
     }
+    const isVerifiedAdmin =
+      req.auth.user.role === 'admin' &&
+      getAdminEmails().has(req.auth.user.email.toLowerCase());
     res.json({
       authenticated: true,
-      user: serializeUser(req.auth.user),
+      user: {
+        ...serializeUser(req.auth.user),
+        ...(isVerifiedAdmin ? { adminPanelPath: getAdminPanelPath() } : {}),
+      },
     });
   });
 
@@ -1512,9 +1537,15 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
         nowIso: new Date(now()).toISOString(),
       });
 
+      const isVerifiedAdmin =
+        updated.role === 'admin' &&
+        getAdminEmails().has(updated.email.toLowerCase());
       res.json({
         ok: true,
-        user: serializeUser(updated),
+        user: {
+          ...serializeUser(updated),
+          ...(isVerifiedAdmin ? { adminPanelPath: getAdminPanelPath() } : {}),
+        },
       });
     } catch (err) {
       next(err);

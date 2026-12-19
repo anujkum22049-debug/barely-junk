@@ -21,8 +21,10 @@ import { seedDatabaseIfEmpty } from './src/db/seed.ts';
 import {
   getPositiveIntEnv,
   getSessionSecret,
+  isLegacyAdminPath,
   isOriginAllowed,
   isProductionEnv,
+  isSecretAdminPath,
   isSmtpConfigured,
   logStartupReadinessWarnings,
   resolveTrustProxySetting,
@@ -44,7 +46,11 @@ import {
   type RequestWithId,
 } from './src/services/logger.ts';
 import { getMaintenanceScheduler } from './src/services/maintenance.ts';
-import { hasSessionCookieAttempt } from './src/middleware/auth.ts';
+import {
+  hasSessionCookieAttempt,
+  resolveAuthenticatedAdminFromRequest,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
 import {
   injectSeoIntoHtml,
   resolvePublicOrigin,
@@ -161,6 +167,69 @@ async function readHtmlTemplate(preferDist: boolean): Promise<string> {
   return fs.readFile(sourceTemplate, 'utf-8');
 }
 
+const NEUTRAL_NOT_FOUND_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Page Not Found | Barely Junk</title>
+    <style>
+      body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F5F8EF;color:#1D3F1E;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:24px;box-sizing:border-box}
+      main{max-width:440px;width:100%;background:#fff;border:1px solid #EAE5D9;border-radius:18px;padding:36px 28px;text-align:center;box-shadow:0 8px 24px -16px rgba(29,63,30,.2)}
+      .code{font-size:42px;font-weight:800;margin:0 0 8px;letter-spacing:-.02em}
+      h1{font-size:22px;font-weight:700;margin:0 0 10px}
+      p{font-size:14px;color:#525252;line-height:1.5;margin:0 0 22px}
+      a{display:inline-block;padding:12px 22px;border-radius:12px;background:#1D3F1E;color:#fff;text-decoration:none;font-size:14px;font-weight:600}
+      a:hover{background:#3a6b35}
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="code">404</p>
+      <h1>Page Not Found</h1>
+      <p>The page you are looking for does not exist or may have been moved.</p>
+      <a href="/">Return to Storefront</a>
+    </main>
+  </body>
+</html>`;
+
+function sendNeutralNotFound(req: Request, res: Response): void {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  const accept = String(req.headers.accept || '');
+  if (accept.includes('text/html')) {
+    res.status(404).setHeader('Content-Type', 'text/html; charset=utf-8').send(NEUTRAL_NOT_FOUND_HTML);
+    return;
+  }
+  res.status(404).json({ code: 'NOT_FOUND', message: 'Not found.' });
+}
+
+/**
+ * Blocks legacy /admin probes and hides the secret admin panel URL behind a real
+ * server-side session + ADMIN_EMAILS check, returning HTTP 404 for everyone else.
+ */
+async function enforceAdminPageGate(req: Request, res: Response): Promise<boolean> {
+  if (isLegacyAdminPath(req.path)) {
+    logSecurityEvent('security.admin_path_probe', req, { path: req.path });
+    sendNeutralNotFound(req, res);
+    return false;
+  }
+
+  if (isSecretAdminPath(req.path)) {
+    const isAdmin = await resolveAuthenticatedAdminFromRequest(req as AuthRequest, res);
+    if (!isAdmin) {
+      logSecurityEvent('security.secret_admin_path_denied', req, { path: '[redacted]' });
+      sendNeutralNotFound(req, res);
+      return false;
+    }
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
+
+  return true;
+}
+
 async function sendSeoHtmlResponse(
   req: Request,
   res: Response,
@@ -168,7 +237,7 @@ async function sendSeoHtmlResponse(
 ): Promise<void> {
   const resolved = await resolveServerRouteSeo(req);
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  if (resolved.descriptor.robots === 'noindex, nofollow') {
+  if (resolved.descriptor.robots === 'noindex, nofollow' || isSecretAdminPath(req.path)) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   }
   const html = injectSeoIntoHtml(rawHtml, resolved);
@@ -416,7 +485,6 @@ export function createApp(options: CreateAppOptions = {}) {
       'Disallow: /addresses',
       'Disallow: /reviews',
       'Disallow: /account',
-      'Disallow: /admin',
       'Disallow: /api/',
       '',
       'User-agent: Googlebot',
@@ -827,6 +895,8 @@ export function createApp(options: CreateAppOptions = {}) {
         return;
       }
       try {
+        const allowed = await enforceAdminPageGate(req, res);
+        if (!allowed) return;
         const rawHtml = await readHtmlTemplate(isProd);
         await sendSeoHtmlResponse(req, res, rawHtml);
       } catch (err) {
@@ -834,7 +904,9 @@ export function createApp(options: CreateAppOptions = {}) {
       }
     });
   } else if (!options.skipErrorHandler) {
-    app.use((_req, res) => {
+    app.use(async (req, res) => {
+      const allowed = await enforceAdminPageGate(req, res);
+      if (!allowed) return;
       res.status(404).json({
         code: 'NOT_FOUND',
         message: 'Route not found on API server.',
@@ -908,6 +980,8 @@ export async function startServer() {
         return;
       }
       try {
+        const allowed = await enforceAdminPageGate(req, res);
+        if (!allowed) return;
         const rawHtml = await readHtmlTemplate(false);
         const transformedHtml = await vite.transformIndexHtml(req.originalUrl, rawHtml);
         await sendSeoHtmlResponse(req, res, transformedHtml);

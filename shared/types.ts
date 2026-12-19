@@ -233,6 +233,7 @@ export interface UserProfile {
   email: string;
   role?: UserRole;
   providers?: AuthProviderType[];
+  adminPanelPath?: string;
 }
 
 export interface RegisteredUser {
@@ -242,6 +243,7 @@ export interface RegisteredUser {
   phone: string;
   role?: UserRole;
   providers: AuthProviderType[];
+  adminPanelPath?: string;
 }
 
 export type ReviewStatus = 'Pending' | 'Approved' | 'Rejected';

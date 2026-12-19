@@ -419,6 +419,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   storeSettingsRef.current = storeSettings;
   const currentPageRef = useRef<PageRoute>(currentPage);
   currentPageRef.current = currentPage;
+  const adminPanelPathRef = useRef<string | undefined>(undefined);
+  adminPanelPathRef.current =
+    isAuthenticated && user.role === 'admin' ? user.adminPanelPath : undefined;
   const pendingPopOverridesRef = useRef<{
     category?: ProductCategory | 'All';
     search?: string;
@@ -927,6 +930,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [hydrateAuthenticatedUserData, showToast]);
 
+  // Sync secret admin route once server session confirms verified admin status;
+  // immediately exit admin route if user signs out or lacks a verified admin path.
+  useEffect(() => {
+    if (typeof window === 'undefined' || authLoading) return;
+    if (isAuthenticated && user.role === 'admin' && user.adminPanelPath) {
+      const parsed = parseLocationToRouteState(
+        window.location.pathname,
+        window.location.search,
+        productsRef.current,
+        { adminPath: user.adminPanelPath }
+      );
+      if (parsed.page === 'admin' && currentPageRef.current !== 'admin') {
+        setCurrentPage('admin');
+      }
+      return;
+    }
+
+    if (currentPageRef.current === 'admin') {
+      setCurrentPage('home');
+      window.history.replaceState(null, '', '/');
+    }
+  }, [authLoading, isAuthenticated, user.adminPanelPath, user.role]);
+
   useEffect(() => {
     // Preload Firebase Auth runtime as soon as user opens /auth so clicking
     // "Continue with Google" invokes signInWithPopup synchronously in the click turn.
@@ -1035,7 +1061,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const parsed = parseLocationToRouteState(
         window.location.pathname,
         window.location.search,
-        productsRef.current
+        productsRef.current,
+        { adminPath: adminPanelPathRef.current }
       );
       setCurrentPage(parsed.page);
       if (parsed.productId) setSelectedProductId(parsed.productId);
@@ -1105,6 +1132,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [currentPage, searchQuery, shopCategory]);
 
   const navigate = useCallback((page: PageRoute, options?: NavigateOptions) => {
+    if (page === 'admin' && !adminPanelPathRef.current) {
+      return;
+    }
     const nextProductId = options?.productId ?? selectedProductId;
     const nextCategory = options?.category !== undefined ? options.category : shopCategory;
     const nextSearch = options?.search !== undefined ? options.search : searchQuery;
@@ -1115,6 +1145,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         productId: nextProductId,
         category: nextCategory,
         search: nextSearch,
+        adminPath: adminPanelPathRef.current,
       });
       const currentPath = `${window.location.pathname}${window.location.search}`;
       const plan = planHistoryTransition({

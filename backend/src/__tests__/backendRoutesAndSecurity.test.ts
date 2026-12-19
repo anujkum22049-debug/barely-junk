@@ -510,8 +510,14 @@ describe('Express App Middleware, Fail-Safe DB Guard & RBAC Boundaries', () => {
       const robotsText = await robotsRes.text();
       assert.match(robotsText, /Allow: \/shop/);
       assert.match(robotsText, /Disallow: \/checkout/);
-      assert.match(robotsText, /Disallow: \/admin/);
+      assert.doesNotMatch(robotsText, /Disallow: \/admin/);
       assert.match(robotsText, /Sitemap: https:\/\/barelyjunk\.in\/sitemap\.xml/);
+
+      const adminProbeRes = await fetch(`${baseUrl}/admin`, {
+        headers: { Accept: 'text/html' },
+      });
+      assert.equal(adminProbeRes.status, 404);
+      assert.equal(adminProbeRes.headers.get('x-robots-tag'), 'noindex, nofollow');
 
       const sitemapRes = await fetch(`${baseUrl}/sitemap.xml`);
       assert.equal(sitemapRes.status, 200);

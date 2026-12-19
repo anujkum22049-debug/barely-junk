@@ -194,7 +194,6 @@ describe('Server-side HTML SEO metadata injection', () => {
       '/addresses',
       '/reviews',
       '/account',
-      '/admin',
     ];
 
     await withServer(async (baseUrl) => {
@@ -218,6 +217,16 @@ describe('Server-side HTML SEO metadata injection', () => {
           0,
           `Did not expect JSON-LD on private route ${routePath}`
         );
+      }
+
+      // Guessing /admin directly must return real HTTP 404 with noindex/no-store
+      for (const probePath of ['/admin', '/admin/', '/admin/orders', '/ADMIN', '/%61dmin']) {
+        const probeRes = await fetch(`${baseUrl}${probePath}`, {
+          headers: { Accept: 'text/html' },
+        });
+        assert.equal(probeRes.status, 404, `Expected HTTP 404 for ${probePath}`);
+        assert.equal(probeRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+        assert.match(probeRes.headers.get('cache-control') || '', /no-store/);
       }
     });
   });

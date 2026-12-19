@@ -45,6 +45,108 @@ export function getSessionSecret(): string {
   return EPHEMERAL_SESSION_SECRET;
 }
 
+const RESERVED_ADMIN_PATH_PREFIXES = new Set([
+  '/admin',
+  '/api',
+  '/shop',
+  '/product',
+  '/cart',
+  '/auth',
+  '/checkout',
+  '/order-success',
+  '/orders',
+  '/reorder',
+  '/addresses',
+  '/reviews',
+  '/support',
+  '/privacy-policy',
+  '/terms',
+  '/refund-policy',
+  '/shipping-policy',
+  '/account',
+  '/assets',
+  '/healthz',
+  '/robots.txt',
+  '/sitemap.xml',
+]);
+
+function normalizeCandidatePathname(rawPath: string): string {
+  const withoutQuery = rawPath.split('?')[0]?.split('#')[0] ?? '';
+  let decoded = withoutQuery;
+  try {
+    decoded = decodeURIComponent(withoutQuery);
+  } catch {
+    decoded = withoutQuery;
+  }
+  const collapsed = decoded.replace(/\/{2,}/g, '/').trim().toLowerCase();
+  if (!collapsed) return '/';
+  const withLeadingSlash = collapsed.startsWith('/') ? collapsed : `/${collapsed}`;
+  const trimmed = withLeadingSlash.replace(/\/+$/, '');
+  return trimmed || '/';
+}
+
+function isValidConfiguredAdminPanelPath(candidate: string): boolean {
+  if (!candidate.startsWith('/')) return false;
+  if (candidate.length < 13 || candidate.length > 80) return false;
+  if (!/^\/[a-z0-9][a-z0-9/_-]*[a-z0-9]$/.test(candidate)) return false;
+  if (candidate.includes('..') || candidate.includes('//')) return false;
+  for (const reserved of RESERVED_ADMIN_PATH_PREFIXES) {
+    if (candidate === reserved || candidate.startsWith(`${reserved}/`)) {
+      return false;
+    }
+  }
+  // Reject obvious guessable words at the exact root
+  if (
+    /^\/(admin|administrator|panel|dashboard|console|manage|manager|backend|wp-admin|cp|ops|root)$/.test(
+      candidate
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns the active unguessable admin URL path (server-side only; NEVER bundled into client JS).
+ * Reads `ADMIN_PANEL_PATH` if configured and valid; otherwise derives a strong, stable
+ * 132-bit secret path via HMAC-SHA256 from the server session secret.
+ */
+export function getAdminPanelPath(): string {
+  const rawConfigured = (process.env.ADMIN_PANEL_PATH ?? '').trim();
+  if (rawConfigured) {
+    const normalized = normalizeCandidatePathname(rawConfigured);
+    if (isValidConfiguredAdminPanelPath(normalized)) {
+      return normalized;
+    }
+  }
+  const digest = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update('barely-junk:secret-admin-panel-path:v1')
+    .digest('base64url')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 22);
+  return `/bj-${digest}`;
+}
+
+export function isLegacyAdminPath(rawPath: string): boolean {
+  const normalized = normalizeCandidatePathname(rawPath);
+  return normalized === '/admin' || normalized.startsWith('/admin/');
+}
+
+export function isSecretAdminPath(rawPath: string): boolean {
+  const normalized = normalizeCandidatePathname(rawPath);
+  const secretPath = getAdminPanelPath();
+  const baseSegmentMatch =
+    normalized === secretPath || normalized.startsWith(`${secretPath}/`);
+  if (!baseSegmentMatch) return false;
+
+  const candidateBuf = Buffer.from(normalized.slice(0, secretPath.length), 'utf8');
+  const secretBuf = Buffer.from(secretPath, 'utf8');
+  if (candidateBuf.length !== secretBuf.length) return false;
+  return crypto.timingSafeEqual(candidateBuf, secretBuf);
+}
+
 export function getAllowedOrigins(): string[] {
   const raw = [process.env.ALLOWED_ORIGINS ?? '', process.env.APP_URL ?? '']
     .join(',')
@@ -256,6 +358,15 @@ export function logStartupReadinessWarnings(): void {
   if (!process.env.ADMIN_EMAILS?.trim()) {
     console.warn(
       '[startup] ADMIN_EMAILS is not configured in production; Admin Panel access will remain forbidden for all accounts.'
+    );
+  }
+  if (!process.env.ADMIN_PANEL_PATH?.trim()) {
+    console.warn(
+      '[startup] ADMIN_PANEL_PATH is not explicitly set; using a derived secret admin path (sign in as admin to access). Set ADMIN_PANEL_PATH in .env for a custom bookmarkable path.'
+    );
+  } else if (!isValidConfiguredAdminPanelPath(normalizeCandidatePathname(process.env.ADMIN_PANEL_PATH))) {
+    console.warn(
+      '[startup] ADMIN_PANEL_PATH is invalid or too short (min 12 chars, non-reserved); falling back to a derived secret admin path.'
     );
   }
   const hasFirebaseCreds = Boolean(

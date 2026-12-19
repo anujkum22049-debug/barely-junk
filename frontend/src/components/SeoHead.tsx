@@ -113,6 +113,8 @@ export const SeoHead: React.FC = () => {
     searchQuery,
     storeSettings,
     isOnline,
+    isAuthenticated,
+    user,
   } = useStore();
 
   const [productReviewSummary, setProductReviewSummary] =
@@ -165,12 +167,18 @@ export const SeoHead: React.FC = () => {
       activeProductReviewSummary: productReviewSummary,
     });
 
-    document.title = descriptor.title;
-    upsertMetaTag('name', 'description', descriptor.description);
-    upsertMetaTag('name', 'robots', descriptor.robots);
-    upsertCanonicalLink(descriptor.canonicalUrl);
-
     const storeName = storeSettings.storeName || 'Barely Junk';
+    const isUnauthorizedAdminPath =
+      currentPage === 'admin' && (!isAuthenticated || user.role !== 'admin');
+    const resolvedTitle = isUnauthorizedAdminPath
+      ? `Page Not Found | ${storeName}`
+      : descriptor.title;
+    const resolvedRobots = isUnauthorizedAdminPath ? 'noindex, nofollow' : descriptor.robots;
+
+    document.title = resolvedTitle;
+    upsertMetaTag('name', 'description', isUnauthorizedAdminPath ? '' : descriptor.description);
+    upsertMetaTag('name', 'robots', resolvedRobots);
+    upsertCanonicalLink(descriptor.canonicalUrl);
     upsertAlternateLlmsLink(`${origin}/llms.txt`, `${storeName} LLMs Guide`);
     upsertMetaTag('property', 'og:site_name', storeName);
     upsertMetaTag('property', 'og:locale', 'en_IN');
@@ -214,6 +222,8 @@ export const SeoHead: React.FC = () => {
     searchQuery,
     storeSettings,
     productReviewSummary,
+    isAuthenticated,
+    user.role,
   ]);
 
   return null;

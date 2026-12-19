@@ -5,7 +5,11 @@ import { aggregateApprovedReviewStatsByProduct } from '../../../shared/reviewLog
 import type { CartItem, PackSize } from '../../../shared/types.ts';
 import { getCols, isDatabaseConfigured, runMongoTransaction } from '../db/mongodb.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
-import { getCashfreeServerConfig } from '../services/config.ts';
+import {
+  getCashfreeServerConfig,
+  isLegacyAdminPath,
+  isSecretAdminPath,
+} from '../services/config.ts';
 import { createDbRateLimitMiddleware } from '../services/dbRateLimitAndLocks.ts';
 import { logError, logWarn } from '../services/logger.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
@@ -307,7 +311,7 @@ router.post(
 
   const rawPath = parsed.data.path || '/';
   const safePath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-  if (safePath.startsWith('/admin')) {
+  if (isLegacyAdminPath(safePath) || isSecretAdminPath(safePath)) {
     res.json({ ok: true, skipped: true });
     return;
   }
