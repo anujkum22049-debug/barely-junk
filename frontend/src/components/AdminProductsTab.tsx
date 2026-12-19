@@ -1730,14 +1730,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             {/* Section 1: Product Media (1:1 Storefront Cards + Built-In Image Editor) */}
             <section className="space-y-3.5 pb-4 border-b border-[#EAE6DC]">
               <div className="flex flex-wrap items-center gap-4">
-                {/* Main Product Image Square matching Storefront ProductCard stage */}
-                <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-[#ECF2E3] border border-[#D8E3CA] p-2 shrink-0 flex flex-col items-center justify-center text-center overflow-hidden">
+                {/* Main Product Image Square */}
+                <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-white border border-neutral-200 shrink-0 flex flex-col items-center justify-center text-center overflow-hidden">
                   {formState.image.trim() ? (
                     <>
                       <ProductImage
                         src={resolveCatalogImage(formState.image, editingProduct?.id)}
                         alt={formState.name || 'Main product image'}
-                        className="w-full h-full object-contain object-center mix-blend-multiply"
+                        className="w-full h-full object-contain object-center"
                       />
                       <button
                         type="button"
@@ -1837,11 +1837,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     key={`${gImg}-${idx}`}
                     className="relative flex items-center gap-2 pr-2 pl-1.5 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]"
                   >
-                    <div className="w-11 h-11 rounded-lg bg-[#ECF2E3] border border-[#D8E3CA] p-1 shrink-0">
+                    <div className="w-11 h-11 rounded-lg bg-white border border-neutral-200 shrink-0 overflow-hidden">
                       <ProductImage
                         src={resolveCatalogImage(gImg, editingProduct?.id)}
                         alt={`Product photo ${idx + 2}`}
-                        className="w-full h-full object-contain object-center mix-blend-multiply"
+                        className="w-full h-full object-contain object-center"
                       />
                     </div>
                     <div className="flex items-center gap-2">
@@ -2450,11 +2450,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                        <div className="w-16 h-16 aspect-square rounded-xl bg-[#ECF2E3] border border-[#D8E3CA] p-1.5 shrink-0 flex items-center justify-center">
+                        <div className="w-16 h-16 aspect-square rounded-xl bg-white shrink-0 flex items-center justify-center overflow-hidden">
                           <ProductImage
                             src={product.image}
                             alt={product.name}
-                            className="w-full h-full object-contain object-center mix-blend-multiply"
+                            className="w-full h-full object-contain object-center"
                           />
                         </div>
 

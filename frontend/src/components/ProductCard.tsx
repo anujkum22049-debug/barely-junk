@@ -79,7 +79,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
     >
       <div>
         {/* 1. Product Image */}
-        <div className="relative w-full aspect-square rounded-[10px] sm:rounded-[12px] bg-[#ECF2E3] overflow-hidden flex items-center justify-center p-2.5 sm:p-3 mb-2 sm:mb-2.5">
+        <div className="relative w-full aspect-square rounded-[10px] sm:rounded-[12px] bg-white overflow-hidden flex items-center justify-center mb-2 sm:mb-2.5">
           <ProductImage
             src={product.image}
             alt={product.name}
@@ -89,7 +89,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
             fetchPriority={priority ? 'high' : 'auto'}
             decoding={priority ? 'sync' : 'async'}
             sizes="(max-width: 640px) 46vw, (max-width: 1024px) 31vw, 23vw"
-            className="w-full h-full object-contain object-center mix-blend-multiply transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.05]"
+            className="w-full h-full object-contain object-center transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
           />
 
           {!inStock && (

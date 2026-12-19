@@ -111,8 +111,6 @@ export async function compressCanvasForUpload(
     workCanvas.width = width;
     workCanvas.height = height;
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, width, height);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(sourceCanvas, 0, 0, width, height);
@@ -121,9 +119,22 @@ export async function compressCanvasForUpload(
       let blob = await canvasToBlob(workCanvas, 'image/webp', quality);
       let mime: 'image/webp' | 'image/jpeg' = 'image/webp';
 
-      // Safari / older browsers may fall back to PNG if WebP is unsupported; check type
+      // Safari / older browsers may fall back to PNG if WebP is unsupported; composite on white for JPEG only
       if (!blob || blob.type !== 'image/webp') {
-        blob = await canvasToBlob(workCanvas, 'image/jpeg', quality);
+        const jpegCanvas = document.createElement('canvas');
+        jpegCanvas.width = width;
+        jpegCanvas.height = height;
+        const jpegCtx = jpegCanvas.getContext('2d');
+        if (jpegCtx) {
+          jpegCtx.fillStyle = '#FFFFFF';
+          jpegCtx.fillRect(0, 0, width, height);
+          jpegCtx.imageSmoothingEnabled = true;
+          jpegCtx.imageSmoothingQuality = 'high';
+          jpegCtx.drawImage(sourceCanvas, 0, 0, width, height);
+          blob = await canvasToBlob(jpegCanvas, 'image/jpeg', quality);
+        } else {
+          blob = await canvasToBlob(workCanvas, 'image/jpeg', quality);
+        }
         mime = 'image/jpeg';
       }
 

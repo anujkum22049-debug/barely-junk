@@ -119,7 +119,7 @@ export const ProductDetailsPage: React.FC = () => {
 
         {/* Main 2-Column Contiguous Purchase Module */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
-          {/* Left Sticky Sage-Mint Gallery Stage */}
+          {/* Left Sticky Clean Product Gallery Stage */}
           <div className="lg:col-span-6 lg:sticky lg:top-6 flex flex-col-reverse sm:flex-row gap-3 sm:gap-3.5">
             <div className="flex sm:flex-col gap-2.5 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:overflow-visible">
               {product.gallery.map((imgUrl, idx) => (
@@ -128,23 +128,23 @@ export const ProductDetailsPage: React.FC = () => {
                   type="button"
                   onClick={() => setActiveImageIdx(idx)}
                   aria-label={`View image ${idx + 1}`}
-                  className={`w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-[14px] bg-[#ECF2E3] border p-1 shrink-0 overflow-hidden transition-colors duration-150 cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+                  className={`w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-[14px] bg-white border p-1 shrink-0 overflow-hidden transition-colors duration-150 cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
                     activeImageIdx === idx
                       ? 'border-[#08482D] ring-1 ring-[#08482D] bg-white'
-                      : 'border-[#D6E1C8] hover:border-[#08482D]/45'
+                      : 'border-neutral-200 hover:border-[#08482D]/45'
                   }`}
                 >
                   <ProductImage
                     src={imgUrl}
                     alt={`${product.name} thumbnail ${idx + 1}`}
                     loading="eager"
-                    className="w-full h-full object-contain mix-blend-multiply rounded-[8px]"
+                    className="w-full h-full object-contain rounded-[8px]"
                   />
                 </button>
               ))}
             </div>
 
-            <div className="relative flex-1 bg-[#ECF2E3] border border-[#D8E3CA] rounded-[22px] p-3 sm:p-5 aspect-square max-h-[500px] lg:max-h-[520px] flex items-center justify-center overflow-hidden shadow-[0_12px_28px_-22px_rgba(8,72,45,0.2)]">
+            <div className="relative flex-1 bg-white rounded-[22px] aspect-square max-h-[500px] lg:max-h-[520px] flex items-center justify-center overflow-hidden">
               <ProductImage
                 src={product.gallery[activeImageIdx] ?? product.image}
                 alt={`${product.name} (${product.category}) pack`}
@@ -153,7 +153,7 @@ export const ProductDetailsPage: React.FC = () => {
                 decoding="sync"
                 width={560}
                 height={560}
-                className="w-full h-full object-contain mix-blend-multiply rounded-[14px]"
+                className="w-full h-full object-contain"
               />
 
               {!inStock && (

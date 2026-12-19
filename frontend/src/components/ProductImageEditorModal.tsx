@@ -45,7 +45,7 @@ export interface ProductImageEditorModalProps {
 const OUTPUT_CANVAS_SIZE = 900;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
-const DEFAULT_FIT_PADDING_PCT = 6;
+const DEFAULT_FIT_PADDING_PCT = 0;
 const DEFAULT_FILL_PADDING_PCT = 0;
 
 function normalizeRotation(deg: number): number {
@@ -72,9 +72,7 @@ function drawEditedImageToCanvas(params: {
   if (!srcW || !srcH || !size) return;
 
   ctx.clearRect(0, 0, size, size);
-  // Standardized pure white canvas blends seamlessly with mix-blend-multiply on #ECF2E3 cards
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, size, size);
+  // Keep canvas transparent so no artificial background is added during cropping or saving
 
   const normalizedRot = normalizeRotation(rotation);
   const swapDims = normalizedRot === 90 || normalizedRot === 270;
@@ -456,7 +454,7 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                   {/* Left: Interactive 1:1 Crop Canvas & Controls */}
                   <div className="lg:col-span-7 space-y-4">
-                    <div className="relative mx-auto w-full max-w-[420px] aspect-square rounded-2xl bg-[#ECF2E3] border border-[#D8E3CA] overflow-hidden shadow-xs select-none touch-none">
+                    <div className="relative mx-auto w-full max-w-[420px] aspect-square rounded-2xl bg-white border border-neutral-200 overflow-hidden select-none touch-none">
                       <canvas
                         ref={stageCanvasRef}
                         width={600}
@@ -666,13 +664,13 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
 
                     {/* Replica of Barely Junk Customer-Facing ProductCard */}
                     <div className="w-full max-w-[290px] mx-auto rounded-[22px] border border-[#D8E3CA] bg-white p-3.5 shadow-[0_14px_30px_-20px_rgba(8,72,45,0.22)]">
-                      <div className="relative w-full aspect-square rounded-[12px] bg-[#ECF2E3] overflow-hidden flex items-center justify-center p-3 mb-2.5">
+                      <div className="relative w-full aspect-square rounded-[12px] bg-white overflow-hidden flex items-center justify-center mb-2.5">
                         <canvas
                           ref={previewCanvasRef}
                           width={420}
                           height={420}
                           aria-label="Live customer storefront card preview"
-                          className="w-full h-full object-contain object-center mix-blend-multiply"
+                          className="w-full h-full object-contain object-center"
                         />
                       </div>
 
@@ -709,8 +707,8 @@ export const ProductImageEditorModal: React.FC<ProductImageEditorModalProps> = (
                       <p className="font-semibold text-[#1D3F1E]">Output specification</p>
                       <p>
                         Saved on a standardized <strong className="font-semibold">900 × 900</strong>{' '}
-                        white square canvas and compressed automatically for fast loading across the
-                        storefront.
+                        transparent 1:1 square canvas and compressed automatically without adding
+                        any extra background.
                       </p>
                     </div>
                   </div>
