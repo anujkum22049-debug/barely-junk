@@ -161,17 +161,10 @@ export const ShopPage: React.FC = () => {
               Freshly roasted &amp; sealed
             </span>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-[13.5px] sm:text-[14.5px] text-[#5E5E61]">
-            <span>Clean ingredients</span>
-            <span aria-hidden="true">·</span>
-            <span>Roasted fresh</span>
-            <span aria-hidden="true">·</span>
-            <span>Everyday snacks</span>
-          </div>
         </div>
 
         {/* Smooth Scrollable Category Strip (Touch swipe + mouse drag, zero arrow overlays) */}
-        <div className="min-w-0 w-full mb-2.5 sm:mb-3">
+        <div className="min-w-0 w-full mb-2 sm:mb-3">
           <nav
             ref={categoryNavRef}
             aria-label="Product categories"
@@ -180,7 +173,7 @@ export const ShopPage: React.FC = () => {
             onPointerUp={handleCategoryPointerEnd}
             onPointerCancel={handleCategoryPointerEnd}
             onPointerLeave={handleCategoryPointerEnd}
-            className="flex items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x overscroll-x-contain py-0.5 pr-4 w-full min-w-0 select-none md:cursor-grab md:active:cursor-grabbing"
+            className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x overscroll-x-contain py-0.5 pr-4 w-full min-w-0 select-none md:cursor-grab md:active:cursor-grabbing"
           >
             {['All', ...categories].map((categoryName) => {
               const active = shopCategory === categoryName;
@@ -189,7 +182,7 @@ export const ShopPage: React.FC = () => {
                   key={categoryName}
                   type="button"
                   onClick={(e) => handleSelectCategory(categoryName, e.currentTarget)}
-                  className={`relative h-10 px-5 rounded-full text-[13.5px] font-display font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+                  className={`relative h-8 sm:h-10 px-3.5 sm:px-5 rounded-full text-[12px] sm:text-[13.5px] font-display font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
                     active
                       ? 'border-[#08482D] text-white shadow-[0_8px_18px_-10px_rgba(8,72,45,0.45)]'
                       : 'bg-white border-[#D6E1C8] text-[#101410]/80 hover:border-[#08482D]/45 hover:text-[#08482D]'
@@ -213,8 +206,8 @@ export const ShopPage: React.FC = () => {
         <Separator />
 
         {/* Product Count & Filter Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 py-2 sm:py-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-[#5E5E61]">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 py-1.5 sm:py-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-[12.5px] sm:text-[13.5px] text-[#5E5E61]">
             <span className="font-display font-semibold text-[#101410] tabular-nums">
               {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'}
             </span>
@@ -242,16 +235,16 @@ export const ShopPage: React.FC = () => {
               variant="warmOutline"
               size="pill"
               onClick={() => setFilterDrawerOpen(true)}
-              className={`h-10 px-4 gap-2 text-[13.5px] active:scale-[0.97] ${
+              className={`h-8 sm:h-10 px-3 sm:px-4 gap-1.5 sm:gap-2 text-[12px] sm:text-[13.5px] active:scale-[0.97] ${
                 activeFilterCount > 0
                   ? 'bg-[#DAE7C7]/75 border-[#08482D]/35 text-[#08482D]'
                   : 'text-[#101410]'
               }`}
             >
-              <SlidersHorizontal className="w-4 h-4 text-[#08482D]" />
+              <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#08482D]" />
               <span>Filter</span>
               {activeFilterCount > 0 && (
-                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#08482D] text-white text-[11px] font-bold flex items-center justify-center tabular-nums leading-none">
+                <span className="min-w-[18px] sm:min-w-[20px] h-[18px] sm:h-5 px-1 sm:px-1.5 rounded-full bg-[#08482D] text-white text-[10px] sm:text-[11px] font-bold flex items-center justify-center tabular-nums leading-none">
                   {activeFilterCount}
                 </span>
               )}
@@ -259,7 +252,7 @@ export const ShopPage: React.FC = () => {
           </div>
         </div>
 
-        <Separator className="mb-3.5 sm:mb-4" />
+        <Separator className="mb-2.5 sm:mb-4" />
 
         {/* Spacious 2 / 3 / 4 Column Collection Grid */}
         {filteredProducts.length === 0 ? (
@@ -287,7 +280,7 @@ export const ShopPage: React.FC = () => {
             )}
           </Card>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5 lg:gap-6">
+          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-5 lg:gap-6">
             {filteredProducts.map((product, index) => (
               <ProductCard
                 key={product.id}

@@ -110,13 +110,6 @@ export const HomeCategoryShowcase: React.FC<HomeCategoryShowcaseProps> = ({
             >
               <BlurText text="What We Sell" baseDelay={0} delayStep={0.05} />
             </h2>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13.5px] sm:text-[14.5px] text-[#5E5E61]">
-              <span>Clean ingredients</span>
-              <span aria-hidden="true">·</span>
-              <span>Zero maida</span>
-              <span aria-hidden="true">·</span>
-              <span>Zero palm oil</span>
-            </div>
           </div>
 
           <button

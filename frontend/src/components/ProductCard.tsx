@@ -79,7 +79,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
     >
       <div>
         {/* 1. Product Image */}
-        <div className="relative w-full aspect-square rounded-[10px] sm:rounded-[12px] bg-white overflow-hidden flex items-center justify-center mb-2 sm:mb-2.5">
+        <div className="relative w-full aspect-square rounded-[10px] sm:rounded-[12px] bg-white overflow-hidden flex items-center justify-center mb-1.5 sm:mb-2.5">
           <ProductImage
             src={product.image}
             alt={product.name}
@@ -105,7 +105,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
             {product.category}
           </p>
 
-          <h3 className="mt-0.5 font-display text-[14px] sm:text-[15.5px] font-bold text-[#101410] leading-[1.28] line-clamp-2 min-h-[2.3rem] sm:min-h-[2.5rem]">
+          <h3 className="mt-0.5 font-display text-[14px] sm:text-[15.5px] font-bold text-[#101410] leading-[1.28] line-clamp-2 min-h-0 sm:min-h-[2.5rem]">
             {product.name}
           </h3>
 
@@ -125,7 +125,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
                   }. View ratings`
                 : `0 Rating yet for ${product.shortName}. View ratings`
             }
-            className="mt-1.5 min-h-[22px] inline-flex items-center gap-1.5 text-left rounded-md py-0.5 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] cursor-pointer max-w-full self-start"
+            className="mt-1 sm:mt-1.5 min-h-[20px] sm:min-h-[22px] inline-flex items-center gap-1.5 text-left rounded-md py-0.5 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] cursor-pointer max-w-full self-start"
           >
             <StarRatingDisplay rating={averageRating} size="xs" />
             <span
@@ -143,7 +143,7 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
 
           {/* Direct Pack Size Selection Row (50g | 100g | 200g) */}
           <div
-            className="mt-2 flex flex-wrap items-center gap-1.5"
+            className="mt-1.5 sm:mt-2 flex flex-wrap items-center gap-1.5"
             role="group"
             aria-label={`Select pack size for ${product.shortName}`}
             onClick={(e) => e.stopPropagation()}
@@ -173,8 +173,8 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
       </div>
 
       {/* 7. Divider + 8. Inline Price/MRP & Cart Button */}
-      <div className="pt-2.5 sm:pt-3 mt-2.5 sm:mt-3 border-t border-[#E6ECD9] flex items-center justify-between gap-2">
-        <div className="min-h-[32px] flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-none tabular-nums min-w-0">
+      <div className="pt-2 sm:pt-3 mt-2 sm:mt-3 border-t border-[#E6ECD9] flex items-center justify-between gap-2">
+        <div className="min-h-[24px] sm:min-h-[32px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-none tabular-nums min-w-0">
           <span className="font-display text-[15.5px] sm:text-[17px] font-bold text-[#101410]">
             ₹{activePricing.price}
           </span>

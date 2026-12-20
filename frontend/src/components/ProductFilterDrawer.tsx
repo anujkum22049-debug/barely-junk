@@ -1,4 +1,5 @@
 import React, { startTransition, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { PackSize } from '../types';
@@ -74,7 +75,7 @@ export const ProductFilterDrawer: React.FC<ProductFilterDrawerProps> = ({
     });
   };
 
-  return (
+  const drawerContent = (
     <AnimatePresence>
       {open && (
         <div
@@ -205,4 +206,10 @@ export const ProductFilterDrawer: React.FC<ProductFilterDrawerProps> = ({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  return createPortal(drawerContent, document.body);
 };
