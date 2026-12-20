@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
-const MIN_SESSION_SECRET_LENGTH = 16;
+const MIN_SESSION_SECRET_LENGTH = 32;
 const INSECURE_SESSION_SECRETS = new Set([
   'changeme',
   'changeme_in_production',
@@ -266,6 +266,24 @@ export function resolveTrustProxySetting(
   return parts.length <= 1 ? parts[0] || 'loopback' : parts;
 }
 
+export function isInsecureHttpProdAllowed(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return (env.ALLOW_INSECURE_HTTP_PROD ?? '').trim().toLowerCase() === 'true';
+}
+
+export function assertProductionTransportConfig(
+  env: Record<string, string | undefined> = process.env
+): void {
+  if (env.NODE_ENV !== 'production') return;
+  const appUrl = (env.APP_URL ?? '').trim().toLowerCase();
+  if (appUrl.startsWith('http://') && !isInsecureHttpProdAllowed(env)) {
+    throw new Error(
+      'APP_URL starts with http:// in production, which would downgrade Secure cookies and HSTS. Set APP_URL=https://... (or explicitly set ALLOW_INSECURE_HTTP_PROD=true only for temporary non-HTTPS testing).'
+    );
+  }
+}
+
 export function getSessionCookieOptions(): {
   httpOnly: true;
   sameSite: 'lax' | 'none';
@@ -273,16 +291,19 @@ export function getSessionCookieOptions(): {
   signed: true;
   path: '/';
   domain?: string;
+  partitioned?: true;
 } {
   const crossSite = process.env.CROSS_SITE_COOKIES === 'true';
   const domain = (process.env.COOKIE_DOMAIN ?? '').trim();
   const isExplicitPlainHttp = (process.env.APP_URL ?? '').trim().toLowerCase().startsWith('http://');
+  const allowInsecureDowngrade = isExplicitPlainHttp && isInsecureHttpProdAllowed();
   return {
     httpOnly: true,
     sameSite: crossSite ? 'none' : 'lax',
-    secure: crossSite ? true : isProductionEnv() && !isExplicitPlainHttp,
+    secure: crossSite ? true : isProductionEnv() && !allowInsecureDowngrade,
     signed: true,
     path: '/',
+    ...(crossSite ? { partitioned: true as const } : {}),
     ...(domain ? { domain } : {}),
   };
 }
@@ -376,7 +397,7 @@ export function logStartupReadinessWarnings(): void {
   );
   if (!hasFirebaseCreds) {
     console.warn(
-      '[startup] Firebase Admin service account credentials are not configured; ID token revocation checking is disabled.'
+      '[startup] Firebase Admin service account credentials are not configured; Google ID token revocation checking (checkRevoked: true) is disabled. Set FIREBASE_SERVICE_ACCOUNT_JSON, or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY, or GOOGLE_APPLICATION_CREDENTIALS in production .env.'
     );
   }
   if (!isSmtpConfigured()) {
@@ -397,6 +418,27 @@ export function logStartupReadinessWarnings(): void {
       '[startup] CASHFREE_WEBHOOK_SECRET is not configured in production; webhook endpoint will return 503.'
     );
   }
+  for (const warning of resolveTurnstileConfigWarnings()) {
+    console.warn(warning);
+  }
+}
+
+export function resolveTurnstileConfigWarnings(
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  const warnings: string[] = [];
+  const hasSecret = Boolean((env.CAPTCHA_SECRET_KEY ?? '').trim());
+  const hasSiteKey = Boolean((env.VITE_TURNSTILE_SITE_KEY ?? '').trim());
+  if (hasSecret && !hasSiteKey) {
+    warnings.push(
+      '[startup] CAPTCHA_SECRET_KEY is configured without VITE_TURNSTILE_SITE_KEY; OTP requests will fail until the frontend Turnstile widget is rebuilt with VITE_TURNSTILE_SITE_KEY.'
+    );
+  } else if (hasSiteKey && !hasSecret) {
+    warnings.push(
+      '[startup] VITE_TURNSTILE_SITE_KEY is configured without CAPTCHA_SECRET_KEY; backend CAPTCHA verification is disabled.'
+    );
+  }
+  return warnings;
 }
 
 export function escapeEmailHtml(value: string): string {
@@ -429,7 +471,7 @@ export function buildOtpEmailContent(params: {
   const safeCode = escapeEmailHtml(params.code);
 
   return {
-    subject: `Your Barely Junk Verification Code: ${sanitizeHeaderText(params.code)}`,
+    subject: 'Your Barely Junk Verification Code',
     text: `${greetingText}\n\nYour 6-digit verification code for ${actionText} is: ${params.code}\n\nThis code expires in ${ttlMinutes} minutes. Never share this code with anyone.\n\n— Barely Junk`,
     html: `
       <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#FBF9F4; padding:24px; color:#1D3F1E;">

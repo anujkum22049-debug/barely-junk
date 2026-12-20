@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { getCols, isDatabaseConfigured } from '../db/mongodb.ts';
+import {
+  computeTtlExpireAtDate,
+  DEFAULT_OPERATION_LOCK_TTL_GRACE_MS,
+  DEFAULT_RATE_LIMIT_TTL_GRACE_MS,
+  getCols,
+  isDatabaseConfigured,
+} from '../db/mongodb.ts';
 import { logSecurityEvent } from './logger.ts';
 
 export interface DbRateLimitStore {
@@ -37,6 +43,10 @@ export function createMongoRateLimitStore(): DbRateLimitStore {
   return {
     async incrementAndGet({ key, windowMs, nowMs }) {
       const nextResetAtMs = nowMs + windowMs;
+      const nextTtlExpireAt = computeTtlExpireAtDate(
+        nextResetAtMs,
+        DEFAULT_RATE_LIMIT_TTL_GRACE_MS
+      );
       const cols = await getCols();
       const updated = await cols.rateLimits.findOneAndUpdate(
         { key },
@@ -56,6 +66,13 @@ export function createMongoRateLimitStore(): DbRateLimitStore {
                   { $lte: [{ $ifNull: ['$resetAtMs', 0] }, nowMs] },
                   nextResetAtMs,
                   { $ifNull: ['$resetAtMs', nextResetAtMs] },
+                ],
+              },
+              ttlExpireAt: {
+                $cond: [
+                  { $lte: [{ $ifNull: ['$resetAtMs', 0] }, nowMs] },
+                  nextTtlExpireAt,
+                  { $ifNull: ['$ttlExpireAt', nextTtlExpireAt] },
                 ],
               },
             },
@@ -216,6 +233,100 @@ export function recordOtpEmailIpAnomaly(params: {
   };
 }
 
+/**
+ * MongoDB-persisted variant of OTP email IP-spray anomaly detection so counts survive
+ * server restarts and remain consistent across multiple Node.js instances.
+ * Falls back safely to the bounded in-memory map if DB is unconfigured or temporarily unreachable.
+ */
+export async function recordOtpEmailIpAnomalyAsync(params: {
+  email: string;
+  ip: string;
+  windowMs?: number;
+  maxDistinctIps?: number;
+  nowMs?: number;
+}): Promise<{ suspicious: boolean; distinctIps: number; retryAfterSeconds: number }> {
+  const nowMs = params.nowMs ?? Date.now();
+  const windowMs = params.windowMs ?? 15 * 60 * 1000;
+  const maxDistinctIps = params.maxDistinctIps ?? 3;
+  const emailKey = hashRateLimitKey('otp_spray_email', params.email.trim().toLowerCase());
+  const ipHash = crypto
+    .createHash('sha256')
+    .update(params.ip || 'unknown')
+    .digest('hex')
+    .slice(0, 16);
+
+  if (isDatabaseConfigured()) {
+    try {
+      const cols = await getCols();
+      const nextResetAtMs = nowMs + windowMs;
+      const nextTtlExpireAt = computeTtlExpireAtDate(
+        nextResetAtMs,
+        DEFAULT_RATE_LIMIT_TTL_GRACE_MS
+      );
+      const updated = await cols.rateLimits.findOneAndUpdate(
+        { key: emailKey },
+        [
+          {
+            $set: {
+              key: emailKey,
+              ipHashes: {
+                $cond: [
+                  { $lte: [{ $ifNull: ['$resetAtMs', 0] }, nowMs] },
+                  [ipHash],
+                  { $setUnion: [{ $ifNull: ['$ipHashes', []] }, [ipHash]] },
+                ],
+              },
+              resetAtMs: {
+                $cond: [
+                  { $lte: [{ $ifNull: ['$resetAtMs', 0] }, nowMs] },
+                  nextResetAtMs,
+                  { $ifNull: ['$resetAtMs', nextResetAtMs] },
+                ],
+              },
+              ttlExpireAt: {
+                $cond: [
+                  { $lte: [{ $ifNull: ['$resetAtMs', 0] }, nowMs] },
+                  nextTtlExpireAt,
+                  { $ifNull: ['$ttlExpireAt', nextTtlExpireAt] },
+                ],
+              },
+            },
+          },
+          {
+            $set: {
+              count: { $size: '$ipHashes' },
+            },
+          },
+        ],
+        {
+          upsert: true,
+          returnDocument: 'after',
+          projection: { _id: 0, count: 1, resetAtMs: 1, ipHashes: 1 },
+        }
+      );
+
+      if (updated) {
+        const distinctIps = Array.isArray(updated.ipHashes)
+          ? updated.ipHashes.length
+          : updated.count;
+        const retryAfterSeconds = Math.max(
+          1,
+          Math.ceil(((updated.resetAtMs ?? nextResetAtMs) - nowMs) / 1000)
+        );
+        return {
+          suspicious: distinctIps > maxDistinctIps,
+          distinctIps,
+          retryAfterSeconds,
+        };
+      }
+    } catch {
+      // Fall through safely to bounded in-memory tracking
+    }
+  }
+
+  return recordOtpEmailIpAnomaly(params);
+}
+
 export function createDbRateLimitMiddleware(options: {
   prefix: string;
   windowMs: number;
@@ -297,10 +408,14 @@ export function createMongoOperationLockStore(): OperationLockStore {
   return {
     async tryClaimLock({ lockKey, ownerId, expiresAtMs, nowMs, nowIso }) {
       const cols = await getCols();
+      const ttlExpireAt = computeTtlExpireAtDate(
+        expiresAtMs,
+        DEFAULT_OPERATION_LOCK_TTL_GRACE_MS
+      );
       // 1. Reclaim an expired lock atomically if one exists
       const reclaimed = await cols.operationLocks.findOneAndUpdate(
         { lockKey, expiresAtMs: { $lte: nowMs } },
-        { $set: { ownerId, expiresAtMs, createdAt: nowIso } },
+        { $set: { ownerId, expiresAtMs, createdAt: nowIso, ttlExpireAt } },
         { returnDocument: 'after', projection: { _id: 0, ownerId: 1 } }
       );
       if (reclaimed) {
@@ -314,6 +429,7 @@ export function createMongoOperationLockStore(): OperationLockStore {
           ownerId,
           expiresAtMs,
           createdAt: nowIso,
+          ttlExpireAt,
         });
         return true;
       } catch (err) {

@@ -127,7 +127,7 @@ export async function issueUserSession(
     if (userRow) {
       const adminEmails = getConfiguredAdminEmails();
       resolvedRole =
-        userRow.role === 'admin' || adminEmails.has(userRow.email.toLowerCase())
+        userRow.role === 'admin' && adminEmails.has(userRow.email.toLowerCase())
           ? 'admin'
           : 'customer';
     }

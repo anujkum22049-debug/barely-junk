@@ -849,7 +849,9 @@ describe('Automatic Cleanup, Data Retention & System Maintenance System', () => 
       },
       async replaceActiveOtp() {},
       async markOtpUsed() {},
-      async incrementOtpAttempts() {},
+      async incrementOtpAttempts() {
+        return { attempts: 1, lockedOut: false };
+      },
       async claimOtpAndSignInOrRegister() {
         throw new Error('unused');
       },

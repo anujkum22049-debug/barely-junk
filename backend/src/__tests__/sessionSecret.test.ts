@@ -30,13 +30,13 @@ describe('SESSION_SECRET production validation', () => {
     );
   });
 
-  it('throws immediately in production when SESSION_SECRET is whitespace or under 16 chars', () => {
+  it('throws immediately in production when SESSION_SECRET is whitespace or under 32 chars', () => {
     process.env.NODE_ENV = 'production';
 
-    process.env.SESSION_SECRET = '                ';
+    process.env.SESSION_SECRET = '                                ';
     assert.throws(() => getSessionSecret(), /missing or insecure/);
 
-    process.env.SESSION_SECRET = 'too-short-15ch';
+    process.env.SESSION_SECRET = 'too-short-31-chars-123456789012';
     assert.throws(() => getSessionSecret(), /missing or insecure/);
   });
 
@@ -72,7 +72,8 @@ describe('SESSION_SECRET production validation', () => {
   it('validates secret strength consistently via isSecureSessionSecret', () => {
     assert.equal(isSecureSessionSecret('short'), false);
     assert.equal(isSecureSessionSecret('your-session-secret'), false);
-    assert.equal(isSecureSessionSecret('111111111111111111'), false);
-    assert.equal(isSecureSessionSecret('bj_prod_8492a71d9c3e5f02'), true);
+    assert.equal(isSecureSessionSecret('1111111111111111111111111111111111'), false);
+    assert.equal(isSecureSessionSecret('bj_prod_8492a71d9c3e5f02'), false);
+    assert.equal(isSecureSessionSecret('bj_prod_8492a71d9c3e5f02a1b2c3d4e5f60718'), true);
   });
 });

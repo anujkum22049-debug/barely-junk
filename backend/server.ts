@@ -19,6 +19,7 @@ import {
 } from './src/db/mongodb.ts';
 import { seedDatabaseIfEmpty } from './src/db/seed.ts';
 import {
+  assertProductionTransportConfig,
   getPositiveIntEnv,
   getSessionSecret,
   isLegacyAdminPath,
@@ -340,6 +341,7 @@ export function createApp(options: CreateAppOptions = {}) {
             'https://*.cashfree.com',
             'https://apis.google.com',
             'https://www.gstatic.com',
+            'https://challenges.cloudflare.com',
           ],
           styleSrc: [
             "'self'",
@@ -359,6 +361,7 @@ export function createApp(options: CreateAppOptions = {}) {
             'https://identitytoolkit.googleapis.com',
             'https://securetoken.googleapis.com',
             'https://accounts.google.com',
+            'https://challenges.cloudflare.com',
           ],
           frameSrc: [
             "'self'",
@@ -368,6 +371,7 @@ export function createApp(options: CreateAppOptions = {}) {
             'https://*.cashfree.com',
             'https://*.firebaseapp.com',
             'https://accounts.google.com',
+            'https://challenges.cloudflare.com',
           ],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
@@ -923,8 +927,9 @@ export function createApp(options: CreateAppOptions = {}) {
 }
 
 export async function startServer() {
-  // Fail fast in production if SESSION_SECRET is missing or insecure
+  // Fail fast in production if SESSION_SECRET is missing/insecure or APP_URL accidentally uses plain http://
   getSessionSecret();
+  assertProductionTransportConfig();
   logStartupReadinessWarnings();
 
   const dbConfigured = isDatabaseConfigured();

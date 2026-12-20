@@ -62,6 +62,7 @@ export interface EmailOtpDoc {
   usedAt: number | null;
   expiresAt: number;
   createdAt: number;
+  ttlExpireAt?: Date;
 }
 
 export interface AddressDoc {
@@ -287,6 +288,8 @@ export interface RateLimitDoc {
   key: string;
   count: number;
   resetAtMs: number;
+  ttlExpireAt?: Date;
+  ipHashes?: string[];
 }
 
 export interface OperationLockDoc {
@@ -294,6 +297,7 @@ export interface OperationLockDoc {
   ownerId: string;
   expiresAtMs: number;
   createdAt: string;
+  ttlExpireAt?: Date;
 }
 
 export interface CleanupRunDoc {

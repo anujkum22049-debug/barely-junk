@@ -189,7 +189,6 @@ export async function authenticateGoogleToken(
 ): Promise<AuthSessionResponse> {
   const data = await apiRequest<AuthSessionResponse>('/api/auth/google', {
     method: 'POST',
-    body: { idToken },
     headers: { Authorization: `Bearer ${idToken}` },
     skipAuthHeader: true,
   });
@@ -203,6 +202,17 @@ export async function fetchCurrentSession(): Promise<SessionMeResponse> {
 
 export function logoutSession(): Promise<{ ok: boolean }> {
   return apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+}
+
+export function logoutAllSessions(): Promise<{
+  ok: boolean;
+  revokedCount?: number;
+  message?: string;
+}> {
+  return apiRequest<{ ok: boolean; revokedCount?: number; message?: string }>(
+    '/api/auth/logout-all',
+    { method: 'POST' }
+  );
 }
 
 export async function updateProfileRequest(payload: {

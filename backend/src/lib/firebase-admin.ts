@@ -148,9 +148,24 @@ if (!getApps().length) {
 
 export const adminAuth = getAuth();
 
+export function resolveFirebaseCheckRevoked(
+  hasCredentials: boolean = hasFirebaseAdminCredentials,
+  isProd: boolean = process.env.NODE_ENV === 'production'
+): boolean {
+  // Always request revocation checks when service account credentials exist.
+  // In production, log a clear configuration error if credentials are missing rather than silently weakening.
+  if (hasCredentials) return true;
+  if (isProd && process.env.NODE_TEST_CONTEXT === undefined) {
+    console.warn(
+      '[firebase-admin] Revocation checking (checkRevoked: true) requires FIREBASE_SERVICE_ACCOUNT_JSON, FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY, or GOOGLE_APPLICATION_CREDENTIALS in production.'
+    );
+  }
+  return false;
+}
+
 export async function verifyFirebaseIdToken(
   idToken: string,
-  checkRevoked: boolean = hasFirebaseAdminCredentials
+  checkRevoked: boolean = resolveFirebaseCheckRevoked()
 ): Promise<DecodedIdToken> {
   return adminAuth.verifyIdToken(idToken, checkRevoked);
 }

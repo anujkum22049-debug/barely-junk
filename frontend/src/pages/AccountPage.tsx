@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   Loader2,
   Lock,
+  LogOut,
   User as UserIcon,
 } from 'lucide-react';
 import { SavedAddressesSection } from '../components/SavedAddressesSection';
@@ -10,12 +11,15 @@ import { useStore } from '../context/StoreContext';
 import { extractMobileDigits } from '../utils/address';
 
 export const AccountPage: React.FC = () => {
-  const { isAuthenticated, user, updateUserProfile, navigate } = useStore();
+  const { isAuthenticated, user, updateUserProfile, logoutAll, navigate } = useStore();
 
   const [name, setName] = useState(user.name);
   const [phone, setPhone] = useState(user.phone);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmLogoutAll, setConfirmLogoutAll] = useState(false);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [logoutAllError, setLogoutAllError] = useState('');
 
   useEffect(() => {
     setName(user.name);
@@ -200,6 +204,73 @@ export const AccountPage: React.FC = () => {
       </section>
 
       <SavedAddressesSection />
+
+      <section className="bg-white rounded-2xl border border-[#EAE5D9] p-6 sm:p-8 space-y-4">
+        <div className="space-y-1">
+          <h2 className="font-display text-lg font-bold text-[#1D3F1E]">
+            Account Security
+          </h2>
+          <p className="text-xs sm:text-sm text-neutral-600">
+            Sign out of every browser and device currently logged into your account.
+          </p>
+        </div>
+
+        {logoutAllError && (
+          <p role="alert" className="text-xs font-medium text-red-600">
+            {logoutAllError}
+          </p>
+        )}
+
+        {!confirmLogoutAll ? (
+          <button
+            type="button"
+            onClick={() => {
+              setLogoutAllError('');
+              setConfirmLogoutAll(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-sm font-semibold transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Log Out From All Devices</span>
+          </button>
+        ) : (
+          <div className="p-4 rounded-xl border border-red-200 bg-red-50/70 space-y-3">
+            <p className="text-xs sm:text-sm text-red-900 font-medium">
+              Are you sure? You will be signed out here and on all other devices immediately.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={loggingOutAll}
+                onClick={async () => {
+                  setLoggingOutAll(true);
+                  setLogoutAllError('');
+                  const res = await logoutAll();
+                  if (!res.ok) {
+                    setLogoutAllError(res.message);
+                    setLoggingOutAll(false);
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+              >
+                {loggingOutAll && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{loggingOutAll ? 'Signing Out...' : 'Yes, Log Out Everywhere'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={loggingOutAll}
+                onClick={() => {
+                  setConfirmLogoutAll(false);
+                  setLogoutAllError('');
+                }}
+                className="px-4 py-2 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-700 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 };

@@ -2,7 +2,13 @@ import crypto from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import type { UserDoc } from '../db/collections.ts';
-import { getCols, runMongoTransaction } from '../db/mongodb.ts';
+import {
+  computeTtlExpireAtDate,
+  getCols,
+  getOtpTtlGraceMs,
+  isDatabaseConfigured,
+  runMongoTransaction,
+} from '../db/mongodb.ts';
 import { getConfiguredAdminEmails } from '../db/seed.ts';
 import { verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import {
@@ -17,10 +23,14 @@ import {
   verifyCaptchaTokenIfConfigured,
 } from '../services/config.ts';
 import {
+  acquireOperationLockWithStore,
   consumeRateLimitBucket,
   createDbRateLimitMiddleware,
+  createMongoOperationLockStore,
   isRateLimitBucketExceeded,
-  recordOtpEmailIpAnomaly,
+  type OperationLockStore,
+  recordOtpEmailIpAnomalyAsync,
+  releaseOperationLockWithStore,
 } from '../services/dbRateLimitAndLocks.ts';
 import { logError, logSecurityEvent } from '../services/logger.ts';
 import {
@@ -64,10 +74,9 @@ export interface AuthStore {
   markOtpUsed(otpId: string, nowMs: number): Promise<void>;
   incrementOtpAttempts(
     otpId: string,
-    nextAttempts: number,
-    nowMs: number,
-    lockOut: boolean
-  ): Promise<void>;
+    maxAttempts: number,
+    nowMs: number
+  ): Promise<{ attempts: number; lockedOut: boolean } | null>;
   claimOtpAndSignInOrRegister(params: {
     otpId: string;
     nowMs: number;
@@ -96,6 +105,7 @@ export interface AuthStore {
   }): Promise<{ user: DbUserRow; isReturningUser: boolean; linked: boolean }>;
   revokeSessionById(sessionId: string, nowMs: number): Promise<void>;
   revokeSessionByTokenHash(tokenHash: string, nowMs: number): Promise<void>;
+  revokeAllSessionsForUser?(userId: string, nowMs: number): Promise<number>;
   markSessionReauthenticated(sessionId: string, nowMs: number): Promise<void>;
   updateUserProfile(params: {
     userId: string;
@@ -159,6 +169,7 @@ export function createMongoAuthStore(): AuthStore {
             usedAt: null,
             expiresAt,
             createdAt: nowMs,
+            ttlExpireAt: computeTtlExpireAtDate(expiresAt, getOtpTtlGraceMs()),
           },
           { session }
         );
@@ -170,17 +181,28 @@ export function createMongoAuthStore(): AuthStore {
       await cols.emailOtps.updateOne({ id: otpId }, { $set: { usedAt: nowMs } });
     },
 
-    async incrementOtpAttempts(otpId, nextAttempts, nowMs, lockOut) {
+    async incrementOtpAttempts(otpId, maxAttempts, nowMs) {
       const cols = await getCols();
-      await cols.emailOtps.updateOne(
-        { id: otpId },
-        {
-          $set: {
-            attempts: nextAttempts,
-            ...(lockOut ? { usedAt: nowMs } : {}),
-          },
-        }
+      const updated = await cols.emailOtps.findOneAndUpdate(
+        { id: otpId, usedAt: null, attempts: { $lt: maxAttempts } },
+        { $inc: { attempts: 1 } },
+        { returnDocument: 'after', projection: { _id: 0, attempts: 1 } }
       );
+      if (!updated) {
+        await cols.emailOtps.updateOne(
+          { id: otpId, usedAt: null, attempts: { $gte: maxAttempts } },
+          { $set: { usedAt: nowMs } }
+        );
+        return null;
+      }
+      const lockedOut = updated.attempts >= maxAttempts;
+      if (lockedOut) {
+        await cols.emailOtps.updateOne(
+          { id: otpId, usedAt: null, attempts: { $gte: maxAttempts } },
+          { $set: { usedAt: nowMs } }
+        );
+      }
+      return { attempts: updated.attempts, lockedOut };
     },
 
     async claimOtpAndSignInOrRegister({
@@ -195,7 +217,12 @@ export function createMongoAuthStore(): AuthStore {
       const cols = await getCols();
       return runMongoTransaction(async (session) => {
         const claimedOtp = await cols.emailOtps.findOneAndUpdate(
-          { id: otpId, usedAt: null },
+          {
+            id: otpId,
+            usedAt: null,
+            expiresAt: { $gt: nowMs },
+            attempts: { $lt: MAX_OTP_ATTEMPTS },
+          },
           { $set: { usedAt: nowMs } },
           {
             session,
@@ -506,6 +533,15 @@ export function createMongoAuthStore(): AuthStore {
       );
     },
 
+    async revokeAllSessionsForUser(userId, nowMs) {
+      const cols = await getCols();
+      const result = await cols.sessions.updateMany(
+        { userId, revokedAt: null },
+        { $set: { revokedAt: nowMs } }
+      );
+      return result.modifiedCount ?? 0;
+    },
+
     async markSessionReauthenticated(sessionId, nowMs) {
       const cols = await getCols();
       await cols.sessions.updateOne(
@@ -774,9 +810,31 @@ export interface CreateAuthRouterDeps {
   getAdminEmails?: () => Set<string>;
   otpRequestLimiter?: RequestHandler;
   otpVerifyLimiter?: RequestHandler;
+  otpRequestLockStore?: OperationLockStore;
   optionalAuthMiddleware?: RequestHandler;
   requireAuthMiddleware?: RequestHandler;
   now?: () => number;
+}
+
+const memoryOtpRequestLocks = new Map<string, { ownerId: string; expiresAtMs: number }>();
+
+function createMemoryOtpRequestLockStore(): OperationLockStore {
+  return {
+    async tryClaimLock({ lockKey, ownerId, expiresAtMs, nowMs }) {
+      const existing = memoryOtpRequestLocks.get(lockKey);
+      if (existing && existing.expiresAtMs > nowMs) {
+        return false;
+      }
+      memoryOtpRequestLocks.set(lockKey, { ownerId, expiresAtMs });
+      return true;
+    },
+    async releaseLock({ lockKey, ownerId }) {
+      const existing = memoryOtpRequestLocks.get(lockKey);
+      if (existing && existing.ownerId === ownerId) {
+        memoryOtpRequestLocks.delete(lockKey);
+      }
+    },
+  };
 }
 
 export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
@@ -787,6 +845,8 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
   const issueSession = deps.issueUserSession ?? issueUserSession;
   const getAdminEmails = deps.getAdminEmails ?? getConfiguredAdminEmails;
   const now = deps.now ?? (() => Date.now());
+  const defaultLockStore = deps.otpRequestLockStore
+    ?? (deps.store ? createMemoryOtpRequestLockStore() : createMongoOperationLockStore());
 
   const otpIpLimitMax = getPositiveIntEnv('OTP_LIMIT_PER_IP', 10, 3, 100);
   const otpEmailLimitMax = getPositiveIntEnv('OTP_LIMIT_PER_EMAIL', 3, 2, 30);
@@ -858,7 +918,7 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
       const nowMs = now();
 
       // Anti-bot spray detection: >3 distinct IPs requesting OTP for same email within 15 minutes
-      const anomaly = recordOtpEmailIpAnomaly({
+      const anomaly = await recordOtpEmailIpAnomalyAsync({
         email: normalizedEmail,
         ip: clientIp,
         nowMs,
@@ -878,134 +938,153 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
         return;
       }
 
-      // Per-IP signup throttle
-      if (parsed.data.mode === 'signup') {
-        const signupIpBucket = await consumeRateLimitBucket({
-          prefix: 'auth_signup_ip',
-          identifier: clientIp,
-          windowMs: 60 * 60 * 1000,
-          max: signupIpLimitMax,
-          nowMs,
+      // Serialize concurrent OTP requests for the same email so cooldown and quota cannot be raced
+      const emailLockKey = `otp_req:${crypto.createHash('sha256').update(normalizedEmail).digest('hex').slice(0, 32)}`;
+      const useDbLock = Boolean(deps.otpRequestLockStore) || (!deps.store && isDatabaseConfigured());
+      const activeLockStore = useDbLock ? defaultLockStore : createMemoryOtpRequestLockStore();
+      const lock = await acquireOperationLockWithStore(activeLockStore, emailLockKey, 15_000, nowMs);
+      if (!lock.acquired) {
+        res.setHeader('Retry-After', '5');
+        res.status(429).json({
+          code: 'OTP_COOLDOWN',
+          retryAfterSeconds: 5,
+          message: 'A verification code request is already in progress. Please wait a few seconds.',
         });
-        if (!signupIpBucket.allowed) {
-          logSecurityEvent('security.signup_rate_limited', req, {
-            retryAfterSeconds: signupIpBucket.retryAfterSeconds,
-          });
-          res.setHeader('Retry-After', String(signupIpBucket.retryAfterSeconds));
+        return;
+      }
+
+      try {
+        // Check resend cooldown BEFORE consuming per-email or signup quotas so impatient retries do not burn quota
+        const latestActiveOtp = await store.getLatestActiveOtp(normalizedEmail);
+
+        if (
+          latestActiveOtp &&
+          latestActiveOtp.expiresAt > nowMs &&
+          nowMs - latestActiveOtp.createdAt < OTP_RESEND_COOLDOWN_MS
+        ) {
+          const retryAfterSeconds = Math.max(
+            1,
+            Math.ceil((OTP_RESEND_COOLDOWN_MS - (nowMs - latestActiveOtp.createdAt)) / 1000)
+          );
+          res.setHeader('Retry-After', String(retryAfterSeconds));
           res.status(429).json({
-            code: 'RATE_LIMITED',
-            retryAfterSeconds: signupIpBucket.retryAfterSeconds,
-            message:
-              'Too many new account signups from this network. Please try again later.',
+            code: 'OTP_COOLDOWN',
+            retryAfterSeconds,
+            message: `Please wait ${retryAfterSeconds}s before requesting another verification code.`,
           });
           return;
         }
-      }
 
-      // Per-email OTP request rate limit
-      const emailBucket = await consumeRateLimitBucket({
-        prefix: 'auth_otp_email',
-        identifier: normalizedEmail,
-        windowMs: 15 * 60 * 1000,
-        max: otpEmailLimitMax,
-        nowMs,
-      });
-      if (!emailBucket.allowed) {
-        logSecurityEvent('security.otp_email_rate_limited', req, {
+        // Per-IP signup throttle
+        if (parsed.data.mode === 'signup') {
+          const signupIpBucket = await consumeRateLimitBucket({
+            prefix: 'auth_signup_ip',
+            identifier: clientIp,
+            windowMs: 60 * 60 * 1000,
+            max: signupIpLimitMax,
+            nowMs,
+          });
+          if (!signupIpBucket.allowed) {
+            logSecurityEvent('security.signup_rate_limited', req, {
+              retryAfterSeconds: signupIpBucket.retryAfterSeconds,
+            });
+            res.setHeader('Retry-After', String(signupIpBucket.retryAfterSeconds));
+            res.status(429).json({
+              code: 'RATE_LIMITED',
+              retryAfterSeconds: signupIpBucket.retryAfterSeconds,
+              message:
+                'Too many new account signups from this network. Please try again later.',
+            });
+            return;
+          }
+        }
+
+        // Per-email OTP request rate limit
+        const emailBucket = await consumeRateLimitBucket({
+          prefix: 'auth_otp_email',
+          identifier: normalizedEmail,
+          windowMs: 15 * 60 * 1000,
+          max: otpEmailLimitMax,
+          nowMs,
+        });
+        if (!emailBucket.allowed) {
+          logSecurityEvent('security.otp_email_rate_limited', req, {
+            email: normalizedEmail,
+            retryAfterSeconds: emailBucket.retryAfterSeconds,
+          });
+          res.setHeader('Retry-After', String(emailBucket.retryAfterSeconds));
+          res.status(429).json({
+            code: 'RATE_LIMITED',
+            retryAfterSeconds: emailBucket.retryAfterSeconds,
+            message:
+              'Too many verification code requests for this email. Please wait a few minutes.',
+          });
+          return;
+        }
+
+        const existingUser = await store.findUserByEmail(normalizedEmail);
+        const isReturningUser = Boolean(existingUser);
+        const purpose: 'signin' | 'signup' = isReturningUser ? 'signin' : parsed.data.mode;
+        const code = String(crypto.randomInt(100000, 1000000));
+        const codeHash = hashOtpCode(normalizedEmail, code);
+        const ttlMs = getOtpTtlMs();
+        const ttlMinutes = getOtpTtlMinutes();
+        const expiresAt = nowMs + ttlMs;
+
+        if (!deps.sendOtpEmail && isProductionEnv() && !isSmtpConfigured()) {
+          res.status(424).json({
+            code: 'SMTP_NOT_CONFIGURED',
+            message:
+              'Email verification is temporarily unavailable. Please try again later or continue with Google.',
+          });
+          return;
+        }
+
+        // Never include existing account name in email or HTTP payload to prevent enumeration
+        const submittedName = parsed.data.username?.trim() || '';
+
+        let delivery: { deliveredVia: 'smtp' | 'dev-preview'; previewCode?: string };
+        try {
+          delivery = await deliverOtpEmail({
+            to: normalizedEmail,
+            code,
+            username: submittedName || undefined,
+            purpose,
+          });
+        } catch (error) {
+          logError('auth.otp_email_delivery_failed', error);
+          res.status(424).json({
+            code: 'OTP_DELIVERY_FAILED',
+            message: 'Unable to send verification code right now. Please try again shortly.',
+          });
+          return;
+        }
+
+        await store.replaceActiveOtp({
           email: normalizedEmail,
-          retryAfterSeconds: emailBucket.retryAfterSeconds,
-        });
-        res.setHeader('Retry-After', String(emailBucket.retryAfterSeconds));
-        res.status(429).json({
-          code: 'RATE_LIMITED',
-          retryAfterSeconds: emailBucket.retryAfterSeconds,
-          message:
-            'Too many verification code requests for this email. Please wait a few minutes.',
-        });
-        return;
-      }
-
-      const latestActiveOtp = await store.getLatestActiveOtp(normalizedEmail);
-
-      if (
-        latestActiveOtp &&
-        latestActiveOtp.expiresAt > nowMs &&
-        nowMs - latestActiveOtp.createdAt < OTP_RESEND_COOLDOWN_MS
-      ) {
-        const retryAfterSeconds = Math.max(
-          1,
-          Math.ceil((OTP_RESEND_COOLDOWN_MS - (nowMs - latestActiveOtp.createdAt)) / 1000)
-        );
-        res.setHeader('Retry-After', String(retryAfterSeconds));
-        res.status(429).json({
-          code: 'OTP_COOLDOWN',
-          retryAfterSeconds,
-          message: `Please wait ${retryAfterSeconds}s before requesting another verification code.`,
-        });
-        return;
-      }
-
-      const existingUser = await store.findUserByEmail(normalizedEmail);
-      const isReturningUser = Boolean(existingUser);
-      const purpose: 'signin' | 'signup' = isReturningUser ? 'signin' : parsed.data.mode;
-      const code = String(crypto.randomInt(100000, 1000000));
-      const codeHash = hashOtpCode(normalizedEmail, code);
-      const ttlMs = getOtpTtlMs();
-      const ttlMinutes = getOtpTtlMinutes();
-      const expiresAt = nowMs + ttlMs;
-
-      if (!deps.sendOtpEmail && isProductionEnv() && !isSmtpConfigured()) {
-        res.status(424).json({
-          code: 'SMTP_NOT_CONFIGURED',
-          message:
-            'Email OTP cannot be sent because server SMTP settings (SMTP_HOST, SMTP_USER, SMTP_PASS) are not configured.',
-        });
-        return;
-      }
-
-      // Never include existing account name in email or HTTP payload to prevent enumeration
-      const submittedName = parsed.data.username?.trim() || '';
-
-      let delivery: { deliveredVia: 'smtp' | 'dev-preview'; previewCode?: string };
-      try {
-        delivery = await deliverOtpEmail({
-          to: normalizedEmail,
-          code,
-          username: submittedName || undefined,
+          codeHash,
           purpose,
+          pendingName: isReturningUser ? existingUser!.name : submittedName,
+          expiresAt,
+          nowMs,
         });
-      } catch (error) {
-        logError('auth.otp_email_delivery_failed', error);
-        res.status(424).json({
-          code: 'OTP_DELIVERY_FAILED',
-          message:
-            error instanceof Error && error.message.trim()
-              ? error.message
-              : 'Unable to send verification code right now.',
+
+        const allowOtpPreview = !isProductionEnv();
+        // Strictly uniform HTTP response regardless of whether account exists (anti-enumeration)
+        res.json({
+          ok: true,
+          deliveredVia: allowOtpPreview ? delivery.deliveredVia : 'smtp',
+          expiresInSeconds: Math.round(ttlMs / 1000),
+          ...(allowOtpPreview && delivery.previewCode
+            ? { devOtpPreview: delivery.previewCode }
+            : {}),
+          message: `Verification code sent to ${normalizedEmail}. Valid for ${ttlMinutes} minutes.`,
         });
-        return;
+      } finally {
+        await releaseOperationLockWithStore(activeLockStore, emailLockKey, lock.ownerId).catch(
+          () => undefined
+        );
       }
-
-      await store.replaceActiveOtp({
-        email: normalizedEmail,
-        codeHash,
-        purpose,
-        pendingName: isReturningUser ? existingUser!.name : submittedName,
-        expiresAt,
-        nowMs,
-      });
-
-      const allowOtpPreview = !isProductionEnv();
-      // Strictly uniform HTTP response regardless of whether account exists (anti-enumeration)
-      res.json({
-        ok: true,
-        deliveredVia: allowOtpPreview ? delivery.deliveredVia : 'smtp',
-        expiresInSeconds: Math.round(ttlMs / 1000),
-        ...(allowOtpPreview && delivery.previewCode
-          ? { devOtpPreview: delivery.previewCode }
-          : {}),
-        message: `Verification code sent to ${normalizedEmail}. Valid for ${ttlMinutes} minutes.`,
-      });
     } catch (err) {
       next(err);
     }
@@ -1076,12 +1155,10 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
 
       const candidateHash = hashOtpCode(normalizedEmail, parsed.data.otp);
       if (!timingSafeHexEqual(latestOtp.codeHash, candidateHash)) {
-        const nextAttempts = latestOtp.attempts + 1;
-        await store.incrementOtpAttempts(
+        const attemptResult = await store.incrementOtpAttempts(
           latestOtp.id,
-          nextAttempts,
-          nowMs,
-          nextAttempts >= MAX_OTP_ATTEMPTS
+          MAX_OTP_ATTEMPTS,
+          nowMs
         );
         await consumeRateLimitBucket({
           prefix: 'otp_fail_acct',
@@ -1092,15 +1169,22 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
         });
         logSecurityEvent('security.otp_verify_failed', req, {
           email: normalizedEmail,
-          attempts: nextAttempts,
+          attempts: attemptResult?.attempts ?? MAX_OTP_ATTEMPTS,
         });
+
+        if (!attemptResult) {
+          res.status(429).json({
+            code: 'OTP_LOCKED',
+            message: 'Maximum verification attempts exceeded. Request a new code.',
+          });
+          return;
+        }
 
         res.status(400).json({
           code: 'OTP_INVALID',
-          message:
-            nextAttempts >= MAX_OTP_ATTEMPTS
-              ? 'Too many incorrect codes. Please request a fresh verification code.'
-              : 'Incorrect verification code. Please check and try again.',
+          message: attemptResult.lockedOut
+            ? 'Too many incorrect codes. Please request a fresh verification code.'
+            : 'Incorrect verification code. Please check and try again.',
         });
         return;
       }
@@ -1394,12 +1478,10 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
 
         const candidateHash = hashOtpCode(normalizedEmail, parsed.data.otp);
         if (!timingSafeHexEqual(latestOtp.codeHash, candidateHash)) {
-          const nextAttempts = latestOtp.attempts + 1;
-          await store.incrementOtpAttempts(
+          const attemptResult = await store.incrementOtpAttempts(
             latestOtp.id,
-            nextAttempts,
-            nowMs,
-            nextAttempts >= MAX_OTP_ATTEMPTS
+            MAX_OTP_ATTEMPTS,
+            nowMs
           );
           await consumeRateLimitBucket({
             prefix: 'otp_fail_acct',
@@ -1411,10 +1493,20 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
           logSecurityEvent('security.admin_step_up_failed', req, {
             userId: user.id,
             method: 'otp',
+            attempts: attemptResult?.attempts ?? MAX_OTP_ATTEMPTS,
           });
+          if (!attemptResult) {
+            res.status(429).json({
+              code: 'OTP_LOCKED',
+              message: 'Maximum verification attempts exceeded. Request a new code.',
+            });
+            return;
+          }
           res.status(400).json({
             code: 'OTP_INVALID',
-            message: 'Incorrect verification code. Please check and try again.',
+            message: attemptResult.lockedOut
+              ? 'Too many incorrect codes. Please request a fresh verification code.'
+              : 'Incorrect verification code. Please check and try again.',
           });
           return;
         }
@@ -1514,6 +1606,32 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
       }
       clearSessionCookie(res);
       res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/logout-all', requireAuthMw, async (req: AuthRequest, res, next) => {
+    try {
+      const userId = req.auth!.user.id;
+      const nowMs = now();
+      let revokedCount = 0;
+      if (store.revokeAllSessionsForUser) {
+        revokedCount = await store.revokeAllSessionsForUser(userId, nowMs);
+      } else if (req.auth?.sessionId) {
+        await store.revokeSessionById(req.auth.sessionId, nowMs);
+        revokedCount = 1;
+      }
+      clearSessionCookie(res);
+      logSecurityEvent('security.logout_all_devices', req, {
+        userId,
+        revokedCount,
+      });
+      res.json({
+        ok: true,
+        revokedCount,
+        message: 'Signed out from all active devices.',
+      });
     } catch (err) {
       next(err);
     }

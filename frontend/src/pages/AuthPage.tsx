@@ -2,8 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Loader2, Mail, User, WifiOff } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AnimatedBrandCrest, EASE_OUT_EXPO } from '../components/MotionPrimitives';
+import { TurnstileWidget } from '../components/TurnstileWidget';
 import { useStore } from '../context/StoreContext';
 import { isValidEmail } from '../utils/address';
+
+const TURNSTILE_SITE_KEY = (
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_TURNSTILE_SITE_KEY ?? ''
+).trim();
 
 export const AuthPage: React.FC = () => {
   const {
@@ -29,6 +34,12 @@ export const AuthPage: React.FC = () => {
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaResetCounter, setCaptchaResetCounter] = useState(0);
+  const [captchaMessage, setCaptchaMessage] = useState('');
+  const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number | null>(null);
+  const [resendAvailableAtMs, setResendAvailableAtMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     if (googleRedirectError) {
@@ -36,6 +47,23 @@ export const AuthPage: React.FC = () => {
       clearGoogleRedirectError();
     }
   }, [clearGoogleRedirectError, googleRedirectError]);
+
+  useEffect(() => {
+    if (otpStep !== 'verify' && !resendAvailableAtMs) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpStep, resendAvailableAtMs]);
+
+  const otpSecondsLeft = otpExpiresAtMs
+    ? Math.max(0, Math.ceil((otpExpiresAtMs - nowMs) / 1000))
+    : null;
+  const resendSecondsLeft = resendAvailableAtMs
+    ? Math.max(0, Math.ceil((resendAvailableAtMs - nowMs) / 1000))
+    : 0;
+  const isOtpExpired = otpStep === 'verify' && otpSecondsLeft === 0;
 
   const busy = sendingOtp || verifyingOtp || googleLoading;
 
@@ -48,6 +76,11 @@ export const AuthPage: React.FC = () => {
     setError('');
     setInfoBanner('');
     setDevOtpPreview(null);
+    setCaptchaToken('');
+    setCaptchaMessage('');
+    setCaptchaResetCounter((n) => n + 1);
+    setOtpExpiresAtMs(null);
+    setResendAvailableAtMs(null);
   };
 
   const handleSingleClickGoogle = async () => {
@@ -101,14 +134,22 @@ export const AuthPage: React.FC = () => {
       return;
     }
 
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError('Please complete the security check below before requesting a code.');
+      return;
+    }
+
     setError('');
     setInfoBanner('');
+    setCaptchaMessage('');
     setSendingOtp(true);
+    const tokenToSend = captchaToken || undefined;
     try {
       const res = await requestEmailOtpLogin({
         email: normalizedEmail,
         username: authMode === 'signup' && trimmedUsername.length >= 2 ? trimmedUsername : undefined,
         mode: authMode,
+        captchaToken: tokenToSend,
       });
 
       if (!res || typeof res !== 'object') {
@@ -127,14 +168,38 @@ export const AuthPage: React.FC = () => {
       setInfoBanner(res.message);
       setOtp('');
       setRegistrationToken('');
+      const currentMs = Date.now();
+      const ttlSeconds =
+        typeof res.expiresInSeconds === 'number' && res.expiresInSeconds > 0
+          ? res.expiresInSeconds
+          : 300;
+      setOtpExpiresAtMs(currentMs + ttlSeconds * 1000);
+      setResendAvailableAtMs(currentMs + 60 * 1000);
+      setNowMs(currentMs);
       setOtpStep('verify');
     } catch (err) {
+      const apiErrData = (
+        err as { data?: { code?: string; retryAfterSeconds?: number } }
+      )?.data;
+      if (
+        apiErrData?.code === 'OTP_COOLDOWN' &&
+        typeof apiErrData.retryAfterSeconds === 'number' &&
+        apiErrData.retryAfterSeconds > 0
+      ) {
+        const currentMs = Date.now();
+        setResendAvailableAtMs(currentMs + apiErrData.retryAfterSeconds * 1000);
+        setNowMs(currentMs);
+      }
       setError(
         err instanceof Error
           ? err.message
           : 'Unable to send verification code. Please try again.'
       );
     } finally {
+      if (TURNSTILE_SITE_KEY) {
+        setCaptchaToken('');
+        setCaptchaResetCounter((n) => n + 1);
+      }
       setSendingOtp(false);
     }
   };
@@ -389,6 +454,30 @@ export const AuthPage: React.FC = () => {
                   </div>
                 </div>
 
+                {TURNSTILE_SITE_KEY && (
+                  <div className="space-y-1.5">
+                    <TurnstileWidget
+                      siteKey={TURNSTILE_SITE_KEY}
+                      resetCounter={captchaResetCounter}
+                      onToken={(token) => {
+                        setCaptchaToken(token);
+                        setCaptchaMessage('');
+                      }}
+                      onExpire={() => {
+                        setCaptchaToken('');
+                        setCaptchaMessage('Security check expired. Please verify again.');
+                      }}
+                      onError={() => {
+                        setCaptchaToken('');
+                        setCaptchaMessage('Could not load security check. Please retry.');
+                      }}
+                    />
+                    {captchaMessage && (
+                      <p className="text-[11px] text-amber-700 text-center">{captchaMessage}</p>
+                    )}
+                  </div>
+                )}
+
                 {error && (
                   <p role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
                     {error}
@@ -514,6 +603,21 @@ export const AuthPage: React.FC = () => {
                     disabled={busy}
                     className="w-full px-4 py-2.5 text-center tracking-[0.45em] font-display text-lg font-bold bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] tabular-nums transition-colors"
                   />
+                  {otpSecondsLeft !== null && (
+                    <p
+                      className={`mt-2 text-xs text-center tabular-nums font-medium ${
+                        otpSecondsLeft === 0
+                          ? 'text-red-600'
+                          : otpSecondsLeft <= 60
+                            ? 'text-amber-700'
+                            : 'text-neutral-600'
+                      }`}
+                    >
+                      {otpSecondsLeft === 0
+                        ? 'This code has expired. Please request a new verification code.'
+                        : `Code expires in ${Math.floor(otpSecondsLeft / 60)}:${String(otpSecondsLeft % 60).padStart(2, '0')}`}
+                    </p>
+                  )}
                   {devOtpPreview && (
                     <div className="mt-2.5 p-2.5 rounded-xl bg-[#FDF5E4] border border-[#EED9AF] text-xs text-[#7A4F0B] flex items-center justify-between gap-2">
                       <span>Development Email Preview Code:</span>
@@ -532,7 +636,7 @@ export const AuthPage: React.FC = () => {
 
                 <motion.button
                   type="submit"
-                  disabled={busy || !isOnline}
+                  disabled={busy || !isOnline || isOtpExpired}
                   whileTap={{ scale: 0.985 }}
                   className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
@@ -546,14 +650,40 @@ export const AuthPage: React.FC = () => {
                   </span>
                 </motion.button>
 
+                {TURNSTILE_SITE_KEY && (
+                  <div className="space-y-1.5 pt-1">
+                    <TurnstileWidget
+                      siteKey={TURNSTILE_SITE_KEY}
+                      resetCounter={captchaResetCounter}
+                      onToken={(token) => {
+                        setCaptchaToken(token);
+                        setCaptchaMessage('');
+                      }}
+                      onExpire={() => {
+                        setCaptchaToken('');
+                        setCaptchaMessage('Security check expired. Please verify again before resending.');
+                      }}
+                      onError={() => {
+                        setCaptchaToken('');
+                        setCaptchaMessage('Could not load security check. Please retry.');
+                      }}
+                    />
+                    {captchaMessage && (
+                      <p className="text-[11px] text-amber-700 text-center">{captchaMessage}</p>
+                    )}
+                  </div>
+                )}
+
                 <div className="text-center">
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || resendSecondsLeft > 0 || (Boolean(TURNSTILE_SITE_KEY) && !captchaToken)}
                     onClick={triggerOtpRequest}
-                    className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer disabled:opacity-50"
+                    className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline tabular-nums"
                   >
-                    Resend verification code
+                    {resendSecondsLeft > 0
+                      ? `Resend verification code in ${resendSecondsLeft}s`
+                      : 'Resend verification code'}
                   </button>
                 </div>
               </motion.form>

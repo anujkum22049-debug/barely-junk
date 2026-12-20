@@ -89,12 +89,20 @@ export function createInMemoryAuthStore() {
       if (row) row.usedAt = nowMs;
     },
 
-    async incrementOtpAttempts(otpId, nextAttempts, nowMs, lockOut) {
+    async incrementOtpAttempts(otpId, maxAttempts, nowMs) {
       const row = otpsById.get(otpId);
-      if (row) {
-        row.attempts = nextAttempts;
-        if (lockOut) row.usedAt = nowMs;
+      if (!row || row.usedAt !== null || row.attempts >= maxAttempts) {
+        if (row && row.usedAt === null && row.attempts >= maxAttempts) {
+          row.usedAt = nowMs;
+        }
+        return null;
       }
+      row.attempts += 1;
+      const lockedOut = row.attempts >= maxAttempts;
+      if (lockedOut) {
+        row.usedAt = nowMs;
+      }
+      return { attempts: row.attempts, lockedOut };
     },
 
     async claimOtpAndSignInOrRegister({
@@ -273,7 +281,11 @@ export function createInMemoryAuthStore() {
 async function withAuthServer(
   options: {
     store: AuthStore;
-    sentOtps: Array<{ to: string; code: string; purpose: string }>;
+    sentOtps?: Array<{ to: string; code: string; purpose: string }>;
+    sendOtpEmail?: (args: { to: string; code: string; purpose: 'signin' | 'signup' }) => Promise<{
+      deliveredVia: 'smtp' | 'dev-preview';
+      previewCode?: string;
+    }>;
     googleDecoder?: (token: string) => Promise<{
       uid: string;
       email?: string;
@@ -296,10 +308,12 @@ async function withAuthServer(
       optionalAuthMiddleware: passThrough,
       requireAuthMiddleware: passThrough,
       getAdminEmails: () => new Set(['founder@barelyjunk.in']),
-      sendOtpEmail: async ({ to, code, purpose }) => {
-        options.sentOtps.push({ to, code, purpose });
-        return { deliveredVia: 'dev-preview', previewCode: code };
-      },
+      sendOtpEmail:
+        options.sendOtpEmail ??
+        (async ({ to, code, purpose }) => {
+          options.sentOtps?.push({ to, code, purpose });
+          return { deliveredVia: 'dev-preview', previewCode: code };
+        }),
       verifyFirebaseIdToken:
         options.googleDecoder ??
         (async (token) => {
@@ -956,7 +970,8 @@ describe('Authentication Flow: Registration vs Login & Null/Invalid Response Saf
         assert.match(failRes.headers.get('content-type') || '', /application\/json/);
         const failJson = (await failRes.json()) as { code: string; message: string };
         assert.equal(failJson.code, 'OTP_DELIVERY_FAILED');
-        assert.match(failJson.message, /SMTP connection refused/);
+        assert.doesNotMatch(failJson.message, /SMTP connection refused/i);
+        assert.match(failJson.message, /Unable to send verification code/i);
       } finally {
         await new Promise<void>((resolve, reject) =>
           failServer.close((err) => (err ? reject(err) : resolve()))
@@ -990,5 +1005,139 @@ describe('Authentication Flow: Registration vs Login & Null/Invalid Response Saf
       new Error('Firebase: Error (auth/popup-closed-by-user).')
     );
     assert.match(popupClosed, /closed before completing sign-in/);
+  });
+
+  it('counts failed OTP attempts atomically under concurrent bursts and blocks verification after lockout', async () => {
+    const { store, otpsById } = createInMemoryAuthStore();
+    const sentOtps: Array<{ to: string; code: string; purpose: string }> = [];
+
+    await withAuthServer(
+      {
+        store,
+        sendOtpEmail: async ({ to, code, purpose }) => {
+          sentOtps.push({ to, code, purpose });
+          return { deliveredVia: 'dev-preview', previewCode: code };
+        },
+      },
+      async (baseUrl) => {
+        const reqRes = await fetch(`${baseUrl}/api/auth/otp/request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'burst@example.com', mode: 'signin' }),
+        });
+        assert.equal(reqRes.status, 200);
+        const realCode = sentOtps[0].code;
+        const wrongCode = realCode === '000000' ? '111111' : '000000';
+
+        const responses = await Promise.all(
+          Array.from({ length: 8 }, () =>
+            fetch(`${baseUrl}/api/auth/otp/verify`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email: 'burst@example.com', otp: wrongCode }),
+            })
+          )
+        );
+        const statuses = responses.map((r) => r.status);
+        assert.ok(statuses.every((s) => s === 400 || s === 429));
+
+        const allRows = Array.from(otpsById.values());
+        assert.equal(allRows.length, 1);
+        assert.equal(allRows[0].attempts, 5);
+        assert.notEqual(allRows[0].usedAt, null);
+
+        const afterLockRes = await fetch(`${baseUrl}/api/auth/otp/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'burst@example.com', otp: realCode }),
+        });
+        assert.equal(afterLockRes.status, 400);
+      }
+    );
+  });
+
+  it('enforces 60s resend cooldown before consuming the 3-per-15m email OTP quota and locks concurrent requests', async () => {
+    const { store, otpsById } = createInMemoryAuthStore();
+    const sentOtps: Array<{ to: string; code: string; purpose: string }> = [];
+    let releaseFirstSend!: () => void;
+    let firstSendStarted!: () => void;
+    const firstSendStartedPromise = new Promise<void>((resolve) => {
+      firstSendStarted = resolve;
+    });
+    let holdFirstSend = false;
+
+    await withAuthServer(
+      {
+        store,
+        sendOtpEmail: async ({ to, code, purpose }) => {
+          if (holdFirstSend) {
+            holdFirstSend = false;
+            firstSendStarted();
+            await new Promise<void>((resolve) => {
+              releaseFirstSend = resolve;
+            });
+          }
+          sentOtps.push({ to, code, purpose });
+          return { deliveredVia: 'dev-preview', previewCode: code };
+        },
+      },
+      async (baseUrl) => {
+        const email = 'cooldown-quota@example.com';
+
+        const r1 = await fetch(`${baseUrl}/api/auth/otp/request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, mode: 'signin' }),
+        });
+        assert.equal(r1.status, 200);
+
+        for (let i = 0; i < 4; i += 1) {
+          const early = await fetch(`${baseUrl}/api/auth/otp/request`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, mode: 'signin' }),
+          });
+          assert.equal(early.status, 429);
+          const earlyJson = (await early.json()) as { code: string };
+          assert.equal(earlyJson.code, 'OTP_COOLDOWN');
+        }
+
+        for (const row of otpsById.values()) {
+          row.createdAt = Date.now() - 120_000;
+        }
+        const r2 = await fetch(`${baseUrl}/api/auth/otp/request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, mode: 'signin' }),
+        });
+        assert.equal(r2.status, 200);
+
+        for (const row of otpsById.values()) {
+          row.createdAt = Date.now() - 120_000;
+        }
+        holdFirstSend = true;
+        const slowReqPromise = fetch(`${baseUrl}/api/auth/otp/request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, mode: 'signin' }),
+        });
+        await firstSendStartedPromise;
+
+        const concurrentReq = await fetch(`${baseUrl}/api/auth/otp/request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, mode: 'signin' }),
+        });
+        assert.equal(concurrentReq.status, 429);
+        const concurrentJson = (await concurrentReq.json()) as { code: string };
+        assert.equal(concurrentJson.code, 'OTP_COOLDOWN');
+        assert.equal(concurrentReq.headers.get('retry-after'), '5');
+
+        releaseFirstSend();
+        const slowReq = await slowReqPromise;
+        assert.equal(slowReq.status, 200);
+        assert.equal(sentOtps.length, 3);
+      }
+    );
   });
 });

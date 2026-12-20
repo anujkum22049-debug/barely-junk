@@ -26,6 +26,7 @@ import {
   authenticateGoogleToken,
   completeOtpRegistration,
   fetchCurrentSession,
+  logoutAllSessions,
   logoutSession,
   OtpRequestResponse,
   requestEmailOtp,
@@ -194,6 +195,7 @@ interface StoreContextValue {
     email: string;
     username?: string;
     mode: 'signin' | 'signup';
+    captchaToken?: string;
   }) => Promise<OtpRequestResponse>;
   verifyEmailOtpLogin: (payload: {
     email: string;
@@ -208,6 +210,7 @@ interface StoreContextValue {
   googleRedirectError: string | null;
   clearGoogleRedirectError: () => void;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<{ ok: boolean; message: string }>;
   updateUserProfile: (profile: {
     name: string;
     phone: string;
@@ -1395,7 +1398,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const requestEmailOtpLogin = useCallback(
-    async (payload: { email: string; username?: string; mode: 'signin' | 'signup' }) => {
+    async (payload: {
+      email: string;
+      username?: string;
+      mode: 'signin' | 'signup';
+      captchaToken?: string;
+    }) => {
       await assertBackendReadyForAuth({ requireOtpDelivery: true });
       return requestEmailOtp(payload);
     },
@@ -1599,38 +1607,81 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [applyAuthenticatedSession, postAuthRedirect]);
 
+  const signOutFirebaseSafely = useCallback(
+    async (hasGoogleProvider: boolean) => {
+      if (!firebaseAuthRuntimePromise && !hasGoogleProvider) return;
+      const signOutTask = (firebaseAuthRuntimePromise ?? loadFirebaseAuthRuntime()).then(
+        ({ auth, signOut }) => signOut(auth)
+      );
+      await Promise.race([
+        signOutTask.catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    },
+    []
+  );
+
+  const clearClientAuthState = useCallback(
+    (toastText: string) => {
+      activeSessionUserIdRef.current = '';
+      lastCustomerSyncAtRef.current = 0;
+      inFlightOrdersRefreshRef.current = null;
+      inFlightMyReviewsRefreshRef.current = null;
+      setMyReviewsLoading(false);
+      serverCartReadyRef.current = false;
+      guestTouchedCartRef.current = false;
+      setCart([]);
+      try {
+        localStorage.removeItem(STORAGE_KEYS.cart);
+      } catch {
+        // Ignore storage access errors
+      }
+      setIsAuthenticated(false);
+      setUser(EMPTY_USER);
+      setAddresses([]);
+      setSelectedAddressId('');
+      setOrders([]);
+      setLastPlacedOrder(null);
+      setUserReviews([]);
+      setServerEligibleItems(null);
+      setSnoozedUntilByProduct({});
+      setReminderDismissedThisSession(false);
+      setAuthMode('signin');
+      showToast(toastText);
+      navigate('auth');
+    },
+    [navigate, showToast]
+  );
+
   const logout = useCallback(async () => {
-    const firebaseLogoutPromise = firebaseAuthRuntimePromise
-      ? firebaseAuthRuntimePromise.then(({ auth, signOut }) => signOut(auth))
-      : Promise.resolve();
-    await Promise.allSettled([firebaseLogoutPromise, logoutSession()]);
-    activeSessionUserIdRef.current = '';
-    lastCustomerSyncAtRef.current = 0;
-    inFlightOrdersRefreshRef.current = null;
-    inFlightMyReviewsRefreshRef.current = null;
-    setMyReviewsLoading(false);
-    serverCartReadyRef.current = false;
-    guestTouchedCartRef.current = false;
-    setCart([]);
+    const hasGoogleProvider = Array.isArray(user.providers) && user.providers.includes('google');
+    await Promise.allSettled([
+      signOutFirebaseSafely(hasGoogleProvider),
+      logoutSession(),
+    ]);
+    clearClientAuthState('Logged out successfully');
+  }, [clearClientAuthState, signOutFirebaseSafely, user.providers]);
+
+  const logoutAll = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
     try {
-      localStorage.removeItem(STORAGE_KEYS.cart);
-    } catch {
-      // Ignore storage access errors
+      const hasGoogleProvider = Array.isArray(user.providers) && user.providers.includes('google');
+      const [res] = await Promise.all([
+        logoutAllSessions(),
+        signOutFirebaseSafely(hasGoogleProvider),
+      ]);
+      const msg = res?.message || 'Signed out from all devices.';
+      clearClientAuthState(msg);
+      return { ok: true, message: msg };
+    } catch (err) {
+      return {
+        ok: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Could not sign out from all devices. Please try again.',
+      };
     }
-    setIsAuthenticated(false);
-    setUser(EMPTY_USER);
-    setAddresses([]);
-    setSelectedAddressId('');
-    setOrders([]);
-    setLastPlacedOrder(null);
-    setUserReviews([]);
-    setServerEligibleItems(null);
-    setSnoozedUntilByProduct({});
-    setReminderDismissedThisSession(false);
-    setAuthMode('signin');
-    showToast('Logged out successfully');
-    navigate('auth');
-  }, [navigate, showToast]);
+  }, [clearClientAuthState, signOutFirebaseSafely, user.providers]);
 
   const updateUserProfile = useCallback(
     async (profile: { name: string; phone: string }): Promise<AuthActionResult> => {
@@ -2111,6 +2162,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       googleRedirectError,
       clearGoogleRedirectError,
       logout,
+      logoutAll,
       updateUserProfile,
       addresses,
       selectedAddressId,
@@ -2186,6 +2238,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       googleRedirectError,
       clearGoogleRedirectError,
       logout,
+      logoutAll,
       updateUserProfile,
       addresses,
       selectedAddressId,

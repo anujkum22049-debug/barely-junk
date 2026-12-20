@@ -107,6 +107,7 @@ describe('Security config, CORS, cookie options, and MongoDB Atlas client builde
       secure: true,
       signed: true,
       path: '/',
+      partitioned: true,
     });
   });
 

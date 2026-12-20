@@ -306,6 +306,7 @@ export async function ensureMongoIndexes(): Promise<void> {
         cols.emailOtps.createIndex({ email: 1 }, { name: 'idx_email_otps_email' }),
         cols.emailOtps.createIndex({ expiresAt: 1 }, { name: 'idx_email_otps_expires_at' }),
         cols.emailOtps.createIndex({ usedAt: 1 }, { name: 'idx_email_otps_used_at' }),
+        ensureTtlIndex(cols.emailOtps, 'idx_email_otps_ttl'),
 
         // 4. addresses
         cols.addresses.createIndex({ id: 1 }, { unique: true, name: 'idx_addresses_id_unique' }),
@@ -445,6 +446,7 @@ export async function ensureMongoIndexes(): Promise<void> {
         // 16. rate_limits
         cols.rateLimits.createIndex({ key: 1 }, { unique: true, name: 'idx_rate_limits_key_unique' }),
         cols.rateLimits.createIndex({ resetAtMs: 1 }, { name: 'idx_rate_limits_reset_at' }),
+        ensureTtlIndex(cols.rateLimits, 'idx_rate_limits_ttl'),
 
         // 17. operation_locks
         cols.operationLocks.createIndex(
@@ -455,6 +457,7 @@ export async function ensureMongoIndexes(): Promise<void> {
           { expiresAtMs: 1 },
           { name: 'idx_operation_locks_expires_at' }
         ),
+        ensureTtlIndex(cols.operationLocks, 'idx_operation_locks_ttl'),
 
         // 18. cleanup_runs
         cols.cleanupRuns.createIndex(
@@ -558,6 +561,39 @@ export async function ensureMongoIndexes(): Promise<void> {
     });
   }
   await indexesPromise;
+}
+
+export const DEFAULT_OTP_TTL_GRACE_MS = 60 * 60 * 1000;
+export const DEFAULT_RATE_LIMIT_TTL_GRACE_MS = 60 * 60 * 1000;
+export const DEFAULT_OPERATION_LOCK_TTL_GRACE_MS = 15 * 60 * 1000;
+
+export function getOtpTtlGraceMs(env: Record<string, string | undefined> = process.env): number {
+  const raw = Number.parseInt((env.CLEANUP_OTP_EXPIRED_GRACE_MINUTES ?? '').trim(), 10);
+  if (!Number.isFinite(raw) || raw < 20) return DEFAULT_OTP_TTL_GRACE_MS;
+  return Math.min(24 * 60, raw) * 60 * 1000;
+}
+
+export function computeTtlExpireAtDate(baseEpochMs: number, graceMs: number): Date {
+  return new Date(baseEpochMs + Math.max(0, graceMs));
+}
+
+async function ensureTtlIndex(
+  collection: {
+    createIndex(
+      keys: Record<string, 1>,
+      options: { expireAfterSeconds: number; name: string }
+    ): Promise<string>;
+  },
+  name: string
+): Promise<void> {
+  try {
+    await collection.createIndex({ ttlExpireAt: 1 }, { expireAfterSeconds: 0, name });
+  } catch (err) {
+    console.warn(
+      `[mongodb] Could not create TTL index ${name}:`,
+      err instanceof Error ? err.message : String(err)
+    );
+  }
 }
 
 export async function runDatabaseMigrations(): Promise<void> {
