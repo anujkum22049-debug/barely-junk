@@ -341,7 +341,6 @@ export function createApp(options: CreateAppOptions = {}) {
             'https://*.cashfree.com',
             'https://apis.google.com',
             'https://www.gstatic.com',
-            'https://challenges.cloudflare.com',
           ],
           styleSrc: [
             "'self'",
@@ -361,7 +360,6 @@ export function createApp(options: CreateAppOptions = {}) {
             'https://identitytoolkit.googleapis.com',
             'https://securetoken.googleapis.com',
             'https://accounts.google.com',
-            'https://challenges.cloudflare.com',
           ],
           frameSrc: [
             "'self'",
@@ -371,7 +369,6 @@ export function createApp(options: CreateAppOptions = {}) {
             'https://*.cashfree.com',
             'https://*.firebaseapp.com',
             'https://accounts.google.com',
-            'https://challenges.cloudflare.com',
           ],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],

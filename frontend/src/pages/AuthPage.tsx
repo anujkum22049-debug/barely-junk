@@ -2,13 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Loader2, Mail, User, WifiOff } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AnimatedBrandCrest, EASE_OUT_EXPO } from '../components/MotionPrimitives';
-import { TurnstileWidget } from '../components/TurnstileWidget';
 import { useStore } from '../context/StoreContext';
 import { isValidEmail } from '../utils/address';
-
-const TURNSTILE_SITE_KEY = (
-  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_TURNSTILE_SITE_KEY ?? ''
-).trim();
 
 export const AuthPage: React.FC = () => {
   const {
@@ -34,9 +29,6 @@ export const AuthPage: React.FC = () => {
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [captchaToken, setCaptchaToken] = useState('');
-  const [captchaResetCounter, setCaptchaResetCounter] = useState(0);
-  const [captchaMessage, setCaptchaMessage] = useState('');
   const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number | null>(null);
   const [resendAvailableAtMs, setResendAvailableAtMs] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -76,9 +68,6 @@ export const AuthPage: React.FC = () => {
     setError('');
     setInfoBanner('');
     setDevOtpPreview(null);
-    setCaptchaToken('');
-    setCaptchaMessage('');
-    setCaptchaResetCounter((n) => n + 1);
     setOtpExpiresAtMs(null);
     setResendAvailableAtMs(null);
   };
@@ -134,22 +123,14 @@ export const AuthPage: React.FC = () => {
       return;
     }
 
-    if (TURNSTILE_SITE_KEY && !captchaToken) {
-      setError('Please complete the security check below before requesting a code.');
-      return;
-    }
-
     setError('');
     setInfoBanner('');
-    setCaptchaMessage('');
     setSendingOtp(true);
-    const tokenToSend = captchaToken || undefined;
     try {
       const res = await requestEmailOtpLogin({
         email: normalizedEmail,
         username: authMode === 'signup' && trimmedUsername.length >= 2 ? trimmedUsername : undefined,
         mode: authMode,
-        captchaToken: tokenToSend,
       });
 
       if (!res || typeof res !== 'object') {
@@ -196,10 +177,6 @@ export const AuthPage: React.FC = () => {
           : 'Unable to send verification code. Please try again.'
       );
     } finally {
-      if (TURNSTILE_SITE_KEY) {
-        setCaptchaToken('');
-        setCaptchaResetCounter((n) => n + 1);
-      }
       setSendingOtp(false);
     }
   };
@@ -311,13 +288,13 @@ export const AuthPage: React.FC = () => {
           >
             {/* Flow Header */}
             <div className="mb-6">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#3a6b35] mb-1">
-                {otpStep === 'complete-name'
-                  ? 'Finish Account Setup'
-                  : authMode === 'signin'
-                    ? 'Returning Customers'
+              {(otpStep === 'complete-name' || authMode === 'signup') && (
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#3a6b35] mb-1">
+                  {otpStep === 'complete-name'
+                    ? 'Finish Account Setup'
                     : 'New Account'}
-              </p>
+                </p>
+              )}
               <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
                 {otpStep === 'complete-name'
                   ? 'One Last Step'
@@ -325,13 +302,13 @@ export const AuthPage: React.FC = () => {
                     ? 'Sign In'
                     : 'Create Account'}
               </h1>
-              <p className="text-sm text-neutral-600 mt-1">
-                {otpStep === 'complete-name'
-                  ? 'Your email is verified. Enter your full name to finish creating your account.'
-                  : authMode === 'signin'
-                    ? 'Sign in with your Email OTP or continue with Google in one click.'
+              {(otpStep === 'complete-name' || authMode === 'signup') && (
+                <p className="text-sm text-neutral-600 mt-1">
+                  {otpStep === 'complete-name'
+                    ? 'Your email is verified. Enter your full name to finish creating your account.'
                     : 'Verify your email with a 6-digit OTP or continue with Google.'}
-              </p>
+                </p>
+              )}
             </div>
 
             {!isOnline && (
@@ -454,30 +431,6 @@ export const AuthPage: React.FC = () => {
                   </div>
                 </div>
 
-                {TURNSTILE_SITE_KEY && (
-                  <div className="space-y-1.5">
-                    <TurnstileWidget
-                      siteKey={TURNSTILE_SITE_KEY}
-                      resetCounter={captchaResetCounter}
-                      onToken={(token) => {
-                        setCaptchaToken(token);
-                        setCaptchaMessage('');
-                      }}
-                      onExpire={() => {
-                        setCaptchaToken('');
-                        setCaptchaMessage('Security check expired. Please verify again.');
-                      }}
-                      onError={() => {
-                        setCaptchaToken('');
-                        setCaptchaMessage('Could not load security check. Please retry.');
-                      }}
-                    />
-                    {captchaMessage && (
-                      <p className="text-[11px] text-amber-700 text-center">{captchaMessage}</p>
-                    )}
-                  </div>
-                )}
-
                 {error && (
                   <p role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
                     {error}
@@ -569,21 +522,6 @@ export const AuthPage: React.FC = () => {
                 onSubmit={handleVerifyEmailOtp}
                 className="space-y-4"
               >
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setOtpStep('email');
-                    setOtp('');
-                    setError('');
-                    setDevOtpPreview(null);
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-600 hover:text-neutral-950 cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Change email ({email})</span>
-                </button>
-
                 <div>
                   <label
                     htmlFor="auth-otp"
@@ -650,34 +588,10 @@ export const AuthPage: React.FC = () => {
                   </span>
                 </motion.button>
 
-                {TURNSTILE_SITE_KEY && (
-                  <div className="space-y-1.5 pt-1">
-                    <TurnstileWidget
-                      siteKey={TURNSTILE_SITE_KEY}
-                      resetCounter={captchaResetCounter}
-                      onToken={(token) => {
-                        setCaptchaToken(token);
-                        setCaptchaMessage('');
-                      }}
-                      onExpire={() => {
-                        setCaptchaToken('');
-                        setCaptchaMessage('Security check expired. Please verify again before resending.');
-                      }}
-                      onError={() => {
-                        setCaptchaToken('');
-                        setCaptchaMessage('Could not load security check. Please retry.');
-                      }}
-                    />
-                    {captchaMessage && (
-                      <p className="text-[11px] text-amber-700 text-center">{captchaMessage}</p>
-                    )}
-                  </div>
-                )}
-
                 <div className="text-center">
                   <button
                     type="button"
-                    disabled={busy || resendSecondsLeft > 0 || (Boolean(TURNSTILE_SITE_KEY) && !captchaToken)}
+                    disabled={busy || resendSecondsLeft > 0}
                     onClick={triggerOtpRequest}
                     className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline tabular-nums"
                   >

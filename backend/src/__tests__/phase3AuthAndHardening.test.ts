@@ -85,70 +85,7 @@ describe('Phase 3 — Firebase Admin Credentials & Session Revocation Hardening'
   });
 });
 
-describe('Priority 2 — Cloudflare Turnstile CAPTCHA & MongoDB TTL Policy', () => {
-  test('reports config mismatch warnings when only one Turnstile key is configured', async () => {
-    const { resolveTurnstileConfigWarnings } = await import('../services/config.ts');
-    assert.deepEqual(resolveTurnstileConfigWarnings({}), []);
-    assert.deepEqual(
-      resolveTurnstileConfigWarnings({
-        CAPTCHA_SECRET_KEY: 'secret_key',
-        VITE_TURNSTILE_SITE_KEY: 'site_key',
-      }),
-      []
-    );
-    const missingSite = resolveTurnstileConfigWarnings({ CAPTCHA_SECRET_KEY: 'secret_key' });
-    assert.equal(missingSite.length, 1);
-    assert.match(missingSite[0], /VITE_TURNSTILE_SITE_KEY/);
-
-    const missingSecret = resolveTurnstileConfigWarnings({ VITE_TURNSTILE_SITE_KEY: 'site_key' });
-    assert.equal(missingSecret.length, 1);
-    assert.match(missingSecret[0], /CAPTCHA_SECRET_KEY/);
-  });
-
-  test('verifies Turnstile tokens when configured and bypasses cleanly when unset', async () => {
-    const { verifyCaptchaTokenIfConfigured } = await import('../services/config.ts');
-    const prevSecret = process.env.CAPTCHA_SECRET_KEY;
-    const prevFetch = globalThis.fetch;
-    try {
-      delete process.env.CAPTCHA_SECRET_KEY;
-      const disabled = await verifyCaptchaTokenIfConfigured(undefined, '127.0.0.1');
-      assert.deepEqual(disabled, { required: false, ok: true });
-
-      process.env.CAPTCHA_SECRET_KEY = 'cf_test_secret';
-      const missing = await verifyCaptchaTokenIfConfigured('   ', '127.0.0.1');
-      assert.equal(missing.required, true);
-      assert.equal(missing.ok, false);
-
-      globalThis.fetch = async () =>
-        new Response(JSON.stringify({ success: false }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      const rejected = await verifyCaptchaTokenIfConfigured('bad_token', '127.0.0.1');
-      assert.equal(rejected.required, true);
-      assert.equal(rejected.ok, false);
-
-      globalThis.fetch = async () =>
-        new Response(JSON.stringify({ success: true }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      const accepted = await verifyCaptchaTokenIfConfigured('good_token', '127.0.0.1');
-      assert.deepEqual(accepted, { required: true, ok: true });
-
-      globalThis.fetch = async () => {
-        throw new Error('network down');
-      };
-      const offline = await verifyCaptchaTokenIfConfigured('good_token', '127.0.0.1');
-      assert.equal(offline.required, true);
-      assert.equal(offline.ok, false);
-    } finally {
-      globalThis.fetch = prevFetch;
-      if (prevSecret === undefined) delete process.env.CAPTCHA_SECRET_KEY;
-      else process.env.CAPTCHA_SECRET_KEY = prevSecret;
-    }
-  });
-
+describe('Priority 2 — MongoDB TTL Policy', () => {
   test('computes BSON Date ttlExpireAt values respecting retention grace floors', async () => {
     const {
       DEFAULT_OTP_TTL_GRACE_MS,

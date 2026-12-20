@@ -195,7 +195,6 @@ interface StoreContextValue {
     email: string;
     username?: string;
     mode: 'signin' | 'signup';
-    captchaToken?: string;
   }) => Promise<OtpRequestResponse>;
   verifyEmailOtpLogin: (payload: {
     email: string;
@@ -1402,7 +1401,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       email: string;
       username?: string;
       mode: 'signin' | 'signup';
-      captchaToken?: string;
     }) => {
       await assertBackendReadyForAuth({ requireOtpDelivery: true });
       return requestEmailOtp(payload);

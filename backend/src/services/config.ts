@@ -324,39 +324,6 @@ export function resolveSmtpFromAddress(): string {
   return 'Barely Junk <no-reply@barelyjunk.tech>';
 }
 
-export async function verifyCaptchaTokenIfConfigured(
-  token: string | undefined,
-  remoteIp?: string
-): Promise<{ required: boolean; ok: boolean; reason?: string }> {
-  const secretKey = (process.env.CAPTCHA_SECRET_KEY ?? '').trim();
-  if (!secretKey) {
-    return { required: false, ok: true };
-  }
-  const cleanToken = (token ?? '').trim();
-  if (!cleanToken) {
-    return { required: true, ok: false, reason: 'CAPTCHA verification is required.' };
-  }
-  try {
-    const body = new URLSearchParams({
-      secret: secretKey,
-      response: cleanToken,
-      ...(remoteIp ? { remoteip: remoteIp } : {}),
-    });
-    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body,
-    });
-    const json = (await res.json().catch(() => null)) as { success?: boolean } | null;
-    if (!res.ok || !json?.success) {
-      return { required: true, ok: false, reason: 'CAPTCHA verification failed. Please retry.' };
-    }
-    return { required: true, ok: true };
-  } catch {
-    return { required: true, ok: false, reason: 'Unable to verify CAPTCHA right now.' };
-  }
-}
-
 export function logStartupReadinessWarnings(): void {
   if (!isProductionEnv()) return;
 
@@ -418,27 +385,6 @@ export function logStartupReadinessWarnings(): void {
       '[startup] CASHFREE_WEBHOOK_SECRET is not configured in production; webhook endpoint will return 503.'
     );
   }
-  for (const warning of resolveTurnstileConfigWarnings()) {
-    console.warn(warning);
-  }
-}
-
-export function resolveTurnstileConfigWarnings(
-  env: Record<string, string | undefined> = process.env
-): string[] {
-  const warnings: string[] = [];
-  const hasSecret = Boolean((env.CAPTCHA_SECRET_KEY ?? '').trim());
-  const hasSiteKey = Boolean((env.VITE_TURNSTILE_SITE_KEY ?? '').trim());
-  if (hasSecret && !hasSiteKey) {
-    warnings.push(
-      '[startup] CAPTCHA_SECRET_KEY is configured without VITE_TURNSTILE_SITE_KEY; OTP requests will fail until the frontend Turnstile widget is rebuilt with VITE_TURNSTILE_SITE_KEY.'
-    );
-  } else if (hasSiteKey && !hasSecret) {
-    warnings.push(
-      '[startup] VITE_TURNSTILE_SITE_KEY is configured without CAPTCHA_SECRET_KEY; backend CAPTCHA verification is disabled.'
-    );
-  }
-  return warnings;
 }
 
 export function escapeEmailHtml(value: string): string {

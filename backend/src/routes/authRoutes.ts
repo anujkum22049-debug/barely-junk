@@ -20,7 +20,6 @@ import {
   isProductionEnv,
   isSmtpConfigured,
   sendOtpEmail,
-  verifyCaptchaTokenIfConfigured,
 } from '../services/config.ts';
 import {
   acquireOperationLockWithStore,
@@ -740,7 +739,6 @@ const requestOtpSchema = z.object({
     .max(80, 'Username must be 80 characters or less.')
     .optional(),
   mode: z.enum(['signin', 'signup']).default('signin'),
-  captchaToken: z.string().trim().max(4096).optional(),
 });
 
 const verifyOtpSchema = z.object({
@@ -894,21 +892,6 @@ export function createAuthRouter(deps: CreateAuthRouterDeps = {}): Router {
           code: 'USERNAME_REQUIRED',
           message:
             'Please enter a username (at least 2 characters) to create your account.',
-        });
-        return;
-      }
-
-      const captchaResult = await verifyCaptchaTokenIfConfigured(
-        parsed.data.captchaToken,
-        req.ip
-      );
-      if (!captchaResult.ok) {
-        logSecurityEvent('security.captcha_failed', req, {
-          path: '/api/auth/otp/request',
-        });
-        res.status(400).json({
-          code: 'CAPTCHA_FAILED',
-          message: captchaResult.reason || 'CAPTCHA verification failed.',
         });
         return;
       }

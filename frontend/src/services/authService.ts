@@ -133,7 +133,6 @@ export async function requestEmailOtp(payload: {
   email: string;
   username?: string;
   mode: 'signin' | 'signup';
-  captchaToken?: string;
 }): Promise<OtpRequestResponse> {
   const data = await apiRequest<OtpRequestResponse>('/api/auth/otp/request', {
     method: 'POST',
