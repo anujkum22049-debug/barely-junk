@@ -125,7 +125,7 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="bg-transparent">
-      <section className="relative min-h-[calc(100dvh-58px)] md:min-h-dvh bg-transparent pt-[88px] sm:pt-[104px] lg:pt-[120px] xl:pt-[134px] pb-6 sm:pb-8 flex flex-col justify-start overflow-x-clip">
+      <section className="relative md:min-h-dvh bg-transparent pt-[88px] sm:pt-[104px] lg:pt-[120px] xl:pt-[134px] pb-2 sm:pb-8 flex flex-col justify-start overflow-x-clip">
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8">
           <OfflineCatalogBanner compact />
 

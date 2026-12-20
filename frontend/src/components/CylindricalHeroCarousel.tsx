@@ -87,7 +87,7 @@ function computeMetrics(widthPx: number, heightPx: number): StageMetrics {
   if (isMobile) {
     const u = Math.max(0.46, Math.min(widthPx / 640, heightPx / 1020));
     const cardW = 164;
-    const cardH = 220;
+    const cardH = 231;
     const baseTopPx = 64 * u;
     const bandH = Math.round((64 + cardH + 10) * u);
     return {
