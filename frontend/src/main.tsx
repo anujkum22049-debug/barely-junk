@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { notifyAppUpdateAvailable } from './utils/pwaUpdate';
 
 const DEV_WORKBOX_CACHE_PREFIXES = [
   'workbox-precache-',
@@ -86,17 +87,19 @@ if (typeof window !== 'undefined') {
   if (import.meta.env.PROD) {
     if ('serviceWorker' in navigator) {
       const hadController = Boolean(navigator.serviceWorker.controller);
-      let hasReloadedForUpdate = false;
+      let updateSW: ((reloadPage?: boolean) => Promise<void>) | undefined;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!hadController || hasReloadedForUpdate) return;
-        hasReloadedForUpdate = true;
-        window.location.reload();
+        if (!hadController) return;
+        notifyAppUpdateAvailable(updateSW ? () => updateSW?.(true) : undefined);
       });
 
       void import('virtual:pwa-register')
         .then(({ registerSW }) => {
-          registerSW({
+          updateSW = registerSW({
             immediate: true,
+            onNeedRefresh() {
+              notifyAppUpdateAvailable(updateSW ? () => updateSW?.(true) : undefined);
+            },
             onRegisteredSW(_swUrl, registration) {
               if (!registration) return;
               let lastUpdateCheckMs = 0;

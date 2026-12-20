@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
+
+export type PWAInstallState = 'idle' | 'prompting' | 'installing' | 'installed';
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
@@ -11,6 +13,8 @@ export function usePWAInstall() {
   );
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
+  const [installState, setInstallState] = useState<PWAInstallState>('idle');
+  const installFallbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const isStandalone =
@@ -28,8 +32,13 @@ export function usePWAInstall() {
     };
 
     const handleAppInstalled = () => {
+      if (installFallbackTimerRef.current !== null) {
+        window.clearTimeout(installFallbackTimerRef.current);
+        installFallbackTimerRef.current = null;
+      }
       setIsInstalled(true);
       setDeferredPrompt(null);
+      setInstallState('installed');
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -38,25 +47,49 @@ export function usePWAInstall() {
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
+      if (installFallbackTimerRef.current !== null) {
+        window.clearTimeout(installFallbackTimerRef.current);
+      }
     };
   }, []);
 
+  const resetInstallState = () => {
+    setInstallState('idle');
+  };
+
   const install = async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      return true;
+    if (!deferredPrompt || installState === 'prompting' || installState === 'installing') {
+      return false;
     }
-    return false;
+    setInstallState('prompting');
+    try {
+      await deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setDeferredPrompt(null);
+        setInstallState('installing');
+        // Fallback in case a mobile browser skips firing appinstalled after acceptance.
+        installFallbackTimerRef.current = window.setTimeout(() => {
+          installFallbackTimerRef.current = null;
+          setIsInstalled(true);
+          setInstallState('installed');
+        }, 6000);
+        return true;
+      }
+      setInstallState('idle');
+      return false;
+    } catch {
+      setInstallState('idle');
+      return false;
+    }
   };
 
   return {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
     isIOS,
+    installState,
     install,
+    resetInstallState,
   };
 }

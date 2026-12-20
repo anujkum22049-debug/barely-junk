@@ -2,6 +2,7 @@ import React, { Component, Suspense, useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AmbientIngredientBackdrop } from './components/AmbientIngredientBackdrop';
+import { AppUpdateToast } from './components/AppUpdateToast';
 import { CartDrawer } from './components/CartDrawer';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AnimatedBrandCrest } from './components/MotionPrimitives';
@@ -385,6 +386,7 @@ const AppShell: React.FC = () => {
       <CartDrawer />
       <ReviewReminderBanner />
       <OfflineIndicator />
+      <AppUpdateToast />
 
       <AnimatePresence>
         {toastMessage && (
