@@ -18,6 +18,7 @@
 }
 
 :root {
+  color-scheme: light;
   --background: #F5F8EF;
   --foreground: #101410;
   --card: #FFFFFF;
@@ -96,6 +97,42 @@
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+.bj-carousel-edge-mask {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 9%,
+    #000 91%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 9%,
+    #000 91%,
+    transparent 100%
+  );
+}
+
+@media (min-width: 640px) {
+  .bj-carousel-edge-mask {
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      #000 13%,
+      #000 87%,
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      #000 13%,
+      #000 87%,
+      transparent 100%
+    );
+  }
 }
 
 .font-note {

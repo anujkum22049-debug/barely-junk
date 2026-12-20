@@ -504,7 +504,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         height: `${bandHeightPx}px`,
         touchAction: 'pan-y',
       }}
-      className="isolate relative z-0 w-full overflow-hidden select-none"
+      className="isolate relative z-0 w-full overflow-hidden select-none bj-carousel-edge-mask"
       aria-label="Barely Junk cylindrical snack canister showcase carousel"
     >
       {CYLINDRICAL_SNACK_CARDS.map((card, index) => (
@@ -529,32 +529,22 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
           {/* Sleek contrast scrim preserving canister artwork */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-[#062C1C]/86 via-[#08482D]/34 to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[34%] sm:h-[30%] bg-gradient-to-t from-[#062C1C]/88 via-[#08482D]/36 to-transparent"
           />
 
-          <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-center justify-between gap-2">
-            <p className="font-display text-[13px] sm:text-[14px] font-bold tracking-tight text-white leading-tight truncate">
+          <div className="pointer-events-none absolute inset-x-2 bottom-2 sm:inset-x-3 sm:bottom-3 flex items-center justify-between gap-1 sm:gap-2">
+            <p className="font-display text-[11px] sm:text-[14px] font-bold tracking-tight text-white leading-tight truncate">
               {card.category}
             </p>
             <span
               aria-hidden="true"
-              className="w-6 h-6 rounded-full bg-white/22 backdrop-blur-md border border-white/35 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
+              className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white/24 backdrop-blur-md border border-white/35 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
             >
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             </span>
           </div>
         </button>
       ))}
-
-      {/* Opaque cream-to-transparent edge curtains so outer canisters stay 100% opaque without background doodles bleeding through */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 z-50 w-[10%] sm:w-[13%] bg-gradient-to-r from-[#F5F8EF] via-[#F5F8EF]/82 to-transparent"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 right-0 z-50 w-[10%] sm:w-[13%] bg-gradient-to-l from-[#F5F8EF] via-[#F5F8EF]/82 to-transparent"
-      />
     </div>
   );
 };

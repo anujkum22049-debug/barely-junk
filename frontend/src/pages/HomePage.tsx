@@ -217,7 +217,7 @@ export const HomePage: React.FC = () => {
                   filter="url(#bj-paint-brush)"
                   paintOrder="stroke"
                   stroke="#F5F8EF"
-                  strokeWidth="6.5"
+                  strokeWidth="4.5"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 >
