@@ -85,17 +85,39 @@ if (typeof window !== 'undefined') {
 
   if (import.meta.env.PROD) {
     if ('serviceWorker' in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let hasReloadedForUpdate = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || hasReloadedForUpdate) return;
+        hasReloadedForUpdate = true;
+        window.location.reload();
+      });
+
       void import('virtual:pwa-register')
         .then(({ registerSW }) => {
           registerSW({
             immediate: true,
             onRegisteredSW(_swUrl, registration) {
               if (!registration) return;
-              window.setInterval(() => {
-                if (navigator.onLine) {
-                  void registration.update().catch(() => {});
+              let lastUpdateCheckMs = 0;
+              const checkForUpdate = (force = false) => {
+                if (!navigator.onLine) return;
+                const now = Date.now();
+                if (!force && now - lastUpdateCheckMs < 30_000) return;
+                lastUpdateCheckMs = now;
+                void registration.update().catch(() => {});
+              };
+
+              checkForUpdate(true);
+
+              document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                  checkForUpdate();
                 }
-              }, 60 * 60 * 1000);
+              });
+              window.addEventListener('focus', () => checkForUpdate());
+              window.addEventListener('online', () => checkForUpdate(true));
+              window.setInterval(() => checkForUpdate(), 15 * 60 * 1000);
             },
           });
         })

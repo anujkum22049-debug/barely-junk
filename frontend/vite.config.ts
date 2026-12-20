@@ -68,24 +68,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,webp,svg,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**', '**/google*.html'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [
-            /^\/api\//,
-            /^\/auth/,
-            /^\/checkout/,
-            /^\/orders/,
-            /^\/admin/,
-            /^\/order-success/,
-            /^\/cart/,
-            /^\/addresses/,
-            /^\/account/,
-            /^\/reviews/,
-            /^\/reorder/,
-            /^\/robots\.txt$/,
-            /^\/sitemap\.xml$/,
-            /^\/llms(?:-full)?\.txt$/,
-            /^\/google[a-z0-9]+\.html$/i,
-          ],
+          navigateFallback: null,
           runtimeCaching: [
             {
               urlPattern: ({ url, request }) =>
@@ -109,9 +92,31 @@ export default defineConfig(() => {
             },
             {
               urlPattern: ({ request, url }) =>
-                request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
+                request.mode === 'navigate' &&
+                /^\/(auth|checkout|orders|admin|order-success|cart|addresses|account|reviews|reorder)(\/|$)/.test(
+                  url.pathname
+                ),
               handler: 'NetworkOnly',
               options: {
+                precacheFallback: {
+                  fallbackURL: '/offline.html',
+                },
+              },
+            },
+            {
+              urlPattern: ({ request, url }) =>
+                request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'barely-junk-pages',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 15,
+                  maxAgeSeconds: 60 * 60 * 24,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
                 precacheFallback: {
                   fallbackURL: '/offline.html',
                 },

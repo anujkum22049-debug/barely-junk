@@ -874,13 +874,17 @@ export function createApp(options: CreateAppOptions = {}) {
           index: false,
           maxAge: '1h',
           setHeaders: (res, filePath) => {
+            const fileName = path.basename(filePath);
             if (
-              filePath.endsWith(`${path.sep}sw.js`) ||
-              filePath.endsWith(`${path.sep}manifest.webmanifest`) ||
-              filePath.endsWith(`${path.sep}offline.html`) ||
-              filePath.endsWith(`${path.sep}index.html`)
+              fileName === 'sw.js' ||
+              fileName === 'manifest.webmanifest' ||
+              fileName === 'offline.html' ||
+              fileName === 'index.html' ||
+              /^workbox-.+\.js$/.test(fileName)
             ) {
               res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+              res.setHeader('Pragma', 'no-cache');
+              res.setHeader('Expires', '0');
             } else if (filePath.includes(assetsPrefix)) {
               res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
             }
