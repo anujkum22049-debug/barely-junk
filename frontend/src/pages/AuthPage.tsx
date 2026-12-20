@@ -146,7 +146,6 @@ export const AuthPage: React.FC = () => {
       }
 
       setDevOtpPreview(res.devOtpPreview ?? null);
-      setInfoBanner(res.message);
       setOtp('');
       setRegistrationToken('');
       const currentMs = Date.now();
@@ -288,11 +287,9 @@ export const AuthPage: React.FC = () => {
           >
             {/* Flow Header */}
             <div className="mb-6">
-              {(otpStep === 'complete-name' || authMode === 'signup') && (
+              {otpStep === 'complete-name' && (
                 <p className="text-xs font-semibold uppercase tracking-wider text-[#3a6b35] mb-1">
-                  {otpStep === 'complete-name'
-                    ? 'Finish Account Setup'
-                    : 'New Account'}
+                  Finish Account Setup
                 </p>
               )}
               <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
@@ -302,11 +299,9 @@ export const AuthPage: React.FC = () => {
                     ? 'Sign In'
                     : 'Create Account'}
               </h1>
-              {(otpStep === 'complete-name' || authMode === 'signup') && (
+              {otpStep === 'complete-name' && (
                 <p className="text-sm text-neutral-600 mt-1">
-                  {otpStep === 'complete-name'
-                    ? 'Your email is verified. Enter your full name to finish creating your account.'
-                    : 'Verify your email with a 6-digit OTP or continue with Google.'}
+                  Your email is verified. Enter your full name to finish creating your account.
                 </p>
               )}
             </div>
