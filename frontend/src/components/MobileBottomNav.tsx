@@ -232,6 +232,12 @@ export const MobileBottomNav: React.FC = () => {
   ];
 
   const navVisible = isVisible || accountMenuOpen;
+  const activeIndex = items.findIndex((item) => item.isActive);
+  const lastActiveIndexRef = useRef(0);
+  if (activeIndex >= 0) {
+    lastActiveIndexRef.current = activeIndex;
+  }
+  const indicatorIndex = activeIndex >= 0 ? activeIndex : lastActiveIndexRef.current;
 
   return (
     <>
@@ -323,7 +329,24 @@ export const MobileBottomNav: React.FC = () => {
             : 'translate-y-full pointer-events-none'
         }`}
       >
-        <div className="grid grid-cols-4 h-[58px]">
+        <div className="relative grid grid-cols-4 h-[60px]">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
+          >
+            <motion.div
+              initial={false}
+              animate={{
+                x: `${indicatorIndex * 100}%`,
+                opacity: activeIndex >= 0 ? 1 : 0,
+              }}
+              transition={SPRING_TACTILE}
+              className="w-1/4 h-full flex justify-center"
+            >
+              <span className="w-9 h-full rounded-b-full bg-[#08482D] dark:bg-[#6DD184]" />
+            </motion.div>
+          </div>
+
           {items.map((item) => (
             <button
               key={item.id}
@@ -340,15 +363,13 @@ export const MobileBottomNav: React.FC = () => {
                   : 'text-[#5E5E61] dark:text-[#AEB6BE] hover:text-[#101410] dark:hover:text-[#F4F6F4] font-medium'
               }`}
             >
-              {item.isActive && (
-                <motion.span
-                  layoutId="mobile-bottom-active-bar"
-                  transition={SPRING_TACTILE}
-                  aria-hidden="true"
-                  className="absolute top-0 w-10 h-[3px] rounded-b-full bg-[#08482D] dark:bg-[#6DD184]"
-                />
-              )}
-              <span className={item.isActive ? 'text-[#08482D] dark:text-[#8FE09F]' : 'text-[#5E5E61] dark:text-[#AEB6BE]'}>
+              <span
+                className={`flex items-center justify-center px-3.5 py-0.5 rounded-full transition-colors duration-200 ${
+                  item.isActive
+                    ? 'bg-[#08482D]/[0.09] dark:bg-[#6DD184]/[0.14] text-[#08482D] dark:text-[#8FE09F]'
+                    : 'text-[#5E5E61] dark:text-[#AEB6BE]'
+                }`}
+              >
                 {item.icon}
               </span>
               <span className="text-[11px] leading-none whitespace-nowrap">
