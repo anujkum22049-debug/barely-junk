@@ -25,27 +25,27 @@ export const ORDER_STATUS_META: Record<OrderStatus, OrderStatusMeta> = {
   'Order Placed': {
     label: 'Order Placed',
     description: 'Your order has been received and queued for confirmation.',
-    badgeClass: 'bg-[#EEF4EB] text-[#1D3F1E] border border-[#C8DFC0]',
+    badgeClass: 'bg-[#EEF4EB] text-[#1D3F1E] border border-[#C8DFC0] dark:bg-[#223A2C] dark:text-[#8FE09F] dark:border-[#3B7A54]',
   },
   Processing: {
     label: 'Processing',
     description: 'Your snack packs are being freshly packed at our kitchen.',
-    badgeClass: 'bg-[#EEF3FA] text-[#1D3557] border border-[#C5D6EC]',
+    badgeClass: 'bg-[#EEF3FA] text-[#1D3557] border border-[#C5D6EC] dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-800/60',
   },
   Dispatched: {
     label: 'Dispatched',
     description: 'Your snack box has been dispatched from our kitchen.',
-    badgeClass: 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]',
+    badgeClass: 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF] dark:bg-amber-950/45 dark:text-amber-200 dark:border-amber-800/60',
   },
   Completed: {
     label: 'Completed',
     description: 'Order delivered successfully.',
-    badgeClass: 'bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2]',
+    badgeClass: 'bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2] dark:bg-[#223A2C] dark:text-[#8FE09F] dark:border-[#3B7A54]',
   },
   Cancelled: {
     label: 'Cancelled',
     description: 'This order was cancelled.',
-    badgeClass: 'bg-red-50 text-red-700 border border-red-200',
+    badgeClass: 'bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/45 dark:text-red-300 dark:border-red-800/60',
   },
 };
 
@@ -57,27 +57,27 @@ export interface PaymentStatusMeta {
 export const PAYMENT_STATUS_META: Record<PaymentStatus, PaymentStatusMeta> = {
   Pending: {
     label: 'Pending',
-    badgeClass: 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]',
+    badgeClass: 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF] dark:bg-amber-950/45 dark:text-amber-200 dark:border-amber-800/60',
   },
   Paid: {
     label: 'Paid',
-    badgeClass: 'bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2]',
+    badgeClass: 'bg-[#E3F2DF] text-[#1D3F1E] border border-[#BADBB2] dark:bg-[#223A2C] dark:text-[#8FE09F] dark:border-[#3B7A54]',
   },
   Failed: {
     label: 'Failed',
-    badgeClass: 'bg-red-50 text-red-700 border border-red-200',
+    badgeClass: 'bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/45 dark:text-red-300 dark:border-red-800/60',
   },
   'Partially Refunded': {
     label: 'Partially Refunded',
-    badgeClass: 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF]',
+    badgeClass: 'bg-[#FDF5E4] text-[#7A4F0B] border border-[#EED9AF] dark:bg-amber-950/45 dark:text-amber-200 dark:border-amber-800/60',
   },
   Refunded: {
     label: 'Refunded',
-    badgeClass: 'bg-neutral-100 text-neutral-700 border border-neutral-300',
+    badgeClass: 'bg-neutral-100 text-neutral-700 border border-neutral-300 dark:bg-[#343A42] dark:text-[#E2E6EA] dark:border-[#454C56]',
   },
   'NOT CHARGED': {
     label: 'NOT CHARGED',
-    badgeClass: 'bg-amber-50 text-amber-800 border border-amber-300',
+    badgeClass: 'bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/45 dark:text-amber-200 dark:border-amber-800/60',
   },
 };
 

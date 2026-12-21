@@ -88,8 +88,8 @@ function computeMetrics(widthPx: number, heightPx: number): StageMetrics {
     const u = Math.max(0.46, Math.min(widthPx / 640, heightPx / 1020));
     const cardW = 164;
     const cardH = 231;
-    const baseTopPx = 64 * u;
-    const bandH = Math.round((64 + cardH + 10) * u);
+    const baseTopPx = 80 * u;
+    const bandH = Math.round((80 + cardH + 22) * u);
     return {
       stageWidth: widthPx,
       u,
@@ -110,8 +110,8 @@ function computeMetrics(widthPx: number, heightPx: number): StageMetrics {
   const u = Math.max(0.68, Math.min(widthPx / 1440, heightPx / 880, 1.08));
   const cardW = 176;
   const cardH = 242;
-  const baseTopPx = 74 * u;
-  const bandH = Math.round((74 + cardH + 10) * u);
+  const baseTopPx = 98 * u;
+  const bandH = Math.round((98 + cardH + 24) * u);
   return {
     stageWidth: widthPx,
     u,
@@ -176,11 +176,11 @@ const CanisterCardImage: React.FC<{
 
   if ((failed && retryCount >= MAX_IMAGE_RETRIES) || !card.image) {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#DAE7C7] to-[#B7CFA1] flex flex-col items-center justify-center p-4 text-center">
-        <span className="font-display text-sm sm:text-base font-bold text-[#08482D]">
+      <div className="w-full h-full bg-gradient-to-br from-[#DAE7C7] to-[#B7CFA1] dark:from-[#30353C] dark:to-[#294434] flex flex-col items-center justify-center p-4 text-center">
+        <span className="font-display text-sm sm:text-base font-bold text-[#08482D] dark:text-[#8FE09F]">
           {card.category}
         </span>
-        <span className="mt-1 text-xs text-[#08482D]/80">{card.flavor}</span>
+        <span className="mt-1 text-xs text-[#08482D]/80 dark:text-[#B8C0C8]">{card.flavor}</span>
       </div>
     );
   }
@@ -191,11 +191,11 @@ const CanisterCardImage: React.FC<{
       : card.image;
 
   return (
-    <div className="relative w-full h-full bg-[#E4ECDA]">
+    <div className="relative w-full h-full bg-[#E4ECDA] dark:bg-[#2E3339]">
       {!loaded && (
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-br from-[#EDF3E4] via-[#E1ECD4] to-[#D4E2C3] animate-pulse"
+          className="absolute inset-0 bg-gradient-to-br from-[#EDF3E4] via-[#E1ECD4] to-[#D4E2C3] dark:from-[#23272C] dark:via-[#23272C] dark:to-[#3B424B] animate-pulse"
         />
       )}
       <img
@@ -310,11 +310,13 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         const qCenter = t / m.halfSpan;
         const xU = m.centerX + t * (1 + 0.052 * qCenter * qCenter);
         const q = (xU - m.centerX) / m.halfSpan;
-        const d = Math.min(1.22, Math.abs(q));
+        const absQ = Math.abs(q);
+        // Smooth continuous arc past |q| = 1 so ultrawide outer cards keep curving instead of flattening
+        const d = absQ <= 1 ? absQ : 1 + Math.tanh((absQ - 1) * 1.15) * 0.42;
         const d2 = d * d;
 
         const leftPx = (xU - halfCardWU) * m.u + centerOffsetPx;
-        const offscreen = leftPx + cardWPx * 1.25 < -90 || leftPx - cardWPx * 0.25 > m.stageWidth + 90;
+        const offscreen = leftPx + cardWPx * 1.45 < -110 || leftPx - cardWPx * 0.45 > m.stageWidth + 110;
 
         if (offscreen) {
           if (prevOpacity[i] !== 0) {
@@ -326,7 +328,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         }
 
         const topPx = m.baseTopPx - m.arcLiftU * d2 * m.u;
-        const rotateY = -Math.max(-1.25, Math.min(1.25, q)) * m.maxRotateY;
+        const rotateY = -Math.max(-1.28, Math.min(1.28, q)) * m.maxRotateY;
         const scale = 1 + m.scaleBoost * d2;
 
         // Pure compositor transform — zero layout reflow or SVG clipPath re-rasterization
@@ -504,7 +506,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         height: `${bandHeightPx}px`,
         touchAction: 'pan-y',
       }}
-      className="isolate relative z-0 w-full overflow-hidden select-none bj-carousel-edge-mask"
+      className="isolate relative z-0 w-full overflow-x-clip overflow-y-visible select-none"
       aria-label="Barely Junk cylindrical snack canister showcase carousel"
     >
       {CYLINDRICAL_SNACK_CARDS.map((card, index) => (
@@ -522,7 +524,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
             }
           }}
           aria-label={`Shop ${card.category} snacks`}
-          className="group absolute top-0 left-0 rounded-[16px] bg-[#E4ECDA] overflow-hidden backface-hidden shadow-[0_14px_30px_-18px_rgba(8,72,45,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] will-change-transform text-left"
+          className="group absolute top-0 left-0 rounded-[16px] bg-[#E4ECDA] dark:bg-[#2E3339] overflow-hidden backface-hidden shadow-[0_14px_30px_-18px_rgba(8,72,45,0.28)] dark:shadow-[0_16px_34px_-16px_rgba(0,0,0,0.68)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] will-change-transform text-left"
         >
           <CanisterCardImage card={card} priorityHigh={index < 6} />
 

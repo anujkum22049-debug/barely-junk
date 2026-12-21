@@ -194,16 +194,16 @@ export const AddressForm: React.FC<AddressFormProps> = ({
     <form
       onSubmit={handleSubmit}
       noValidate
-      className="bg-white rounded-2xl border border-[#EAE5D9] p-5 sm:p-6 space-y-5"
+      className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-5 sm:p-6 space-y-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           {title && (
-            <h3 className="font-display text-base sm:text-lg font-bold text-[#1D3F1E]">
+            <h3 className="font-display text-base sm:text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
               {title}
             </h3>
           )}
-          <p className="text-xs text-neutral-500 mt-0.5">
+          <p className="text-xs text-neutral-500 dark:text-[#B8C0C8] mt-0.5">
             Fill using GPS or enter your delivery address manually.
           </p>
         </div>
@@ -212,7 +212,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="text-xs font-semibold text-neutral-600 hover:text-[#1D3F1E] px-2.5 py-1.5 rounded-lg hover:bg-[#F6F3EA] transition-colors cursor-pointer"
+            className="text-xs font-semibold text-neutral-600 dark:text-[#B8C0C8] hover:text-[#1D3F1E] dark:hover:text-[#F4F6F4] px-2.5 py-1.5 rounded-lg hover:bg-[#F6F3EA] dark:hover:bg-[#343A42] transition-colors cursor-pointer"
           >
             Cancel
           </button>
@@ -225,7 +225,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
           type="button"
           onClick={handleUseCurrentLocation}
           disabled={detectingLocation}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#e8f0e6] hover:bg-[#dce8d8] text-[#234d1d] border border-[#cde0c8] text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-70"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#e8f0e6] dark:bg-[#223A2C] hover:bg-[#dce8d8] dark:hover:bg-[#253F2D] text-[#234d1d] dark:text-[#8FE09F] border border-[#cde0c8] dark:border-[#3B7A54] text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-70"
         >
           {detectingLocation ? (
             <Loader2 className="w-4 h-4 animate-spin" />
@@ -240,9 +240,9 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <button
           type="button"
           onClick={handleManualEntryFocus}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#F6F3EA] hover:bg-[#ECE6D8] text-[#1D3F1E] border border-[#EAE5D9] text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#F6F3EA] dark:bg-[#2E3339] hover:bg-[#ECE6D8] dark:hover:bg-[#363C44] text-[#1D3F1E] dark:text-[#F4F6F4] border border-[#EAE5D9] dark:border-[#454C56] text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
         >
-          <PenLine className="w-4 h-4 text-[#3a6b35]" />
+          <PenLine className="w-4 h-4 text-[#3a6b35] dark:text-[#6DD184]" />
           <span>Add Address Manually</span>
         </button>
       </div>
@@ -250,14 +250,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
       {locationError && (
         <div
           role="alert"
-          className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700"
+          className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300"
         >
           {locationError}
         </div>
       )}
 
       {locationSuccess && !locationError && (
-        <div className="rounded-xl bg-[#e8f0e6]/70 border border-[#cde0c8] px-3.5 py-2.5 text-xs font-medium text-[#234d1d]">
+        <div className="rounded-xl bg-[#e8f0e6]/70 dark:bg-[#223A2C] border border-[#cde0c8] dark:border-[#3B7A54] px-3.5 py-2.5 text-xs font-medium text-[#234d1d] dark:text-[#8FE09F]">
           {locationSuccess}
         </div>
       )}
@@ -267,7 +267,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <div>
           <label
             htmlFor="addr-full-name"
-            className="block text-xs font-semibold text-neutral-700 mb-1"
+            className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-1"
           >
             Full Name *
           </label>
@@ -283,14 +283,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
               setFullName(e.target.value);
               if (errors.fullName) setErrors((p) => ({ ...p, fullName: undefined }));
             }}
-            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border rounded-xl focus:outline-none focus:bg-white ${
+            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] dark:bg-[#1F2327] border rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] ${
               errors.fullName
                 ? 'border-red-400 focus:border-red-500'
-                : 'border-[#EAE5D9] focus:border-[#3a6b35]'
+                : 'border-[#EAE5D9] dark:border-[#454C56] focus:border-[#3a6b35] dark:focus:border-[#6DD184]'
             }`}
           />
           {errors.fullName && (
-            <p className="mt-1 text-[11px] font-medium text-red-600">
+            <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
               {errors.fullName}
             </p>
           )}
@@ -299,7 +299,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <div>
           <label
             htmlFor="addr-mobile"
-            className="block text-xs font-semibold text-neutral-700 mb-1"
+            className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-1"
           >
             Mobile Number *
           </label>
@@ -315,14 +315,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
               setPhone(e.target.value);
               if (errors.phone) setErrors((p) => ({ ...p, phone: undefined }));
             }}
-            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border rounded-xl focus:outline-none focus:bg-white tabular-nums ${
+            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] dark:bg-[#1F2327] border rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] tabular-nums ${
               errors.phone
                 ? 'border-red-400 focus:border-red-500'
-                : 'border-[#EAE5D9] focus:border-[#3a6b35]'
+                : 'border-[#EAE5D9] dark:border-[#454C56] focus:border-[#3a6b35] dark:focus:border-[#6DD184]'
             }`}
           />
           {errors.phone && (
-            <p className="mt-1 text-[11px] font-medium text-red-600">
+            <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
               {errors.phone}
             </p>
           )}
@@ -334,7 +334,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <div className="sm:col-span-2">
           <label
             htmlFor="addr-house"
-            className="block text-xs font-semibold text-neutral-700 mb-1"
+            className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-1"
           >
             House / Flat / Building *
           </label>
@@ -351,14 +351,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
               if (errors.houseBuilding)
                 setErrors((p) => ({ ...p, houseBuilding: undefined }));
             }}
-            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border rounded-xl focus:outline-none focus:bg-white ${
+            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] dark:bg-[#1F2327] border rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] ${
               errors.houseBuilding
                 ? 'border-red-400 focus:border-red-500'
-                : 'border-[#EAE5D9] focus:border-[#3a6b35]'
+                : 'border-[#EAE5D9] dark:border-[#454C56] focus:border-[#3a6b35] dark:focus:border-[#6DD184]'
             }`}
           />
           {errors.houseBuilding && (
-            <p className="mt-1 text-[11px] font-medium text-red-600">
+            <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
               {errors.houseBuilding}
             </p>
           )}
@@ -367,7 +367,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <div>
           <label
             htmlFor="addr-pincode"
-            className="block text-xs font-semibold text-neutral-700 mb-1"
+            className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-1"
           >
             6-digit PIN Code *
           </label>
@@ -384,14 +384,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
               setPincode(e.target.value.replace(/\D/g, '').slice(0, 6));
               if (errors.pincode) setErrors((p) => ({ ...p, pincode: undefined }));
             }}
-            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border rounded-xl focus:outline-none focus:bg-white tabular-nums ${
+            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] dark:bg-[#1F2327] border rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] tabular-nums ${
               errors.pincode
                 ? 'border-red-400 focus:border-red-500'
-                : 'border-[#EAE5D9] focus:border-[#3a6b35]'
+                : 'border-[#EAE5D9] dark:border-[#454C56] focus:border-[#3a6b35] dark:focus:border-[#6DD184]'
             }`}
           />
           {errors.pincode && (
-            <p className="mt-1 text-[11px] font-medium text-red-600">
+            <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
               {errors.pincode}
             </p>
           )}
@@ -403,7 +403,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <div>
           <label
             htmlFor="addr-street"
-            className="block text-xs font-semibold text-neutral-700 mb-1"
+            className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-1"
           >
             Street / Area / Locality *
           </label>
@@ -419,14 +419,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
               if (errors.streetArea)
                 setErrors((p) => ({ ...p, streetArea: undefined }));
             }}
-            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border rounded-xl focus:outline-none focus:bg-white ${
+            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] dark:bg-[#1F2327] border rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] ${
               errors.streetArea
                 ? 'border-red-400 focus:border-red-500'
-                : 'border-[#EAE5D9] focus:border-[#3a6b35]'
+                : 'border-[#EAE5D9] dark:border-[#454C56] focus:border-[#3a6b35] dark:focus:border-[#6DD184]'
             }`}
           />
           {errors.streetArea && (
-            <p className="mt-1 text-[11px] font-medium text-red-600">
+            <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
               {errors.streetArea}
             </p>
           )}
@@ -435,9 +435,9 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <div>
           <label
             htmlFor="addr-landmark"
-            className="block text-xs font-semibold text-neutral-700 mb-1"
+            className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-1"
           >
-            Landmark <span className="text-neutral-400 font-normal">(optional)</span>
+            Landmark <span className="text-neutral-400 dark:text-[#9AA3AD] font-normal">(optional)</span>
           </label>
           <input
             id="addr-landmark"
@@ -445,7 +445,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
             placeholder="Near park, metro gate, school"
             value={landmark}
             onChange={(e) => setLandmark(e.target.value)}
-            className="w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+            className="w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] dark:bg-[#1F2327] border border-[#EAE5D9] dark:border-[#454C56] rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] focus:border-[#3a6b35] dark:focus:border-[#6DD184]"
           />
         </div>
       </div>
@@ -455,7 +455,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <div>
           <label
             htmlFor="addr-city"
-            className="block text-xs font-semibold text-neutral-700 mb-1"
+            className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-1"
           >
             City *
           </label>
@@ -470,14 +470,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
               setCity(e.target.value);
               if (errors.city) setErrors((p) => ({ ...p, city: undefined }));
             }}
-            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border rounded-xl focus:outline-none focus:bg-white ${
+            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] dark:bg-[#1F2327] border rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] ${
               errors.city
                 ? 'border-red-400 focus:border-red-500'
-                : 'border-[#EAE5D9] focus:border-[#3a6b35]'
+                : 'border-[#EAE5D9] dark:border-[#454C56] focus:border-[#3a6b35] dark:focus:border-[#6DD184]'
             }`}
           />
           {errors.city && (
-            <p className="mt-1 text-[11px] font-medium text-red-600">
+            <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
               {errors.city}
             </p>
           )}
@@ -486,7 +486,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
         <div>
           <label
             htmlFor="addr-state"
-            className="block text-xs font-semibold text-neutral-700 mb-1"
+            className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-1"
           >
             State *
           </label>
@@ -501,14 +501,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
               setStateName(e.target.value);
               if (errors.state) setErrors((p) => ({ ...p, state: undefined }));
             }}
-            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] border rounded-xl focus:outline-none focus:bg-white ${
+            className={`w-full px-3.5 py-2.5 text-sm bg-[#FBF9F4] dark:bg-[#1F2327] border rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] ${
               errors.state
                 ? 'border-red-400 focus:border-red-500'
-                : 'border-[#EAE5D9] focus:border-[#3a6b35]'
+                : 'border-[#EAE5D9] dark:border-[#454C56] focus:border-[#3a6b35] dark:focus:border-[#6DD184]'
             }`}
           />
           {errors.state && (
-            <p className="mt-1 text-[11px] font-medium text-red-600">
+            <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
               {errors.state}
             </p>
           )}
@@ -517,7 +517,7 @@ export const AddressForm: React.FC<AddressFormProps> = ({
 
       {/* Address Type */}
       <div>
-        <span className="block text-xs font-semibold text-neutral-700 mb-2">
+        <span className="block text-xs font-semibold text-neutral-700 dark:text-[#E2E6EA] mb-2">
           Address Type
         </span>
         <div className="flex flex-wrap items-center gap-2">
@@ -530,8 +530,8 @@ export const AddressForm: React.FC<AddressFormProps> = ({
                 onClick={() => setLabel(type.id)}
                 className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#1D3F1E] text-white border-[#1D3F1E]'
-                    : 'bg-[#FBF9F4] text-neutral-700 border-[#EAE5D9] hover:border-[#3a6b35]'
+                    ? 'bg-[#1D3F1E] dark:bg-[#2E8B57] text-white border-[#1D3F1E] dark:border-[#6DD184]'
+                    : 'bg-[#FBF9F4] dark:bg-[#1F2327] text-neutral-700 dark:text-[#E2E6EA] border-[#EAE5D9] dark:border-[#454C56] hover:border-[#3a6b35] dark:hover:border-[#6DD184]'
                 }`}
               >
                 {type.icon}
@@ -547,14 +547,14 @@ export const AddressForm: React.FC<AddressFormProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="px-4 py-2.5 rounded-xl border border-[#EAE5D9] text-xs sm:text-sm font-semibold text-neutral-700 hover:bg-[#F6F3EA] transition-colors cursor-pointer"
+            className="px-4 py-2.5 rounded-xl border border-[#EAE5D9] dark:border-[#454C56] text-xs sm:text-sm font-semibold text-neutral-700 dark:text-[#E2E6EA] hover:bg-[#F6F3EA] dark:hover:bg-[#343A42] transition-colors cursor-pointer"
           >
             Cancel
           </button>
         )}
         <button
           type="submit"
-          className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-sm font-semibold transition-colors shadow-xs cursor-pointer"
+          className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#3a6b35] dark:bg-[#2E8B57] hover:bg-[#2c5228] dark:hover:bg-[#369D63] text-white text-sm font-semibold transition-colors shadow-xs cursor-pointer"
         >
           {submitLabel}
         </button>

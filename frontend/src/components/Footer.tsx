@@ -32,7 +32,7 @@ export const Footer: React.FC<FooterProps> = memo(() => {
     'text-left text-sm text-neutral-300 hover:text-white transition-colors duration-150 cursor-pointer';
 
   return (
-    <footer className="relative z-10 bg-[#141413] text-neutral-300 border-t border-white/10">
+    <footer className="relative z-10 bg-[#141413] dark:bg-[#16181B] text-neutral-300 border-t border-white/10 dark:border-white/[0.08]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-12">
           {/* Brand Column */}
@@ -143,13 +143,6 @@ export const Footer: React.FC<FooterProps> = memo(() => {
                   {categoryName}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={() => navigate('reorder')}
-                className={linkClass}
-              >
-                Reorder
-              </button>
             </div>
           </div>
 

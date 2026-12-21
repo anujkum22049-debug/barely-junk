@@ -39,10 +39,10 @@ export const SupportPage: React.FC = () => {
     <div className="bg-transparent flex flex-col min-h-[calc(100vh-4rem)]">
       <div className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-10">
         <div className="mb-7">
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tracking-tight">
             Help &amp; Support
           </h1>
-          <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
+          <p className="text-xs sm:text-sm text-neutral-600 dark:text-[#B8C0C8] mt-0.5">
             Need help with an order, delivery pincode, or ingredients? Reach out anytime.
           </p>
         </div>
@@ -53,48 +53,48 @@ export const SupportPage: React.FC = () => {
             type="button"
             whileTap={{ scale: 0.98 }}
             onClick={() => navigate('orders')}
-            className="bg-white rounded-2xl border border-[#EAE5D9] p-4 text-left hover:border-[#3a6b35] transition-colors cursor-pointer"
+            className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-4 text-left hover:border-[#3a6b35] dark:hover:border-[#6DD184] transition-colors cursor-pointer"
           >
-            <Package className="w-5 h-5 text-[#3a6b35] mb-2" />
-            <p className="font-display text-sm font-bold text-[#1D3F1E]">Track My Orders</p>
-            <p className="text-xs text-neutral-500 mt-0.5">Check status of active deliveries</p>
+            <Package className="w-5 h-5 text-[#3a6b35] dark:text-[#6DD184] mb-2" />
+            <p className="font-display text-sm font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">Track My Orders</p>
+            <p className="text-xs text-neutral-500 dark:text-[#B8C0C8] mt-0.5">Check status of active deliveries</p>
           </motion.button>
 
           <a
             href={`mailto:${storeSettings.supportEmail}`}
-            className="bg-white rounded-2xl border border-[#EAE5D9] p-4 hover:border-[#3a6b35] transition-colors block"
+            className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-4 hover:border-[#3a6b35] dark:hover:border-[#6DD184] transition-colors block"
           >
-            <Mail className="w-5 h-5 text-[#3a6b35] mb-2" />
-            <p className="font-display text-sm font-bold text-[#1D3F1E]">Email Support</p>
-            <p className="text-[11.5px] sm:text-xs text-neutral-700 mt-0.5 break-words">
+            <Mail className="w-5 h-5 text-[#3a6b35] dark:text-[#6DD184] mb-2" />
+            <p className="font-display text-sm font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">Email Support</p>
+            <p className="text-[11.5px] sm:text-xs text-neutral-700 dark:text-[#E2E6EA] mt-0.5 break-words">
               {storeSettings.supportEmail}
             </p>
           </a>
 
           <a
             href={`tel:${storeSettings.supportPhone.replace(/[^+\d]/g, '')}`}
-            className="bg-white rounded-2xl border border-[#EAE5D9] p-4 hover:border-[#3a6b35] transition-colors block"
+            className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-4 hover:border-[#3a6b35] dark:hover:border-[#6DD184] transition-colors block"
           >
-            <Phone className="w-5 h-5 text-[#3a6b35] mb-2" />
-            <p className="font-display text-sm font-bold text-[#1D3F1E]">Contact Number</p>
-            <p className="text-xs text-neutral-700 mt-0.5 tabular-nums">
+            <Phone className="w-5 h-5 text-[#3a6b35] dark:text-[#6DD184] mb-2" />
+            <p className="font-display text-sm font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">Contact Number</p>
+            <p className="text-xs text-neutral-700 dark:text-[#E2E6EA] mt-0.5 tabular-nums">
               {storeSettings.supportPhone}
             </p>
           </a>
 
-          <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4">
-            <Clock className="w-5 h-5 text-[#3a6b35] mb-2" />
-            <p className="font-display text-sm font-bold text-[#1D3F1E]">Support Hours</p>
-            <p className="text-xs text-neutral-700 mt-0.5">{storeSettings.supportHours}</p>
+          <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-4">
+            <Clock className="w-5 h-5 text-[#3a6b35] dark:text-[#6DD184] mb-2" />
+            <p className="font-display text-sm font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">Support Hours</p>
+            <p className="text-xs text-neutral-700 dark:text-[#E2E6EA] mt-0.5">{storeSettings.supportHours}</p>
           </div>
         </div>
 
         {/* FAQ Accordion */}
-        <section className="bg-white rounded-2xl border border-[#EAE5D9] p-6">
-          <h2 className="font-display text-lg font-bold text-[#1D3F1E] mb-4">
+        <section className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-6">
+          <h2 className="font-display text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4] mb-4">
             Frequently Asked Questions
           </h2>
-          <div className="divide-y divide-[#EAE6DC]/70">
+          <div className="divide-y divide-[#EAE6DC]/70 dark:divide-[#353A41]">
             {faqs.map((item, idx) => {
               const isOpen = openFaq === idx;
               return (
@@ -105,9 +105,9 @@ export const SupportPage: React.FC = () => {
                     onClick={() => setOpenFaq(isOpen ? null : idx)}
                     className="w-full flex items-center justify-between gap-3 text-left py-1 cursor-pointer"
                   >
-                    <span className="text-sm font-semibold text-neutral-900">{item.q}</span>
+                    <span className="text-sm font-semibold text-neutral-900 dark:text-[#F4F6F4]">{item.q}</span>
                     <ChevronDown
-                      className={`w-4 h-4 text-neutral-500 shrink-0 transition-transform duration-200 ${
+                      className={`w-4 h-4 text-neutral-500 dark:text-[#B8C0C8] shrink-0 transition-transform duration-200 ${
                         isOpen ? 'rotate-180' : ''
                       }`}
                     />
@@ -121,7 +121,7 @@ export const SupportPage: React.FC = () => {
                         transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                         className="overflow-hidden"
                       >
-                        <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed mt-2 pr-4">
+                        <p className="text-xs sm:text-sm text-neutral-600 dark:text-[#B8C0C8] leading-relaxed mt-2 pr-4">
                           {item.a}
                         </p>
                       </motion.div>
@@ -134,8 +134,8 @@ export const SupportPage: React.FC = () => {
         </section>
 
         {/* Store Policies & Legal Disclosures */}
-        <section className="mt-6 bg-white rounded-2xl border border-[#EAE5D9] p-6">
-          <h2 className="font-display text-lg font-bold text-[#1D3F1E] mb-3">
+        <section className="mt-6 bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-6">
+          <h2 className="font-display text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4] mb-3">
             Store Policies &amp; Legal Disclosures
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -150,10 +150,10 @@ export const SupportPage: React.FC = () => {
                 type="button"
                 whileTap={{ scale: 0.98 }}
                 onClick={() => navigate(item.route)}
-                className="rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] p-3.5 text-left transition-colors cursor-pointer"
+                className="rounded-xl border border-[#EAE5D9] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#1F2327] hover:border-[#3a6b35] dark:hover:border-[#6DD184] p-3.5 text-left transition-colors cursor-pointer"
               >
-                <p className="font-display text-xs font-bold text-[#1D3F1E]">{item.label}</p>
-                <p className="text-[11px] text-neutral-600 mt-0.5">{item.desc}</p>
+                <p className="font-display text-xs font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">{item.label}</p>
+                <p className="text-[11px] text-neutral-600 dark:text-[#B8C0C8] mt-0.5">{item.desc}</p>
               </motion.button>
             ))}
           </div>

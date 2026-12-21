@@ -10,7 +10,6 @@ Disallow: /auth
 Disallow: /checkout
 Disallow: /order-success
 Disallow: /orders
-Disallow: /reorder
 Disallow: /addresses
 Disallow: /reviews
 Disallow: /account

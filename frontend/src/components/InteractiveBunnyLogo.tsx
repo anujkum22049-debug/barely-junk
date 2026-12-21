@@ -69,16 +69,16 @@ export const InteractiveBunnyLogo: React.FC<InteractiveBunnyLogoProps> = ({
       transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
       whileHover={prefersReducedMotion ? undefined : { scale: 1.07 }}
       whileTap={{ scale: 0.95 }}
-      className={`group relative cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#08482D] rounded-xl select-none shrink-0 ${className}`}
+      className={`group relative cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] rounded-xl select-none shrink-0 ${className}`}
     >
       <div
-        className="relative w-full h-full overflow-hidden drop-shadow-[0_6px_12px_rgba(8,72,45,0.12)]"
+        className="relative w-full h-full overflow-hidden drop-shadow-[0_6px_12px_rgba(8,72,45,0.12)] dark:drop-shadow-[0_6px_14px_rgba(0,0,0,0.45)]"
         style={maskStyle}
       >
         {/* Base crisp ink bunny */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-[#101410] pointer-events-none"
+          className="absolute inset-0 bg-[#101410] dark:bg-[#F4F6F4] pointer-events-none"
         />
 
         {/* Soft feathered 4-color pointer spotlight (+5% radius) clipped cleanly to bunny mark */}

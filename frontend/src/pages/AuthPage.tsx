@@ -270,7 +270,7 @@ export const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex items-center bg-gradient-to-br from-[#dce6d5]/70 via-[#ebf0e3]/60 to-[#f7f4ec]/65 py-8 sm:py-12">
+    <div className="min-h-[calc(100vh-4rem)] flex items-center bg-gradient-to-br from-[#dce6d5]/70 via-[#ebf0e3]/60 to-[#f7f4ec]/65 dark:from-[#1B1E21] dark:via-[#212529] dark:to-[#1D2024] py-8 sm:py-12">
       <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-12 items-center">
           {/* Left Animated Brand Column */}
@@ -283,16 +283,16 @@ export const AuthPage: React.FC = () => {
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
-            className="md:col-span-7 bg-white rounded-2xl border border-[#EAE5D9] shadow-[0_20px_50px_-24px_rgba(29,63,30,0.18)] p-7 sm:p-10 lg:p-12"
+            className="md:col-span-7 bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] shadow-[0_20px_50px_-24px_rgba(29,63,30,0.18)] dark:shadow-[0_24px_56px_-24px_rgba(0,0,0,0.65)] p-7 sm:p-10 lg:p-12"
           >
             {/* Flow Header */}
             <div className="mb-6">
               {otpStep === 'complete-name' && (
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#3a6b35] mb-1">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#3a6b35] dark:text-[#8FE09F] mb-1">
                   Finish Account Setup
                 </p>
               )}
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tracking-tight">
                 {otpStep === 'complete-name'
                   ? 'One Last Step'
                   : authMode === 'signin'
@@ -300,7 +300,7 @@ export const AuthPage: React.FC = () => {
                     : 'Create Account'}
               </h1>
               {otpStep === 'complete-name' && (
-                <p className="text-sm text-neutral-600 mt-1">
+                <p className="text-sm text-neutral-600 dark:text-[#B8C0C8] mt-1">
                   Your email is verified. Enter your full name to finish creating your account.
                 </p>
               )}
@@ -309,7 +309,7 @@ export const AuthPage: React.FC = () => {
             {!isOnline && (
               <div
                 role="alert"
-                className="mb-5 p-3.5 rounded-xl bg-[#FDF5E4] border border-[#EED9AF] text-xs text-[#7A4F0B] flex items-start gap-2.5"
+                className="mb-5 p-3.5 rounded-xl bg-[#FDF5E4] dark:bg-amber-950/40 border border-[#EED9AF] dark:border-amber-800/60 text-xs text-[#7A4F0B] dark:text-amber-200 flex items-start gap-2.5"
               >
                 <WifiOff className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
@@ -324,10 +324,10 @@ export const AuthPage: React.FC = () => {
               disabled={busy || !isOnline}
               onClick={handleSingleClickGoogle}
               whileTap={{ scale: 0.985 }}
-              className="w-full py-3 px-4 rounded-xl bg-[#f4f7fe] hover:bg-[#e8effc] border border-[#d2e0fb] text-neutral-800 text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full py-3 px-4 rounded-xl bg-[#f4f7fe] dark:bg-[#2E3339] hover:bg-[#e8effc] dark:hover:bg-[#363C44] border border-[#d2e0fb] dark:border-[#454C56] text-neutral-800 dark:text-[#F4F6F4] text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {googleLoading ? (
-                <Loader2 className="w-5 h-5 animate-spin text-[#3a6b35]" />
+                <Loader2 className="w-5 h-5 animate-spin text-[#3a6b35] dark:text-[#6DD184]" />
               ) : (
                 <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -354,16 +354,16 @@ export const AuthPage: React.FC = () => {
             </motion.button>
 
             <div className="my-5 flex items-center gap-3">
-              <div className="flex-1 h-px bg-neutral-200" />
-              <span className="text-xs font-medium text-neutral-400">
+              <div className="flex-1 h-px bg-neutral-200 dark:bg-[#353A41]" />
+              <span className="text-xs font-medium text-neutral-400 dark:text-[#9AA3AD]">
                 or continue with Email OTP
               </span>
-              <div className="flex-1 h-px bg-neutral-200" />
+              <div className="flex-1 h-px bg-neutral-200 dark:bg-[#353A41]" />
             </div>
 
             {infoBanner && (
-              <div className="mb-4 p-3 rounded-xl bg-[#eef4eb] border border-[#cde0c8] text-xs text-[#1D3F1E] flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[#3a6b35] shrink-0 mt-0.5" />
+              <div className="mb-4 p-3 rounded-xl bg-[#eef4eb] dark:bg-[#223A2C] border border-[#cde0c8] dark:border-[#3B7A54] text-xs text-[#1D3F1E] dark:text-[#8FE09F] flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#3a6b35] dark:text-[#6DD184] shrink-0 mt-0.5" />
                 <span>{infoBanner}</span>
               </div>
             )}
@@ -384,12 +384,12 @@ export const AuthPage: React.FC = () => {
                   <div>
                     <label
                       htmlFor="auth-username"
-                      className="block text-xs font-semibold text-neutral-800 mb-1.5"
+                      className="block text-xs font-semibold text-neutral-800 dark:text-[#E2E6EA] mb-1.5"
                     >
                       Username (Full Name)
                     </label>
                     <div className="relative">
-                      <User className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <User className="w-4 h-4 text-neutral-400 dark:text-[#8E97A1] absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         id="auth-username"
                         type="text"
@@ -398,7 +398,7 @@ export const AuthPage: React.FC = () => {
                         placeholder="Enter your name"
                         autoComplete="name"
                         disabled={busy}
-                        className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] transition-colors"
+                        className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white dark:bg-[#1F2327] border border-neutral-300 dark:border-[#454C56] rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:border-[#3a6b35] dark:focus:border-[#6DD184] transition-colors"
                       />
                     </div>
                   </div>
@@ -407,12 +407,12 @@ export const AuthPage: React.FC = () => {
                 <div>
                   <label
                     htmlFor="auth-email"
-                    className="block text-xs font-semibold text-neutral-800 mb-1.5"
+                    className="block text-xs font-semibold text-neutral-800 dark:text-[#E2E6EA] mb-1.5"
                   >
                     Email Address
                   </label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <Mail className="w-4 h-4 text-neutral-400 dark:text-[#8E97A1] absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       id="auth-email"
                       type="email"
@@ -421,13 +421,13 @@ export const AuthPage: React.FC = () => {
                       placeholder="you@example.com"
                       autoComplete="email"
                       disabled={busy}
-                      className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] transition-colors"
+                      className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white dark:bg-[#1F2327] border border-neutral-300 dark:border-[#454C56] rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:border-[#3a6b35] dark:focus:border-[#6DD184] transition-colors"
                     />
                   </div>
                 </div>
 
                 {error && (
-                  <p role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                  <p role="alert" className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-xs font-medium text-red-700 dark:text-red-300">
                     {error}
                   </p>
                 )}
@@ -436,7 +436,7 @@ export const AuthPage: React.FC = () => {
                   type="submit"
                   disabled={busy || !isOnline}
                   whileTap={{ scale: 0.985 }}
-                  className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] dark:bg-[#2E8B57] hover:bg-[#2c5228] dark:hover:bg-[#369D63] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {sendingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>{sendingOtp ? 'Sending Code...' : 'Send Email OTP'}</span>
@@ -462,7 +462,7 @@ export const AuthPage: React.FC = () => {
                     setError('');
                     setInfoBanner('');
                   }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-600 hover:text-neutral-950 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-600 dark:text-[#B8C0C8] hover:text-neutral-950 dark:hover:text-[#F4F6F4] cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Use another email ({email})</span>
@@ -471,12 +471,12 @@ export const AuthPage: React.FC = () => {
                 <div>
                   <label
                     htmlFor="auth-complete-username"
-                    className="block text-xs font-semibold text-neutral-800 mb-1.5"
+                    className="block text-xs font-semibold text-neutral-800 dark:text-[#E2E6EA] mb-1.5"
                   >
                     Full Name
                   </label>
                   <div className="relative">
-                    <User className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <User className="w-4 h-4 text-neutral-400 dark:text-[#8E97A1] absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       id="auth-complete-username"
                       type="text"
@@ -486,13 +486,13 @@ export const AuthPage: React.FC = () => {
                       autoComplete="name"
                       autoFocus
                       disabled={busy}
-                      className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] transition-colors"
+                      className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white dark:bg-[#1F2327] border border-neutral-300 dark:border-[#454C56] rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#8E97A1] focus:outline-none focus:border-[#3a6b35] dark:focus:border-[#6DD184] transition-colors"
                     />
                   </div>
                 </div>
 
                 {error && (
-                  <p role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                  <p role="alert" className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-xs font-medium text-red-700 dark:text-red-300">
                     {error}
                   </p>
                 )}
@@ -501,7 +501,7 @@ export const AuthPage: React.FC = () => {
                   type="submit"
                   disabled={busy || !isOnline}
                   whileTap={{ scale: 0.985 }}
-                  className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] dark:bg-[#2E8B57] hover:bg-[#2c5228] dark:hover:bg-[#369D63] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {verifyingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>{verifyingOtp ? 'Creating Account...' : 'Complete Account Setup'}</span>
@@ -520,7 +520,7 @@ export const AuthPage: React.FC = () => {
                 <div>
                   <label
                     htmlFor="auth-otp"
-                    className="block text-xs font-semibold text-neutral-800 mb-1.5"
+                    className="block text-xs font-semibold text-neutral-800 dark:text-[#E2E6EA] mb-1.5"
                   >
                     Enter 6-Digit Email OTP
                   </label>
@@ -534,16 +534,16 @@ export const AuthPage: React.FC = () => {
                     placeholder="000000"
                     autoFocus
                     disabled={busy}
-                    className="w-full px-4 py-2.5 text-center tracking-[0.45em] font-display text-lg font-bold bg-white border border-neutral-300 rounded-xl focus:outline-none focus:border-[#3a6b35] tabular-nums transition-colors"
+                    className="w-full px-4 py-2.5 text-center tracking-[0.45em] font-display text-lg font-bold bg-white dark:bg-[#1F2327] border border-neutral-300 dark:border-[#454C56] rounded-xl text-[#101410] dark:text-[#F4F6F4] placeholder:text-neutral-400 dark:placeholder:text-[#5F6F61] focus:outline-none focus:border-[#3a6b35] dark:focus:border-[#6DD184] tabular-nums transition-colors"
                   />
                   {otpSecondsLeft !== null && (
                     <p
                       className={`mt-2 text-xs text-center tabular-nums font-medium ${
                         otpSecondsLeft === 0
-                          ? 'text-red-600'
+                          ? 'text-red-600 dark:text-red-400'
                           : otpSecondsLeft <= 60
-                            ? 'text-amber-700'
-                            : 'text-neutral-600'
+                            ? 'text-amber-700 dark:text-amber-300'
+                            : 'text-neutral-600 dark:text-[#B8C0C8]'
                       }`}
                     >
                       {otpSecondsLeft === 0
@@ -552,9 +552,9 @@ export const AuthPage: React.FC = () => {
                     </p>
                   )}
                   {devOtpPreview && (
-                    <div className="mt-2.5 p-2.5 rounded-xl bg-[#FDF5E4] border border-[#EED9AF] text-xs text-[#7A4F0B] flex items-center justify-between gap-2">
+                    <div className="mt-2.5 p-2.5 rounded-xl bg-[#FDF5E4] dark:bg-amber-950/40 border border-[#EED9AF] dark:border-amber-800/60 text-xs text-[#7A4F0B] dark:text-amber-200 flex items-center justify-between gap-2">
                       <span>Development Email Preview Code:</span>
-                      <span className="font-mono font-extrabold text-sm tracking-widest text-[#1D3F1E]">
+                      <span className="font-mono font-extrabold text-sm tracking-widest text-[#1D3F1E] dark:text-[#F4F6F4]">
                         {devOtpPreview}
                       </span>
                     </div>
@@ -562,7 +562,7 @@ export const AuthPage: React.FC = () => {
                 </div>
 
                 {error && (
-                  <p role="alert" className="text-xs font-medium text-red-600">
+                  <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
                     {error}
                   </p>
                 )}
@@ -571,7 +571,7 @@ export const AuthPage: React.FC = () => {
                   type="submit"
                   disabled={busy || !isOnline || isOtpExpired}
                   whileTap={{ scale: 0.985 }}
-                  className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] dark:bg-[#2E8B57] hover:bg-[#2c5228] dark:hover:bg-[#369D63] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {verifyingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>
@@ -588,7 +588,7 @@ export const AuthPage: React.FC = () => {
                     type="button"
                     disabled={busy || resendSecondsLeft > 0}
                     onClick={triggerOtpRequest}
-                    className="text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] underline underline-offset-4 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline tabular-nums"
+                    className="text-xs font-semibold text-[#3a6b35] dark:text-[#8FE09F] hover:text-[#1D3F1E] dark:hover:text-[#B9E8AF] underline underline-offset-4 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline tabular-nums"
                   >
                     {resendSecondsLeft > 0
                       ? `Resend verification code in ${resendSecondsLeft}s`
@@ -600,27 +600,27 @@ export const AuthPage: React.FC = () => {
             </AnimatePresence>
 
             {/* Switch Between Sign In & Create Account */}
-            <div className="mt-6 pt-5 border-t border-[#EAE6DC] text-center">
+            <div className="mt-6 pt-5 border-t border-[#EAE6DC] dark:border-[#353A41] text-center">
               {authMode === 'signin' ? (
-                <p className="text-sm text-neutral-600">
+                <p className="text-sm text-neutral-600 dark:text-[#B8C0C8]">
                   New to Barely Junk?{' '}
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => switchMode('signup')}
-                    className="font-bold text-[#3a6b35] hover:text-[#2c5228] underline cursor-pointer"
+                    className="font-bold text-[#3a6b35] dark:text-[#8FE09F] hover:text-[#2c5228] dark:hover:text-[#B9E8AF] underline cursor-pointer"
                   >
                     Create Account
                   </button>
                 </p>
               ) : (
-                <p className="text-sm text-neutral-600">
+                <p className="text-sm text-neutral-600 dark:text-[#B8C0C8]">
                   Already have an account?{' '}
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => switchMode('signin')}
-                    className="font-bold text-[#3a6b35] hover:text-[#2c5228] underline cursor-pointer"
+                    className="font-bold text-[#3a6b35] dark:text-[#8FE09F] hover:text-[#2c5228] dark:hover:text-[#B9E8AF] underline cursor-pointer"
                   >
                     Sign In
                   </button>

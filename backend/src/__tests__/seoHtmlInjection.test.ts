@@ -190,7 +190,6 @@ describe('Server-side HTML SEO metadata injection', () => {
       '/checkout',
       '/order-success',
       '/orders',
-      '/reorder',
       '/addresses',
       '/reviews',
       '/account',

@@ -151,12 +151,12 @@ export const ShopPage: React.FC = () => {
         {/* Editorial Title + Unboxed Metadata + Subtle Handwritten Signature */}
         <div className="mb-3 sm:mb-3.5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h1 className="font-display font-extrabold text-[#101410] tracking-[-0.035em] text-[clamp(1.75rem,4.5vw,2.65rem)] leading-[1.06] text-balance">
+            <h1 className="font-display font-extrabold text-[#101410] dark:text-[#F4F6F4] tracking-[-0.035em] text-[clamp(1.75rem,4.5vw,2.65rem)] leading-[1.06] text-balance">
               <BlurText text="Categories" baseDelay={0} delayStep={0.05} />
             </h1>
             <span
               aria-hidden="true"
-              className="hidden sm:inline-block font-note font-semibold text-[22px] text-[#08482D] -rotate-[4deg] select-none"
+              className="hidden sm:inline-block font-note font-semibold text-[22px] text-[#08482D] dark:text-[#8FE09F] -rotate-[4deg] select-none"
             >
               Freshly roasted &amp; sealed
             </span>
@@ -182,10 +182,10 @@ export const ShopPage: React.FC = () => {
                   key={categoryName}
                   type="button"
                   onClick={(e) => handleSelectCategory(categoryName, e.currentTarget)}
-                  className={`relative h-8 sm:h-10 px-3.5 sm:px-5 rounded-full text-[12px] sm:text-[13.5px] font-display font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+                  className={`relative h-8 sm:h-10 px-3.5 sm:px-5 rounded-full text-[12px] sm:text-[13.5px] font-display font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
                     active
-                      ? 'border-[#08482D] text-white shadow-[0_8px_18px_-10px_rgba(8,72,45,0.45)]'
-                      : 'bg-white border-[#D6E1C8] text-[#101410]/80 hover:border-[#08482D]/45 hover:text-[#08482D]'
+                      ? 'border-[#08482D] dark:border-[#6DD184]/50 text-white shadow-[0_8px_18px_-10px_rgba(8,72,45,0.45)] dark:shadow-[0_8px_20px_-8px_rgba(46,139,87,0.5)]'
+                      : 'bg-white dark:bg-[#262A2F] border-[#D6E1C8] dark:border-white/[0.09] text-[#101410]/80 dark:text-[#D4DAE0] hover:border-[#08482D]/45 dark:hover:border-[#6DD184]/45 hover:text-[#08482D] dark:hover:text-[#8FE09F]'
                   }`}
                 >
                   {active && (
@@ -193,7 +193,7 @@ export const ShopPage: React.FC = () => {
                       layoutId="shop-category-active"
                       transition={SPRING_TACTILE}
                       aria-hidden="true"
-                      className="absolute inset-0 rounded-full bg-[#08482D]"
+                      className="absolute inset-0 rounded-full bg-[#08482D] dark:bg-[#2E8B57]"
                     />
                   )}
                   <span className="relative z-10">{categoryName}</span>
@@ -207,8 +207,8 @@ export const ShopPage: React.FC = () => {
 
         {/* Product Count & Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 py-1.5 sm:py-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-[12.5px] sm:text-[13.5px] text-[#5E5E61]">
-            <span className="font-display font-semibold text-[#101410] tabular-nums">
+          <div className="flex flex-wrap items-center gap-2 text-[12.5px] sm:text-[13.5px] text-[#5E5E61] dark:text-[#B8C0C8]">
+            <span className="font-display font-semibold text-[#101410] dark:text-[#F4F6F4] tabular-nums">
               {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'}
             </span>
             {searchQuery.trim() && (
@@ -216,12 +216,12 @@ export const ShopPage: React.FC = () => {
                 <span aria-hidden="true">·</span>
                 <span>
                   {searchOutcome.hasFuzzyOnlyResults ? 'closest matches for ' : 'for '}
-                  <strong className="text-[#101410]">“{searchQuery.trim()}”</strong>
+                  <strong className="text-[#101410] dark:text-[#F4F6F4]">“{searchQuery.trim()}”</strong>
                 </span>
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="text-xs font-display font-semibold text-[#08482D] hover:underline cursor-pointer"
+                  className="text-xs font-display font-semibold text-[#08482D] dark:text-[#8FE09F] hover:underline cursor-pointer"
                 >
                   Clear
                 </button>
@@ -237,14 +237,14 @@ export const ShopPage: React.FC = () => {
               onClick={() => setFilterDrawerOpen(true)}
               className={`h-8 sm:h-10 px-3 sm:px-4 gap-1.5 sm:gap-2 text-[12px] sm:text-[13.5px] active:scale-[0.97] ${
                 activeFilterCount > 0
-                  ? 'bg-[#DAE7C7]/75 border-[#08482D]/35 text-[#08482D]'
-                  : 'text-[#101410]'
+                  ? 'bg-[#DAE7C7]/75 dark:bg-[#223A2C] border-[#08482D]/35 dark:border-[#6DD184]/60 text-[#08482D] dark:text-[#8FE09F]'
+                  : 'text-[#101410] dark:text-[#F4F6F4]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#08482D]" />
+              <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#08482D] dark:text-[#8FE09F]" />
               <span>Filter</span>
               {activeFilterCount > 0 && (
-                <span className="min-w-[18px] sm:min-w-[20px] h-[18px] sm:h-5 px-1 sm:px-1.5 rounded-full bg-[#08482D] text-white text-[10px] sm:text-[11px] font-bold flex items-center justify-center tabular-nums leading-none">
+                <span className="min-w-[18px] sm:min-w-[20px] h-[18px] sm:h-5 px-1 sm:px-1.5 rounded-full bg-[#08482D] dark:bg-[#2E8B57] text-white text-[10px] sm:text-[11px] font-bold flex items-center justify-center tabular-nums leading-none">
                   {activeFilterCount}
                 </span>
               )}
@@ -256,13 +256,13 @@ export const ShopPage: React.FC = () => {
 
         {/* Spacious 2 / 3 / 4 Column Collection Grid */}
         {filteredProducts.length === 0 ? (
-          <Card className="rounded-[24px] border-[#D6E1C8] p-10 sm:p-14 text-center space-y-3 shadow-xs">
-            <p className="font-display text-lg sm:text-xl font-bold text-[#101410]">
+          <Card className="rounded-[24px] border-[#D6E1C8] dark:border-[#353A41] p-10 sm:p-14 text-center space-y-3 shadow-xs">
+            <p className="font-display text-lg sm:text-xl font-bold text-[#101410] dark:text-[#F4F6F4]">
               {searchQuery.trim()
                 ? `No snacks match “${searchQuery.trim()}”`
                 : 'No snacks match your selection'}
             </p>
-            <p className="text-sm text-[#5E5E61] max-w-md mx-auto">
+            <p className="text-sm text-[#5E5E61] dark:text-[#B8C0C8] max-w-md mx-auto">
               {searchQuery.trim()
                 ? 'Try searching by snack name, flavor (like Peri Peri or Achaari), or category.'
                 : 'Try clearing your active filters or selecting another category.'}

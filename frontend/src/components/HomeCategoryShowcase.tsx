@@ -67,8 +67,8 @@ const CategoryImage: React.FC<{ item: HomeCategoryItem }> = ({ item }) => {
 
   if (failed || !item.image) {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#DAE7C7] to-[#BBD0A1] flex items-center justify-center p-4 text-center">
-        <span className="font-display text-base font-bold text-[#08482D]">
+      <div className="w-full h-full bg-gradient-to-br from-[#DAE7C7] to-[#BBD0A1] dark:from-[#30353C] dark:to-[#284232] flex items-center justify-center p-4 text-center">
+        <span className="font-display text-base font-bold text-[#08482D] dark:text-[#8FE09F]">
           {item.name}
         </span>
       </div>
@@ -98,7 +98,7 @@ export const HomeCategoryShowcase: React.FC<HomeCategoryShowcaseProps> = ({
   return (
     <section
       aria-labelledby="home-categories-heading"
-      className="bg-transparent border-t border-[#DCE6CF]/80 pt-5 pb-14 sm:pt-14 sm:pb-20"
+      className="bg-transparent border-t border-[#DCE6CF]/80 dark:border-[#353A41] pt-5 pb-14 sm:pt-14 sm:pb-20"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Clean Editorial Header with Unboxed Metadata */}
@@ -106,7 +106,7 @@ export const HomeCategoryShowcase: React.FC<HomeCategoryShowcaseProps> = ({
           <div>
             <h2
               id="home-categories-heading"
-              className="font-display font-extrabold text-[#101410] tracking-[-0.03em] text-[clamp(1.65rem,4vw,2.35rem)] leading-[1.08] text-balance"
+              className="font-display font-extrabold text-[#101410] dark:text-[#F4F6F4] tracking-[-0.03em] text-[clamp(1.65rem,4vw,2.35rem)] leading-[1.08] text-balance"
             >
               <BlurText text="What We Sell" baseDelay={0} delayStep={0.05} />
             </h2>
@@ -115,7 +115,7 @@ export const HomeCategoryShowcase: React.FC<HomeCategoryShowcaseProps> = ({
           <button
             type="button"
             onClick={onSelectCategory}
-            className="self-start sm:self-auto inline-flex items-center gap-1.5 text-sm font-display font-semibold text-[#08482D] hover:text-[#063822] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 py-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] rounded-md"
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 text-sm font-display font-semibold text-[#08482D] dark:text-[#8FE09F] hover:text-[#063822] dark:hover:text-[#A8EBB6] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 py-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] rounded-md"
           >
             <span>Explore All Categories</span>
             <ArrowRight className="w-4 h-4" />
@@ -138,24 +138,24 @@ export const HomeCategoryShowcase: React.FC<HomeCategoryShowcaseProps> = ({
                 ease: EASE_OUT_EXPO,
               }}
               aria-label={`Browse ${category.name} on Categories page`}
-              className="group text-left h-full rounded-[20px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D]"
+              className="group text-left h-full rounded-[20px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184]"
             >
-              <Card className="h-full flex flex-col overflow-hidden rounded-[20px] border-[#D6E1C8] bg-white transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-1 group-hover:border-[#08482D]/40 group-hover:shadow-[0_18px_36px_-22px_rgba(8,72,45,0.28)]">
-                <div className="relative aspect-[4/3] w-full bg-[#E4ECDA] overflow-hidden">
+              <Card className="h-full flex flex-col overflow-hidden rounded-[20px] border-[#D6E1C8] dark:border-white/[0.08] bg-white dark:bg-[#262A2F] dark:shadow-[0_12px_30px_-18px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.06)] transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-1 group-hover:border-[#08482D]/40 dark:group-hover:border-[#6DD184]/45 group-hover:shadow-[0_18px_36px_-22px_rgba(8,72,45,0.28)] dark:group-hover:shadow-[0_20px_40px_-20px_rgba(0,0,0,0.75)]">
+                <div className="relative aspect-[4/3] w-full bg-[#E4ECDA] dark:bg-[#30353C] overflow-hidden">
                   <CategoryImage item={category} />
                 </div>
 
                 <div className="p-3.5 sm:p-5 flex-1 flex flex-col justify-between gap-3">
                   <div>
-                    <h3 className="font-display font-bold text-[16px] sm:text-[18px] text-[#101410] tracking-tight leading-snug">
+                    <h3 className="font-display font-bold text-[16px] sm:text-[18px] text-[#101410] dark:text-[#F4F6F4] tracking-tight leading-snug">
                       {category.name}
                     </h3>
-                    <p className="mt-1 text-[12px] sm:text-[13.5px] text-[#5E5E61] leading-snug">
+                    <p className="mt-1 text-[12px] sm:text-[13.5px] text-[#5E5E61] dark:text-[#B8C0C8] leading-snug">
                       {category.tagline}
                     </p>
                   </div>
 
-                  <div className="pt-2.5 border-t border-[#E6EEDF] flex items-center justify-between text-[12px] sm:text-[13px] font-display font-semibold text-[#08482D]">
+                  <div className="pt-2.5 border-t border-[#E6EEDF] dark:border-[#353A41] flex items-center justify-between text-[12px] sm:text-[13px] font-display font-semibold text-[#08482D] dark:text-[#8FE09F]">
                     <span>View category</span>
                     <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1 shrink-0" />
                   </div>

@@ -180,7 +180,7 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
         <button
           type="button"
           onClick={() => navigate('shop')}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3a6b35] hover:text-[#1D3F1E] mb-4 cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3a6b35] dark:text-[#8FE09F] hover:text-[#1D3F1E] dark:hover:text-[#B9E8AF] mb-4 cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           Back to Storefront
@@ -201,8 +201,8 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
                 onClick={() => navigate(tab.route as PageRoute)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#1D3F1E] text-white border-[#1D3F1E]'
-                    : 'bg-white text-neutral-700 border-[#EAE5D9] hover:border-[#3a6b35] hover:text-[#1D3F1E]'
+                    ? 'bg-[#1D3F1E] dark:bg-[#2E8B57] text-white border-[#1D3F1E] dark:border-[#6DD184]'
+                    : 'bg-white dark:bg-[#262A2F] text-neutral-700 dark:text-[#E2E6EA] border-[#EAE5D9] dark:border-[#353A41] hover:border-[#3a6b35] dark:hover:border-[#6DD184] hover:text-[#1D3F1E] dark:hover:text-[#8FE09F]'
                 }`}
               >
                 {tab.label}
@@ -212,26 +212,26 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
         </div>
 
         {/* Policy Document Card */}
-        <article className="bg-white rounded-2xl border border-[#EAE5D9] p-6 sm:p-8 shadow-sm">
-          <div className="flex items-start gap-3 pb-5 border-b border-[#EAE5D9]">
-            <div className="w-10 h-10 rounded-xl bg-[#F6F3EA] text-[#1D3F1E] flex items-center justify-center shrink-0">
+        <article className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-6 sm:p-8 shadow-sm">
+          <div className="flex items-start gap-3 pb-5 border-b border-[#EAE5D9] dark:border-[#353A41]">
+            <div className="w-10 h-10 rounded-xl bg-[#F6F3EA] dark:bg-[#223A2C] text-[#1D3F1E] dark:text-[#8FE09F] flex items-center justify-center shrink-0">
               <Icon className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tracking-tight">
                 {policy.title}
               </h1>
-              <p className="text-xs sm:text-sm text-neutral-600 mt-1">{policy.subtitle}</p>
+              <p className="text-xs sm:text-sm text-neutral-600 dark:text-[#B8C0C8] mt-1">{policy.subtitle}</p>
             </div>
           </div>
 
           <div className="mt-6 space-y-6">
             {policy.sections.map((section) => (
               <section key={section.heading}>
-                <h2 className="font-display text-base sm:text-lg font-bold text-[#1D3F1E] mb-2">
+                <h2 className="font-display text-base sm:text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4] mb-2">
                   {section.heading}
                 </h2>
-                <div className="space-y-2.5 text-xs sm:text-sm text-neutral-700 leading-relaxed">
+                <div className="space-y-2.5 text-xs sm:text-sm text-neutral-700 dark:text-[#E2E6EA] leading-relaxed">
                   {section.paragraphs.map((p, idx) => (
                     <p key={idx}>{p}</p>
                   ))}
@@ -242,43 +242,43 @@ export const LegalPolicyPage: React.FC<LegalPolicyPageProps> = ({ policyRoute })
         </article>
 
         {/* Business & Regulatory Disclosure Box */}
-        <section className="mt-6 bg-[#F6F3EA] rounded-2xl border border-[#EAE5D9] p-5 sm:p-6">
-          <h2 className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] mb-3">
+        <section className="mt-6 bg-[#F6F3EA] dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-5 sm:p-6">
+          <h2 className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4] mb-3">
             Business &amp; Grievance Contact Disclosures
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-neutral-700">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-neutral-700 dark:text-[#E2E6EA]">
             <div>
-              <p className="font-semibold text-[#1D3F1E]">Legal Entity Name</p>
+              <p className="font-semibold text-[#1D3F1E] dark:text-[#F4F6F4]">Legal Entity Name</p>
               <p className="mt-0.5">{legalEntity}</p>
             </div>
             <div>
-              <p className="font-semibold text-[#1D3F1E]">Registered Address</p>
+              <p className="font-semibold text-[#1D3F1E] dark:text-[#F4F6F4]">Registered Address</p>
               <p className="mt-0.5">{businessAddress}</p>
             </div>
             <div>
-              <p className="font-semibold text-[#1D3F1E]">Tax / GSTIN</p>
+              <p className="font-semibold text-[#1D3F1E] dark:text-[#F4F6F4]">Tax / GSTIN</p>
               <p className="mt-0.5">{gstin}</p>
             </div>
             <div>
-              <p className="font-semibold text-[#1D3F1E]">FSSAI License</p>
+              <p className="font-semibold text-[#1D3F1E] dark:text-[#F4F6F4]">FSSAI License</p>
               <p className="mt-0.5">{fssai}</p>
             </div>
             <div>
-              <p className="font-semibold text-[#1D3F1E]">Grievance &amp; Support Desk</p>
+              <p className="font-semibold text-[#1D3F1E] dark:text-[#F4F6F4]">Grievance &amp; Support Desk</p>
               <p className="mt-0.5">{grievanceOfficer}</p>
             </div>
             <div className="flex flex-col gap-1">
-              <p className="font-semibold text-[#1D3F1E]">Direct Contact</p>
+              <p className="font-semibold text-[#1D3F1E] dark:text-[#F4F6F4]">Direct Contact</p>
               <a
                 href={`mailto:${grievanceEmail}`}
-                className="inline-flex items-center gap-1.5 text-[#3a6b35] hover:underline break-all"
+                className="inline-flex items-center gap-1.5 text-[#3a6b35] dark:text-[#8FE09F] hover:underline break-all"
               >
                 <Mail className="w-3.5 h-3.5 shrink-0" />
                 {grievanceEmail}
               </a>
               <a
                 href={`tel:${supportPhone.replace(/[^+\d]/g, '')}`}
-                className="inline-flex items-center gap-1.5 text-[#3a6b35] hover:underline"
+                className="inline-flex items-center gap-1.5 text-[#3a6b35] dark:text-[#8FE09F] hover:underline"
               >
                 <Phone className="w-3.5 h-3.5 shrink-0" />
                 {supportPhone}

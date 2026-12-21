@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   LogOut,
   Package,
-  RotateCcw,
   Search,
   ShoppingCart,
   User,
@@ -20,12 +19,12 @@ import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
 import { getPackPricing } from '../utils/catalog';
 import { ProductImage } from './ProductImage';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ThemeToggle } from './ThemeToggle';
 import { InteractiveBunnyLogo } from './InteractiveBunnyLogo';
 import { BlurText } from './reactbits/BlurText';
 
 const ACCOUNT_ROUTES: PageRoute[] = [
   'orders',
-  'reorder',
   'addresses',
   'support',
   'account',
@@ -245,20 +244,20 @@ export const Navbar: React.FC = () => {
         id={listboxId}
         role="listbox"
         aria-label="Matching snacks"
-        className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-2xl border border-[#DCE6CF] shadow-[0_18px_40px_-14px_rgba(8,72,45,0.22)] overflow-hidden z-50"
+        className="absolute left-0 right-0 top-full mt-1.5 bg-white dark:bg-[#262A2F] rounded-2xl border border-[#DCE6CF] dark:border-[#353A41] shadow-[0_18px_40px_-14px_rgba(8,72,45,0.22)] dark:shadow-[0_18px_40px_-14px_rgba(0,0,0,0.65)] overflow-hidden z-50"
       >
         {liveSearchResults.items.length === 0 ? (
-          <div className="px-4 py-3 text-xs text-[#5E5E61]">
-            No snacks matching <strong className="text-[#101410]">“{trimmed}”</strong>
+          <div className="px-4 py-3 text-xs text-[#5E5E61] dark:text-[#B8C0C8]">
+            No snacks matching <strong className="text-[#101410] dark:text-[#F4F6F4]">“{trimmed}”</strong>
           </div>
         ) : (
           <>
             {liveSearchResults.hasFuzzyOnlyResults && (
-              <div className="px-3.5 py-1.5 bg-[#F5F8EF] border-b border-[#EAE6DC] text-[11px] font-medium text-[#08482D]">
+              <div className="px-3.5 py-1.5 bg-[#F5F8EF] dark:bg-[#2F343B] border-b border-[#EAE6DC] dark:border-[#353A41] text-[11px] font-medium text-[#08482D] dark:text-[#8FE09F]">
                 Closest matches for “{trimmed}”
               </div>
             )}
-            <div className="divide-y divide-[#F2EFE8]">
+            <div className="divide-y divide-[#F2EFE8] dark:divide-[#383F47]">
               {liveSearchResults.items.map((prod, idx) => {
                 const pricing = getPackPricing(prod, prod.defaultSize);
                 const highlighted = idx === activeSuggestionIdx;
@@ -274,26 +273,28 @@ export const Navbar: React.FC = () => {
                       navigate('product', { productId: prod.id });
                     }}
                     className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-                      highlighted ? 'bg-[#F5F8EF]' : 'hover:bg-[#FBF9F4]'
+                      highlighted
+                        ? 'bg-[#F5F8EF] dark:bg-[#343A42]'
+                        : 'hover:bg-[#FBF9F4] dark:hover:bg-[#2E3339]'
                     }`}
                   >
-                    <div className="w-10 h-10 rounded-lg bg-[#FBF9F4] border border-[#EAE5D9] p-1 shrink-0">
+                    <div className="w-10 h-10 rounded-lg bg-[#FBF9F4] dark:bg-white border border-[#EAE5D9] dark:border-[#454C56] p-1 shrink-0">
                       <ProductImage
                         src={prod.image}
                         alt={prod.name}
-                        className="w-full h-full object-contain mix-blend-multiply"
+                        className="w-full h-full object-contain mix-blend-multiply dark:mix-blend-normal"
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="font-display text-xs sm:text-sm font-semibold text-[#101410] truncate">
+                      <p className="font-display text-xs sm:text-sm font-semibold text-[#101410] dark:text-[#F4F6F4] truncate">
                         {prod.name}
                       </p>
-                      <p className="text-[11px] text-[#5E5E61] truncate">
+                      <p className="text-[11px] text-[#5E5E61] dark:text-[#B8C0C8] truncate">
                         {prod.category}
                         {prod.subcategory ? ` · ${prod.subcategory}` : ''}
                       </p>
                     </div>
-                    <span className="text-xs font-bold text-[#08482D] tabular-nums shrink-0">
+                    <span className="text-xs font-bold text-[#08482D] dark:text-[#8FE09F] tabular-nums shrink-0">
                       ₹{pricing?.price ?? 0}
                     </span>
                   </button>
@@ -309,7 +310,7 @@ export const Navbar: React.FC = () => {
                   setSearchQuery(trimmed);
                   navigate('shop', { category: 'All', search: trimmed });
                 }}
-                className="w-full px-3.5 py-2 bg-[#FBF9F4] hover:bg-[#F5F8EF] border-t border-[#EAE6DC] text-xs font-display font-semibold text-[#08482D] text-center cursor-pointer transition-colors"
+                className="w-full px-3.5 py-2 bg-[#FBF9F4] dark:bg-[#2E3339] hover:bg-[#F5F8EF] dark:hover:bg-[#363C44] border-t border-[#EAE6DC] dark:border-[#353A41] text-xs font-display font-semibold text-[#08482D] dark:text-[#8FE09F] text-center cursor-pointer transition-colors"
               >
                 View all {liveSearchResults.totalCount} results for “{trimmed}”
               </button>
@@ -340,7 +341,6 @@ export const Navbar: React.FC = () => {
         ]
       : []),
     { label: 'My Orders', route: 'orders', icon: <Package className="w-4 h-4" /> },
-    { label: 'Reorder', route: 'reorder', icon: <RotateCcw className="w-4 h-4" /> },
     {
       label: 'Help & Support',
       route: 'support',
@@ -365,13 +365,13 @@ export const Navbar: React.FC = () => {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -6, scale: 0.97 }}
           transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-          className="absolute right-0 mt-2 w-60 max-w-[calc(100vw-2rem)] bg-white rounded-2xl border border-[#EAE5D9] shadow-[0_20px_44px_-16px_rgba(21,40,21,0.2)] py-2 z-50 origin-top-right"
+          className="absolute right-0 mt-2 w-60 max-w-[calc(100vw-2rem)] bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] shadow-[0_20px_44px_-16px_rgba(21,40,21,0.2)] dark:shadow-[0_20px_44px_-16px_rgba(0,0,0,0.68)] py-2 z-50 origin-top-right"
         >
-          <div className="px-4 py-2.5 border-b border-[#EAE6DC]/80 mb-1">
-            <p className="font-display text-sm font-bold text-[#1D3F1E] truncate">
+          <div className="px-4 py-2.5 border-b border-[#EAE6DC]/80 dark:border-[#353A41] mb-1">
+            <p className="font-display text-sm font-bold text-[#1D3F1E] dark:text-[#F4F6F4] truncate">
               {user.name}
             </p>
-            <p className="text-xs text-neutral-500 truncate">{user.email}</p>
+            <p className="text-xs text-neutral-500 dark:text-[#B8C0C8] truncate">{user.email}</p>
           </div>
 
           <div className="px-1.5 space-y-0.5">
@@ -385,11 +385,11 @@ export const Navbar: React.FC = () => {
                   onClick={() => handleNavClick(item.route)}
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors text-left cursor-pointer ${
                     active
-                      ? 'bg-[#f1f6ef] text-[#2c5228] font-semibold'
-                      : 'text-neutral-800 hover:bg-[#FBF9F4] hover:text-[#1D3F1E]'
+                      ? 'bg-[#f1f6ef] dark:bg-[#343B43] text-[#2c5228] dark:text-[#8FE09F] font-semibold'
+                      : 'text-neutral-800 dark:text-[#E2E6EA] hover:bg-[#FBF9F4] dark:hover:bg-[#243329] hover:text-[#1D3F1E] dark:hover:text-[#F4F6F4]'
                   }`}
                 >
-                  <span className={active ? 'text-[#3a6b35]' : 'text-neutral-500'}>
+                  <span className={active ? 'text-[#3a6b35] dark:text-[#6DD184]' : 'text-neutral-500 dark:text-[#9AA3AD]'}>
                     {item.icon}
                   </span>
                   <span>{item.label}</span>
@@ -398,12 +398,12 @@ export const Navbar: React.FC = () => {
             })}
           </div>
 
-          <div className="border-t border-neutral-100 mt-1.5 pt-1.5 px-1.5">
+          <div className="border-t border-neutral-100 dark:border-[#353A41] mt-1.5 pt-1.5 px-1.5">
             <button
               type="button"
               role="menuitem"
               onClick={handleLogoutClick}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-semibold text-red-600 hover:bg-red-50 transition-colors text-left cursor-pointer"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors text-left cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
               <span>Logout</span>
@@ -415,20 +415,21 @@ export const Navbar: React.FC = () => {
   );
 
   const rightActions = (
-    <div className="flex items-center gap-3 sm:gap-5 shrink-0">
+    <div className="flex items-center gap-2.5 sm:gap-4 md:gap-5 shrink-0">
+      <ThemeToggle />
       <PWAInstallButton />
       {isAuthenticated ? (
-        <div className="relative" ref={accountDropdownRef}>
+        <div className="relative hidden md:block" ref={accountDropdownRef}>
           <button
             type="button"
             onClick={() => setAccountDropdownOpen((prev) => !prev)}
             aria-haspopup="menu"
             aria-expanded={accountDropdownOpen}
             aria-label="Account menu"
-            className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+            className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
               accountDropdownOpen || isAccountActive
-                ? 'font-bold text-[#08482D]'
-                : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+                ? 'font-bold text-[#08482D] dark:text-[#8FE09F]'
+                : 'font-medium text-[#5E5E61] dark:text-[#CCD3DA] hover:text-[#08482D] dark:hover:text-[#8FE09F]'
             }`}
           >
             <User className="w-4 h-4 shrink-0" />
@@ -439,7 +440,7 @@ export const Navbar: React.FC = () => {
               }`}
             />
             {isAccountActive && (
-              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D] dark:bg-[#6DD184]" />
             )}
           </button>
 
@@ -450,16 +451,16 @@ export const Navbar: React.FC = () => {
           type="button"
           onClick={() => handleNavClick('auth')}
           aria-label="Sign in"
-          className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+          className={`relative hidden md:inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
             currentPage === 'auth'
-              ? 'font-bold text-[#08482D]'
-              : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+              ? 'font-bold text-[#08482D] dark:text-[#8FE09F]'
+              : 'font-medium text-[#5E5E61] dark:text-[#CCD3DA] hover:text-[#08482D] dark:hover:text-[#8FE09F]'
           }`}
         >
           <User className="w-4 h-4 shrink-0" />
           <span className="hidden sm:inline">Sign In</span>
           {currentPage === 'auth' && (
-            <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+            <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D] dark:bg-[#6DD184]" />
           )}
         </button>
       )}
@@ -468,10 +469,10 @@ export const Navbar: React.FC = () => {
         type="button"
         onClick={openCartDrawer}
         aria-label={`Shopping cart with ${itemCount} items`}
-        className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+        className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
           currentPage === 'cart' || currentPage === 'checkout'
-            ? 'font-bold text-[#08482D]'
-            : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+            ? 'font-bold text-[#08482D] dark:text-[#8FE09F]'
+            : 'font-medium text-[#5E5E61] dark:text-[#CCD3DA] hover:text-[#08482D] dark:hover:text-[#8FE09F]'
         }`}
       >
         <ShoppingCart className="w-4 h-4 shrink-0" />
@@ -483,14 +484,14 @@ export const Navbar: React.FC = () => {
               initial={{ scale: 0.7, opacity: 0.6 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={SPRING_TACTILE}
-              className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#08482D] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none"
+              className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#08482D] dark:bg-[#2E8B57] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none"
             >
               {itemCount}
             </motion.span>
           )}
         </AnimatePresence>
         {(currentPage === 'cart' || currentPage === 'checkout') && (
-          <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+          <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D] dark:bg-[#6DD184]" />
         )}
       </button>
     </div>
@@ -521,7 +522,7 @@ export const Navbar: React.FC = () => {
         isHeaderShown ? 'translate-y-0' : '-translate-y-full pointer-events-none'
       }`}
     >
-      <header className="md:border-b md:border-[#DCE6CF] bg-[#F5F8EF]/88 backdrop-blur-md">
+      <header className="md:border-b md:border-[#DCE6CF] dark:md:border-white/[0.08] bg-[#F5F8EF]/88 dark:bg-[#1F2327]/88 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 lg:gap-4">
           {/* Left: Circular Crest protruding ~10% left of category margin + ~15% wider Barely Junk wordmark */}
           <div className="flex items-center shrink-0 md:-ml-2 lg:-ml-5 xl:-ml-5 min-[1360px]:-ml-11 min-[1420px]:-ml-14">
@@ -529,10 +530,10 @@ export const Navbar: React.FC = () => {
               type="button"
               onClick={() => handleNavClick('home')}
               aria-label="Barely Junk home"
-              className="group flex items-center gap-2.5 md:gap-3 lg:gap-3.5 text-left whitespace-nowrap shrink-0 cursor-pointer rounded-full pr-1 transition-transform duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D]"
+              className="group flex items-center gap-2.5 md:gap-3 lg:gap-3.5 text-left whitespace-nowrap shrink-0 cursor-pointer rounded-full pr-1 transition-transform duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184]"
             >
               <span
-                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[radial-gradient(circle_at_30%_25%,#ffffff_0%,#f7faf2_85%,#eaf2de_100%)] border border-[#BBD0A1] shadow-[0_6px_14px_-6px_rgba(8,72,45,0.38),inset_0_1px_1px_rgba(255,255,255,0.9)] flex items-center justify-center overflow-hidden shrink-0 ${
+                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[radial-gradient(circle_at_30%_25%,#ffffff_0%,#f7faf2_85%,#eaf2de_100%)] dark:bg-[radial-gradient(circle_at_30%_25%,#343940_0%,#262A2F_85%,#1E2125_100%)] border border-[#BBD0A1] dark:border-white/15 shadow-[0_6px_14px_-6px_rgba(8,72,45,0.38),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:shadow-[0_6px_16px_-6px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.12)] flex items-center justify-center overflow-hidden shrink-0 ${
                   prefersReducedMotion ? '' : 'bj-crest-float'
                 }`}
               >
@@ -543,10 +544,10 @@ export const Navbar: React.FC = () => {
                   height={44}
                   loading="eager"
                   decoding="async"
-                  className="w-[94%] h-[94%] translate-y-[1%] object-contain mix-blend-multiply brightness-[1.04] contrast-[1.08] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
+                  className="w-[94%] h-[94%] translate-y-[1%] object-contain mix-blend-multiply dark:mix-blend-screen dark:invert brightness-[1.04] contrast-[1.08] dark:brightness-[1.08] dark:contrast-[1.15] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
                 />
               </span>
-              <span className="font-display font-extrabold text-[17px] sm:text-lg md:text-[21px] lg:text-[22.5px] xl:text-[23px] tracking-[-0.025em] md:tracking-[0.015em] lg:tracking-[0.022em] text-[#101410] whitespace-nowrap leading-none inline-flex items-center">
+              <span className="font-display font-extrabold text-[17px] sm:text-lg md:text-[21px] lg:text-[22.5px] xl:text-[23px] tracking-[-0.025em] md:tracking-[0.015em] lg:tracking-[0.022em] text-[#101410] dark:text-[#F4F6F4] whitespace-nowrap leading-none inline-flex items-center">
                 <BlurText
                   text="Barely Junk"
                   baseDelay={0}
@@ -565,7 +566,7 @@ export const Navbar: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleNavClick('home')}
-                  className="relative text-sm whitespace-nowrap shrink-0 cursor-pointer py-1.5 px-0.5 transition-colors duration-150 font-medium text-[#5E5E61] hover:text-[#08482D]"
+                  className="relative text-sm whitespace-nowrap shrink-0 cursor-pointer py-1.5 px-0.5 transition-colors duration-150 font-medium text-[#5E5E61] dark:text-[#CCD3DA] hover:text-[#08482D] dark:hover:text-[#8FE09F]"
                 >
                   Home
                 </button>
@@ -574,8 +575,8 @@ export const Navbar: React.FC = () => {
                   onClick={() => handleNavClick('shop')}
                   className={`relative text-sm whitespace-nowrap shrink-0 cursor-pointer py-1.5 px-0.5 transition-colors duration-150 ${
                     isShopActive
-                      ? 'font-bold text-[#08482D]'
-                      : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+                      ? 'font-bold text-[#08482D] dark:text-[#8FE09F]'
+                      : 'font-medium text-[#5E5E61] dark:text-[#CCD3DA] hover:text-[#08482D] dark:hover:text-[#8FE09F]'
                   }`}
                 >
                   Categories
@@ -583,7 +584,7 @@ export const Navbar: React.FC = () => {
                     <motion.span
                       layoutId="navbar-active-indicator"
                       transition={SPRING_TACTILE}
-                      className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]"
+                      className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D] dark:bg-[#6DD184]"
                     />
                   )}
                 </button>
@@ -596,7 +597,7 @@ export const Navbar: React.FC = () => {
                 <form
                   onSubmit={handleSearchSubmit}
                   onFocus={() => setSearchFocused(true)}
-                  className="w-full h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] focus-within:shadow-[0_0_0_3px_rgba(8,72,45,0.08)] transition-all duration-150"
+                  className="w-full h-10 flex items-center bg-white dark:bg-[#212529] border border-[#D6E1C8] dark:border-white/[0.1] rounded-full overflow-hidden focus-within:border-[#08482D] dark:focus-within:border-[#6DD184]/65 focus-within:shadow-[0_0_0_3px_rgba(8,72,45,0.08)] dark:focus-within:shadow-[0_0_0_3px_rgba(109,209,132,0.14)] transition-all duration-150"
                 >
                   <input
                     type="text"
@@ -609,14 +610,14 @@ export const Navbar: React.FC = () => {
                     onKeyDown={handleSearchKeyDown}
                     placeholder="Search makhana, chips..."
                     aria-label="Search Barely Junk products"
-                    className="flex-1 pl-4 pr-1 py-2 text-sm text-[#101410] placeholder:text-[#5E5E61]/75 bg-transparent focus:outline-none min-w-0"
+                    className="flex-1 pl-4 pr-1 py-2 text-sm text-[#101410] dark:text-[#F4F6F4] placeholder:text-[#5E5E61]/75 dark:placeholder:text-[#9AA3AD] bg-transparent focus:outline-none min-w-0"
                   />
                   {localSearch && (
                     <button
                       type="button"
                       onClick={handleClearSearch}
                       aria-label="Clear search"
-                      className="p-1.5 mr-0.5 text-[#5E5E61] hover:text-[#101410] cursor-pointer shrink-0 flex items-center justify-center rounded-full"
+                      className="p-1.5 mr-0.5 text-[#5E5E61] dark:text-[#B8C0C8] hover:text-[#101410] dark:hover:text-[#F4F6F4] cursor-pointer shrink-0 flex items-center justify-center rounded-full"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -625,7 +626,7 @@ export const Navbar: React.FC = () => {
                     type="submit"
                     aria-label="Submit search"
                     whileTap={{ scale: 0.94 }}
-                    className="h-full px-3.5 bg-[#08482D] hover:bg-[#063822] text-white transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                    className="h-full px-3.5 bg-[#08482D] dark:bg-[#2E8B57] hover:bg-[#063822] dark:hover:bg-[#369D63] text-white transition-colors cursor-pointer shrink-0 flex items-center justify-center"
                   >
                     <Search className="w-4 h-4" />
                   </motion.button>
@@ -635,21 +636,22 @@ export const Navbar: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Clean Text Actions matching Home & Categories (Install App, Sign In / Account & Cart) */}
-          <div className="flex items-center gap-3 sm:gap-5 shrink-0">
+          {/* Right: Desktop has ThemeToggle left of Install App + Account + Cart; Mobile replaces Account with ThemeToggle */}
+          <div className="flex items-center gap-2.5 sm:gap-4 md:gap-5 shrink-0">
+            <ThemeToggle />
             <PWAInstallButton />
             {isAuthenticated ? (
-              <div className="relative" ref={accountDropdownRef}>
+              <div className="relative hidden md:block" ref={accountDropdownRef}>
                 <button
                   type="button"
                   onClick={() => setAccountDropdownOpen((prev) => !prev)}
                   aria-haspopup="menu"
                   aria-expanded={accountDropdownOpen}
                   aria-label="Account menu"
-                  className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+                  className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
                     accountDropdownOpen || isAccountActive
-                      ? 'font-bold text-[#08482D]'
-                      : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+                      ? 'font-bold text-[#08482D] dark:text-[#8FE09F]'
+                      : 'font-medium text-[#5E5E61] dark:text-[#CCD3DA] hover:text-[#08482D] dark:hover:text-[#8FE09F]'
                   }`}
                 >
                   <User className="w-4 h-4 shrink-0" />
@@ -660,7 +662,7 @@ export const Navbar: React.FC = () => {
                     }`}
                   />
                   {isAccountActive && (
-                    <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+                    <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D] dark:bg-[#6DD184]" />
                   )}
                 </button>
 
@@ -671,16 +673,16 @@ export const Navbar: React.FC = () => {
                 type="button"
                 onClick={() => handleNavClick('auth')}
                 aria-label="Sign in"
-                className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+                className={`relative hidden md:inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
                   currentPage === 'auth'
-                    ? 'font-bold text-[#08482D]'
-                    : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+                    ? 'font-bold text-[#08482D] dark:text-[#8FE09F]'
+                    : 'font-medium text-[#5E5E61] dark:text-[#CCD3DA] hover:text-[#08482D] dark:hover:text-[#8FE09F]'
                 }`}
               >
                 <User className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline">Sign In</span>
                 {currentPage === 'auth' && (
-                  <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+                  <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D] dark:bg-[#6DD184]" />
                 )}
               </button>
             )}
@@ -689,10 +691,10 @@ export const Navbar: React.FC = () => {
               type="button"
               onClick={openCartDrawer}
               aria-label={`Shopping cart with ${itemCount} items`}
-              className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+              className={`relative inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
                 currentPage === 'cart' || currentPage === 'checkout'
-                  ? 'font-bold text-[#08482D]'
-                  : 'font-medium text-[#5E5E61] hover:text-[#08482D]'
+                  ? 'font-bold text-[#08482D] dark:text-[#8FE09F]'
+                  : 'font-medium text-[#5E5E61] dark:text-[#CCD3DA] hover:text-[#08482D] dark:hover:text-[#8FE09F]'
               }`}
             >
               <ShoppingCart className="w-4 h-4 shrink-0" />
@@ -704,14 +706,14 @@ export const Navbar: React.FC = () => {
                     initial={{ scale: 0.7, opacity: 0.6 }}
                     animate={{ scale: 1, opacity: 1 }}
                     transition={SPRING_TACTILE}
-                    className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#08482D] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none"
+                    className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#08482D] dark:bg-[#2E8B57] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none"
                   >
                     {itemCount}
                   </motion.span>
                 )}
               </AnimatePresence>
               {(currentPage === 'cart' || currentPage === 'checkout') && (
-                <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+                <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D] dark:bg-[#6DD184]" />
               )}
             </button>
           </div>
@@ -719,14 +721,14 @@ export const Navbar: React.FC = () => {
       </header>
 
       {/* Mobile Search Bar (Inline quick search slides with header cleanly) */}
-      <div className="md:hidden border-b border-[#DCE6CF] bg-[#F5F8EF]/88 backdrop-blur-md px-4 pb-2.5 pt-0.5">
+      <div className="md:hidden border-b border-[#DCE6CF] dark:border-[#353A41] bg-[#F5F8EF]/88 dark:bg-[#1F2327]/92 backdrop-blur-md px-4 pb-2.5 pt-0.5">
         <div ref={mobileSearchContainerRef} className="relative">
           <form
             onSubmit={handleSearchSubmit}
             onFocus={() => setSearchFocused(true)}
-            className="h-10 flex items-center bg-white border border-[#D6E1C8] rounded-full overflow-hidden focus-within:border-[#08482D] transition-colors shadow-[0_4px_12px_-8px_rgba(8,72,45,0.12)]"
+            className="h-10 flex items-center bg-white dark:bg-[#22262B] border border-[#D6E1C8] dark:border-[#454C56] rounded-full overflow-hidden focus-within:border-[#08482D] dark:focus-within:border-[#6DD184] transition-colors shadow-[0_4px_12px_-8px_rgba(8,72,45,0.12)] dark:shadow-none"
           >
-            <span className="pl-3.5 text-[#5E5E61] shrink-0">
+            <span className="pl-3.5 text-[#5E5E61] dark:text-[#9AA3AD] shrink-0">
               <Search className="w-4 h-4" />
             </span>
             <input
@@ -740,14 +742,14 @@ export const Navbar: React.FC = () => {
               onKeyDown={handleSearchKeyDown}
               placeholder="Search makhana, chips, cookies..."
               aria-label="Search Barely Junk products"
-              className="flex-1 px-2.5 py-2 text-sm text-[#101410] placeholder:text-[#5E5E61]/75 bg-transparent focus:outline-none min-w-0"
+              className="flex-1 px-2.5 py-2 text-sm text-[#101410] dark:text-[#F4F6F4] placeholder:text-[#5E5E61]/75 dark:placeholder:text-[#9AA3AD] bg-transparent focus:outline-none min-w-0"
             />
             {localSearch && (
               <button
                 type="button"
                 onClick={handleClearSearch}
                 aria-label="Clear mobile search"
-                className="p-1.5 mr-0.5 text-[#5E5E61] hover:text-[#101410] cursor-pointer shrink-0 flex items-center justify-center rounded-full"
+                className="p-1.5 mr-0.5 text-[#5E5E61] dark:text-[#B8C0C8] hover:text-[#101410] dark:hover:text-[#F4F6F4] cursor-pointer shrink-0 flex items-center justify-center rounded-full"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -755,7 +757,7 @@ export const Navbar: React.FC = () => {
             {localSearch.trim() && (
               <button
                 type="submit"
-                className="h-full px-4 bg-[#08482D] text-white text-xs font-display font-semibold cursor-pointer shrink-0"
+                className="h-full px-4 bg-[#08482D] dark:bg-[#2E8B57] text-white text-xs font-display font-semibold cursor-pointer shrink-0"
               >
                 Go
               </button>

@@ -46,7 +46,7 @@ export const AnimatedBrandCrest: React.FC<AnimatedBrandCrestProps> = ({
           aria-hidden="true"
           animate={{ scale: [0.96, 1.04, 0.96], opacity: [0.4, 0.75, 0.4] }}
           transition={{ duration: 5.2, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute inset-0 rounded-full border border-[#3a6b35]/22"
+          className="absolute inset-0 rounded-full border border-[#3a6b35]/22 dark:border-[#6DD184]/22"
         />
 
         {/* Tilted 3D Equatorial Orbit Ring */}
@@ -55,7 +55,7 @@ export const AnimatedBrandCrest: React.FC<AnimatedBrandCrestProps> = ({
           style={{ transformPerspective: 800, rotateX: 66, rotateY: -12 }}
           animate={{ rotateZ: [0, 360] }}
           transition={{ duration: 22, repeat: Infinity, ease: 'linear' }}
-          className="absolute inset-2 rounded-full border-2 border-transparent border-t-[#3a6b35]/45 border-r-[#3a6b35]/20"
+          className="absolute inset-2 rounded-full border-2 border-transparent border-t-[#3a6b35]/45 dark:border-t-[#7CC46F]/55 border-r-[#3a6b35]/20 dark:border-r-[#7CC46F]/25"
         />
 
         {/* Counter-Rotating Precision Dashed Ring */}
@@ -63,7 +63,7 @@ export const AnimatedBrandCrest: React.FC<AnimatedBrandCrestProps> = ({
           aria-hidden="true"
           animate={{ rotate: -360 }}
           transition={{ duration: 30, repeat: Infinity, ease: 'linear' }}
-          className="absolute inset-5 rounded-full border border-dashed border-[#3a6b35]/30"
+          className="absolute inset-5 rounded-full border border-dashed border-[#3a6b35]/30 dark:border-[#6DD184]/30"
         />
 
         {/* Direct 3D Floating Logo (No White Card, Blends Directly on Light Green) */}
@@ -97,7 +97,7 @@ export const AnimatedBrandCrest: React.FC<AnimatedBrandCrestProps> = ({
             transition: SPRING_TACTILE,
           }}
           whileTap={{ scale: 0.96 }}
-          className={`relative z-10 object-contain mix-blend-multiply cursor-pointer will-change-transform ${logoSizeClass}`}
+          className={`relative z-10 object-contain mix-blend-multiply dark:invert dark:mix-blend-screen dark:contrast-125 cursor-pointer will-change-transform ${logoSizeClass}`}
         />
 
         {/* Soft Levitation Ground Shadow */}
@@ -105,7 +105,7 @@ export const AnimatedBrandCrest: React.FC<AnimatedBrandCrestProps> = ({
           aria-hidden="true"
           animate={{ scale: [1, 0.8, 1], opacity: [0.45, 0.22, 0.45] }}
           transition={{ duration: 5.2, repeat: Infinity, ease: 'easeInOut' }}
-          className={`absolute bottom-3 rounded-full bg-[#1D3F1E]/18 blur-md pointer-events-none ${
+          className={`absolute bottom-3 rounded-full bg-[#1D3F1E]/18 dark:bg-black/45 blur-md pointer-events-none ${
             compact ? 'w-24 h-3' : 'w-36 h-4'
           }`}
         />
@@ -119,7 +119,7 @@ export const AnimatedBrandCrest: React.FC<AnimatedBrandCrestProps> = ({
         className="mt-2 text-center"
       >
         <div
-          className={`font-display font-extrabold tracking-tight text-[#152815] ${
+          className={`font-display font-extrabold tracking-tight text-[#152815] dark:text-[#F4F6F4] ${
             compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl'
           }`}
         >

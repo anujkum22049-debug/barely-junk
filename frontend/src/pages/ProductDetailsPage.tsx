@@ -76,11 +76,11 @@ export const ProductDetailsPage: React.FC = () => {
     return (
       <div className="bg-transparent min-h-[calc(100vh-4rem)] flex flex-col justify-between">
         <div className="max-w-xl mx-auto px-4 py-14 sm:py-16 w-full">
-          <Card className="rounded-[24px] border-[#D8E3CA] p-8 sm:p-10 text-center space-y-4 shadow-xs">
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#101410] tracking-[-0.025em]">
+          <Card className="rounded-[24px] border-[#D8E3CA] dark:border-[#353A41] p-8 sm:p-10 text-center space-y-4 shadow-xs">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#101410] dark:text-[#F4F6F4] tracking-[-0.025em]">
               Product Unavailable
             </h1>
-            <p className="text-sm text-[#5E5E61]">
+            <p className="text-sm text-[#5E5E61] dark:text-[#B8C0C8]">
               This snack is currently inactive or unavailable in our live catalog.
             </p>
             <Button
@@ -128,10 +128,10 @@ export const ProductDetailsPage: React.FC = () => {
                   type="button"
                   onClick={() => setActiveImageIdx(idx)}
                   aria-label={`View image ${idx + 1}`}
-                  className={`w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-[14px] bg-white border p-1 shrink-0 overflow-hidden transition-colors duration-150 cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+                  className={`w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-[14px] bg-white dark:bg-white border p-1 shrink-0 overflow-hidden transition-colors duration-150 cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
                     activeImageIdx === idx
-                      ? 'border-[#08482D] ring-1 ring-[#08482D] bg-white'
-                      : 'border-neutral-200 hover:border-[#08482D]/45'
+                      ? 'border-[#08482D] dark:border-[#6DD184] ring-1 ring-[#08482D] dark:ring-[#6DD184] bg-white dark:bg-white'
+                      : 'border-neutral-200 dark:border-[#454C56] hover:border-[#08482D]/45 dark:hover:border-[#6DD184]'
                   }`}
                 >
                   <ProductImage
@@ -144,7 +144,7 @@ export const ProductDetailsPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="relative flex-1 bg-white rounded-[22px] aspect-square max-h-[500px] lg:max-h-[520px] flex items-center justify-center overflow-hidden">
+            <div className="relative flex-1 bg-white dark:bg-white rounded-[22px] aspect-square max-h-[500px] lg:max-h-[520px] flex items-center justify-center overflow-hidden">
               <ProductImage
                 src={product.gallery[activeImageIdx] ?? product.image}
                 alt={`${product.name} (${product.category}) pack`}
@@ -157,7 +157,7 @@ export const ProductDetailsPage: React.FC = () => {
               />
 
               {!inStock && (
-                <span className="absolute top-3 right-3 z-10 px-3 py-1 rounded-full bg-white/95 border border-[#D6E1C8] text-[#101410] text-xs font-medium">
+                <span className="absolute top-3 right-3 z-10 px-3 py-1 rounded-full bg-white/95 dark:bg-[#262A2F]/95 border border-[#D6E1C8] dark:border-[#454C56] text-[#101410] dark:text-[#F4F6F4] text-xs font-medium">
                   Out of Stock
                 </span>
               )}
@@ -169,23 +169,23 @@ export const ProductDetailsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('shop', { category: product.category })}
-              className="text-[13.5px] font-display font-semibold text-[#08482D] hover:underline cursor-pointer mb-1 inline-flex items-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] rounded-sm"
+              className="text-[13.5px] font-display font-semibold text-[#08482D] dark:text-[#8FE09F] hover:underline cursor-pointer mb-1 inline-flex items-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] rounded-sm"
             >
               {product.category}
             </button>
 
-            <h1 className="font-display text-[clamp(1.65rem,3.3vw,2.45rem)] font-extrabold text-[#101410] tracking-[-0.03em] leading-[1.08] text-balance">
+            <h1 className="font-display text-[clamp(1.65rem,3.3vw,2.45rem)] font-extrabold text-[#101410] dark:text-[#F4F6F4] tracking-[-0.03em] leading-[1.08] text-balance">
               <BlurText text={product.name} baseDelay={0} delayStep={0.035} />
             </h1>
 
             <a
               href="#product-reviews"
-              className="mt-2 inline-flex items-center gap-2 text-[13.5px] font-medium text-[#5E5E61] hover:text-[#101410] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] rounded-sm"
+              className="mt-2 inline-flex items-center gap-2 text-[13.5px] font-medium text-[#5E5E61] dark:text-[#B8C0C8] hover:text-[#101410] dark:hover:text-[#F4F6F4] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] rounded-sm"
             >
               <StarRatingDisplay rating={displayAverageRating} size="sm" />
               {displayReviewCount > 0 ? (
                 <>
-                  <span className="font-display font-semibold text-[#101410] tabular-nums">
+                  <span className="font-display font-semibold text-[#101410] dark:text-[#F4F6F4] tabular-nums">
                     {displayAverageRating.toFixed(1)}
                   </span>
                   <span className="tabular-nums">
@@ -200,22 +200,22 @@ export const ProductDetailsPage: React.FC = () => {
 
             {/* Price Row (Zero-Pill Unboxed Metadata with Tabular Numerals) */}
             <div className="mt-3 flex items-baseline gap-3 tabular-nums">
-              <span className="font-display text-[30px] font-extrabold text-[#101410] leading-none">
+              <span className="font-display text-[30px] font-extrabold text-[#101410] dark:text-[#F4F6F4] leading-none">
                 ₹{currentPricing.price}
               </span>
               {currentPricing.mrp > currentPricing.price && (
                 <>
-                  <span className="text-base sm:text-lg text-[#5E5E61]/80 line-through">
+                  <span className="text-base sm:text-lg text-[#5E5E61]/80 dark:text-[#9AA3AD] line-through">
                     ₹{currentPricing.mrp}
                   </span>
-                  <span className="text-[13px] font-display font-semibold text-[#08482D]">
+                  <span className="text-[13px] font-display font-semibold text-[#08482D] dark:text-[#8FE09F]">
                     Save {discountPercent}%
                   </span>
                 </>
               )}
             </div>
 
-            <p className="mt-2.5 text-[14.5px] sm:text-[15px] text-[#5E5E61] leading-relaxed max-w-lg">
+            <p className="mt-2.5 text-[14.5px] sm:text-[15px] text-[#5E5E61] dark:text-[#B8C0C8] leading-relaxed max-w-lg">
               {product.shortDescription}
             </p>
 
@@ -223,7 +223,7 @@ export const ProductDetailsPage: React.FC = () => {
 
             {/* Pack Size Selector (>= 40px Pill Touch Targets) */}
             <div className="space-y-2">
-              <span className="block text-[13.5px] font-display font-semibold text-[#101410]">
+              <span className="block text-[13.5px] font-display font-semibold text-[#101410] dark:text-[#F4F6F4]">
                 Pack Size
               </span>
               <div className="flex flex-wrap items-center gap-2">
@@ -235,12 +235,12 @@ export const ProductDetailsPage: React.FC = () => {
                       key={size}
                       type="button"
                       onClick={() => setSelectedSize(size)}
-                      className={`h-10 px-4 rounded-full text-[13px] font-display font-semibold border transition-colors duration-150 cursor-pointer active:scale-[0.96] tabular-nums whitespace-nowrap shrink-0 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] ${
+                      className={`h-10 px-4 rounded-full text-[13px] font-display font-semibold border transition-colors duration-150 cursor-pointer active:scale-[0.96] tabular-nums whitespace-nowrap shrink-0 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
                         active
-                          ? 'bg-[#08482D] text-white border-[#08482D] shadow-[0_6px_16px_-10px_rgba(8,72,45,0.45)]'
+                          ? 'bg-[#08482D] dark:bg-[#2E8B57] text-white border-[#08482D] dark:border-[#6DD184] shadow-[0_6px_16px_-10px_rgba(8,72,45,0.45)]'
                           : sizeAvailable
-                            ? 'bg-white text-[#101410] border-[#D6E1C8] hover:border-[#08482D]/45 hover:text-[#08482D]'
-                            : 'bg-[#ECF2E3]/70 text-[#5E5E61] border-[#D6E1C8] hover:border-[#08482D]/35'
+                            ? 'bg-white dark:bg-[#262A2F] text-[#101410] dark:text-[#F4F6F4] border-[#D6E1C8] dark:border-[#353A41] hover:border-[#08482D]/45 dark:hover:border-[#6DD184] hover:text-[#08482D] dark:hover:text-[#8FE09F]'
+                            : 'bg-[#ECF2E3]/70 dark:bg-[#22262B] text-[#5E5E61] dark:text-[#9AA3AD] border-[#D6E1C8] dark:border-[#353A41] hover:border-[#08482D]/35 dark:hover:border-[#5B636E]'
                       }`}
                     >
                       {size}
@@ -253,20 +253,20 @@ export const ProductDetailsPage: React.FC = () => {
 
             {/* Quantity Stepper (>= 40px Touch Targets) */}
             <div className="mt-3.5 space-y-1.5">
-              <span className="block text-[13.5px] font-display font-semibold text-[#101410]">
+              <span className="block text-[13.5px] font-display font-semibold text-[#101410] dark:text-[#F4F6F4]">
                 Quantity
               </span>
-              <div className="inline-flex items-center bg-white border border-[#D6E1C8] rounded-full h-10 p-0.5">
+              <div className="inline-flex items-center bg-white dark:bg-[#262A2F] border border-[#D6E1C8] dark:border-[#353A41] rounded-full h-10 p-0.5">
                 <button
                   type="button"
                   aria-label="Decrease quantity"
                   disabled={!inStock}
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="w-10 h-full rounded-full flex items-center justify-center text-[#08482D] hover:bg-[#ECF2E3] transition-colors active:scale-90 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="w-10 h-full rounded-full flex items-center justify-center text-[#08482D] dark:text-[#8FE09F] hover:bg-[#ECF2E3] dark:hover:bg-[#343A42] transition-colors active:scale-90 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
-                <span className="w-10 text-center text-sm font-display font-bold text-[#101410] tabular-nums">
+                <span className="w-10 text-center text-sm font-display font-bold text-[#101410] dark:text-[#F4F6F4] tabular-nums">
                   {quantity}
                 </span>
                 <button
@@ -274,7 +274,7 @@ export const ProductDetailsPage: React.FC = () => {
                   aria-label="Increase quantity"
                   disabled={!inStock || quantity >= maxSelectableQty}
                   onClick={() => setQuantity((q) => Math.min(maxSelectableQty, q + 1))}
-                  className="w-10 h-full rounded-full flex items-center justify-center text-[#08482D] hover:bg-[#ECF2E3] transition-colors active:scale-90 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="w-10 h-full rounded-full flex items-center justify-center text-[#08482D] dark:text-[#8FE09F] hover:bg-[#ECF2E3] dark:hover:bg-[#343A42] transition-colors active:scale-90 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -289,7 +289,7 @@ export const ProductDetailsPage: React.FC = () => {
                 size="pill"
                 disabled={!inStock}
                 onClick={handleAdd}
-                className="w-full h-11 px-6 text-[14.5px] font-display font-semibold gap-2 shadow-[0_12px_24px_-12px_rgba(8,72,45,0.48)] disabled:bg-[#E4ECE0] disabled:text-[#5E5E61] disabled:border disabled:border-[#D6E1C8] disabled:shadow-none disabled:opacity-100 active:scale-[0.985]"
+                className="w-full h-11 px-6 text-[14.5px] font-display font-semibold gap-2 shadow-[0_12px_24px_-12px_rgba(8,72,45,0.48)] disabled:bg-[#E4ECE0] dark:disabled:bg-[#22262B] disabled:text-[#5E5E61] dark:disabled:text-[#9AA3AD] disabled:border disabled:border-[#D6E1C8] dark:disabled:border-[#353A41] disabled:shadow-none disabled:opacity-100 active:scale-[0.985]"
               >
                 <ShoppingCart className="w-4 h-4 shrink-0" />
                 <span>{inStock ? 'Add to Cart' : 'Out of Stock'}</span>
@@ -301,7 +301,7 @@ export const ProductDetailsPage: React.FC = () => {
                 size="pill"
                 disabled={!inStock}
                 onClick={handleBuyNow}
-                className="w-full h-11 px-6 text-[14.5px] font-display font-semibold text-[#08482D] bg-white border-[#D6E1C8] hover:border-[#08482D]/50 hover:bg-[#ECF2E3] disabled:bg-white/60 disabled:text-[#5E5E61]/70 disabled:border-[#D6E1C8] disabled:opacity-100 active:scale-[0.985]"
+                className="w-full h-11 px-6 text-[14.5px] font-display font-semibold text-[#08482D] dark:text-[#8FE09F] bg-white dark:bg-[#262A2F] border-[#D6E1C8] dark:border-[#454C56] hover:border-[#08482D]/50 dark:hover:border-[#6DD184] hover:bg-[#ECF2E3] dark:hover:bg-[#343A42] disabled:bg-white/60 dark:disabled:bg-[#262A2F]/60 disabled:text-[#5E5E61]/70 dark:disabled:text-[#8E97A1] disabled:border-[#D6E1C8] dark:disabled:border-[#353A41] disabled:opacity-100 active:scale-[0.985]"
               >
                 Buy Now
               </Button>
@@ -312,29 +312,29 @@ export const ProductDetailsPage: React.FC = () => {
         {/* Nutritional Info */}
         <Separator className="mt-7" />
         <div className="pt-3">
-          <div className="flex items-center border-b border-[#D6E1C8]">
-            <h2 className="relative min-h-[40px] pb-2 text-sm font-display font-bold text-[#08482D] inline-flex items-center">
+          <div className="flex items-center border-b border-[#D6E1C8] dark:border-[#353A41]">
+            <h2 className="relative min-h-[40px] pb-2 text-sm font-display font-bold text-[#08482D] dark:text-[#8FE09F] inline-flex items-center">
               Nutritional Info
-              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D]" />
+              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#08482D] dark:bg-[#6DD184]" />
             </h2>
           </div>
 
           <div className="pt-4 max-w-md">
             <table className="w-full text-sm">
-              <tbody className="divide-y divide-[#D6E1C8]/80">
+              <tbody className="divide-y divide-[#D6E1C8]/80 dark:divide-[#353A41]">
                 {product.nutrition.map((row, idx) => {
                   const isHiddenPlaceholderLabel =
                     /^(per\s*100\s*g|note(?:\s*\d+)?)$/i.test(row.label.trim());
                   return (
                     <tr key={`${row.label}-${idx}`}>
                       {isHiddenPlaceholderLabel ? (
-                        <td colSpan={2} className="py-2 text-[#101410] font-medium">
+                        <td colSpan={2} className="py-2 text-[#101410] dark:text-[#F4F6F4] font-medium">
                           {row.per100g}
                         </td>
                       ) : (
                         <>
-                          <td className="py-2 text-[#5E5E61]">{row.label}</td>
-                          <td className="py-2 text-right font-display font-semibold text-[#101410] tabular-nums">
+                          <td className="py-2 text-[#5E5E61] dark:text-[#B8C0C8]">{row.label}</td>
+                          <td className="py-2 text-right font-display font-semibold text-[#101410] dark:text-[#F4F6F4] tabular-nums">
                             {row.per100g}
                           </td>
                         </>

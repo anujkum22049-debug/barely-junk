@@ -7,7 +7,6 @@ export type PageRoute =
   | 'checkout'
   | 'order-success'
   | 'orders'
-  | 'reorder'
   | 'addresses'
   | 'reviews'
   | 'support'

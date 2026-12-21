@@ -63,27 +63,27 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      <div className="flex items-center gap-3.5 p-3 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9]">
-        <div className="w-12 h-12 rounded-lg bg-white border border-[#EAE5D9] p-1 shrink-0">
+      <div className="flex items-center gap-3.5 p-3 rounded-xl bg-[#FBF9F4] dark:bg-[#2E3339] border border-[#EAE5D9] dark:border-[#353A41]">
+        <div className="w-12 h-12 rounded-lg bg-white dark:bg-white border border-[#EAE5D9] dark:border-[#454C56] p-1 shrink-0">
           <ProductImage
             src={productImage}
             alt={productName}
-            className="w-full h-full object-contain mix-blend-multiply"
+            className="w-full h-full object-contain mix-blend-multiply dark:mix-blend-normal"
           />
         </div>
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3a6b35]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3a6b35] dark:text-[#8FE09F]">
             Star Rating
           </p>
-          <p className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] truncate">
+          <p className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4] truncate">
             {productName}
           </p>
         </div>
       </div>
 
       <div>
-        <label className="block text-xs font-semibold text-neutral-800 mb-1.5">
-          Select Your Rating (1–5 Stars) <span className="text-red-600">*</span>
+        <label className="block text-xs font-semibold text-neutral-800 dark:text-[#E2E6EA] mb-1.5">
+          Select Your Rating (1–5 Stars) <span className="text-red-600 dark:text-red-400">*</span>
         </label>
         <StarRatingInput
           value={rating}
@@ -96,7 +96,7 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
           disabled={submitting}
         />
         {ratingError && (
-          <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">
+          <p role="alert" className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">
             {ratingError}
           </p>
         )}
@@ -105,7 +105,7 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
       {submitError && (
         <p
           role="alert"
-          className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
+          className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-xl px-3.5 py-2.5"
         >
           {submitError}
         </p>
@@ -117,7 +117,7 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
             type="button"
             disabled={submitting}
             onClick={onCancel}
-            className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#EAE5D9] bg-white hover:bg-[#F6F3EA] text-[#1D3F1E] text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#EAE5D9] dark:border-[#454C56] bg-white dark:bg-[#2E3339] hover:bg-[#F6F3EA] dark:hover:bg-[#363C44] text-[#1D3F1E] dark:text-[#F4F6F4] text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
           >
             Cancel
           </button>
@@ -125,7 +125,7 @@ export const ReviewForm: React.FC<ReviewFormProps> = ({
         <button
           type="submit"
           disabled={submitting}
-          className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#3a6b35] dark:bg-[#2E8B57] hover:bg-[#2c5228] dark:hover:bg-[#369D63] disabled:bg-neutral-300 dark:disabled:bg-[#353A41] disabled:text-neutral-500 dark:disabled:text-[#8E97A1] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
           <span>{submitting ? 'Saving...' : submitLabel}</span>
@@ -171,20 +171,20 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[1px] p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 dark:bg-black/65 backdrop-blur-[1px] p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="review-modal-title"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-2xl border border-[#EAE5D9] shadow-2xl max-h-[92vh] overflow-y-auto"
+        className="w-full sm:max-w-md bg-white dark:bg-[#262A2F] rounded-t-2xl sm:rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] shadow-2xl max-h-[92vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-[#EAE5D9] flex items-center justify-between gap-3 sticky top-0 bg-white z-10">
+        <div className="px-5 py-4 border-b border-[#EAE5D9] dark:border-[#353A41] flex items-center justify-between gap-3 sticky top-0 bg-white dark:bg-[#262A2F] z-10">
           <h2
             id="review-modal-title"
-            className="font-display text-lg font-extrabold text-[#1D3F1E]"
+            className="font-display text-lg font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4]"
           >
             {heading}
           </h2>
@@ -192,7 +192,7 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close rating form"
-            className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-950 hover:bg-[#F6F3EA] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-neutral-500 dark:text-[#B8C0C8] hover:text-neutral-950 dark:hover:text-[#F4F6F4] hover:bg-[#F6F3EA] dark:hover:bg-[#343A42] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>

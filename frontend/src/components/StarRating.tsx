@@ -33,7 +33,7 @@ export const StarRatingDisplay: React.FC<StarDisplayProps> = ({
         if (isHalf) {
           return (
             <span key={star} className={`relative inline-block ${iconClass}`}>
-              <Star className={`${iconClass} text-[#DDD6C5] fill-[#DDD6C5]`} />
+              <Star className={`${iconClass} text-[#DDD6C5] fill-[#DDD6C5] dark:text-[#4B525C] dark:fill-[#4B525C]`} />
               <span className="absolute inset-0 overflow-hidden w-1/2">
                 <Star className={`${iconClass} text-[#D9822B] fill-[#D9822B]`} />
               </span>
@@ -45,7 +45,7 @@ export const StarRatingDisplay: React.FC<StarDisplayProps> = ({
           return (
             <Star
               key={star}
-              className={`${iconClass} text-[#C2CEB7] fill-transparent stroke-[1.75]`}
+              className={`${iconClass} text-[#C2CEB7] dark:text-[#666F7B] fill-transparent stroke-[1.75]`}
             />
           );
         }
@@ -56,7 +56,7 @@ export const StarRatingDisplay: React.FC<StarDisplayProps> = ({
             className={`${iconClass} ${
               isFilled
                 ? 'text-[#D9822B] fill-[#D9822B]'
-                : 'text-[#DCE5D3] fill-[#DCE5D3]'
+                : 'text-[#DCE5D3] fill-[#DCE5D3] dark:text-[#3F464F] dark:fill-[#3F464F]'
             }`}
           />
         );
@@ -107,13 +107,13 @@ export const StarRatingInput: React.FC<StarRatingInputProps> = ({
               onClick={() => {
                 if (!disabled) onChange(star);
               }}
-              className="min-w-[40px] min-h-[40px] p-1.5 rounded-full flex items-center justify-center transition-transform hover:scale-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+              className="min-w-[40px] min-h-[40px] p-1.5 rounded-full flex items-center justify-center transition-transform hover:scale-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
             >
               <Star
                 className={`${starSizeClass} transition-colors ${
                   active
                     ? 'text-[#D9822B] fill-[#D9822B]'
-                    : 'text-[#C2CEB7] fill-transparent hover:text-[#D9822B]'
+                    : 'text-[#C2CEB7] dark:text-[#666F7B] fill-transparent hover:text-[#D9822B]'
                 }`}
               />
             </button>
@@ -122,11 +122,11 @@ export const StarRatingInput: React.FC<StarRatingInputProps> = ({
       </div>
 
       {displayValue > 0 ? (
-        <span className="text-[13px] font-display font-semibold text-[#08482D] tabular-nums">
+        <span className="text-[13px] font-display font-semibold text-[#08482D] dark:text-[#8FE09F] tabular-nums">
           {displayValue} / 5 {displayValue === 1 ? 'Star' : 'Stars'}
         </span>
       ) : (
-        <span className="text-[13px] text-[#5E5E61]">Select 1 to 5 stars</span>
+        <span className="text-[13px] text-[#5E5E61] dark:text-[#B8C0C8]">Select 1 to 5 stars</span>
       )}
     </div>
   );

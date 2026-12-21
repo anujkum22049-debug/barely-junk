@@ -93,7 +93,7 @@ export default defineConfig(() => {
             {
               urlPattern: ({ request, url }) =>
                 request.mode === 'navigate' &&
-                /^\/(auth|checkout|orders|admin|order-success|cart|addresses|account|reviews|reorder)(\/|$)/.test(
+                /^\/(auth|checkout|orders|admin|order-success|cart|addresses|account|reviews)(\/|$)/.test(
                   url.pathname
                 ),
               handler: 'NetworkOnly',

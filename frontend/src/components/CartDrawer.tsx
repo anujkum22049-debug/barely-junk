@@ -33,14 +33,14 @@ export const CartDrawer: React.FC = () => {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
             onClick={closeCartDrawer}
-            className="fixed inset-0 bg-black/45 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/45 dark:bg-black/70 backdrop-blur-xs"
           />
           <motion.aside
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={SPRING_DRAWER}
-            className="relative z-10 w-full max-w-md h-[100dvh] bg-[#FBF9F4] shadow-2xl flex flex-col"
+            className="relative z-10 w-full max-w-md h-[100dvh] bg-[#FBF9F4] dark:bg-[#1B1E21] shadow-2xl flex flex-col border-l border-transparent dark:border-[#353A41]"
           >
             <CartContent mode="drawer" onClose={closeCartDrawer} />
           </motion.aside>

@@ -11,6 +11,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ReviewReminderBanner } from './components/ReviewReminderBanner';
 import { SeoHead } from './components/SeoHead';
 import { StoreProvider, useStore } from './context/StoreContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { HomePage } from './pages/HomePage';
 import { buildApiUrl, checkBackendDatabaseReady } from './services/apiClient';
 import { lazyWithRetry } from './utils/lazyWithRetry';
@@ -46,10 +47,6 @@ const OrderSuccessPage = lazyWithRetry(
 const OrdersPage = lazyWithRetry(
   () => import('./pages/OrdersPage').then((m) => ({ default: m.OrdersPage })),
   'My Orders'
-);
-const ReorderPage = lazyWithRetry(
-  () => import('./pages/ReorderPage').then((m) => ({ default: m.ReorderPage })),
-  'Reorder'
 );
 const AccountPage = lazyWithRetry(
   () => import('./pages/AccountPage').then((m) => ({ default: m.AccountPage })),
@@ -107,12 +104,12 @@ class AppErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[#FBF9F4] px-4">
-          <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 max-w-md w-full text-center space-y-4">
-            <h1 className="font-display text-xl font-bold text-[#1D3F1E]">
+        <div className="min-h-screen flex items-center justify-center bg-[#FBF9F4] dark:bg-[#1B1E21] px-4">
+          <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-8 max-w-md w-full text-center space-y-4">
+            <h1 className="font-display text-xl font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
               Something went wrong
             </h1>
-            <p className="text-sm text-neutral-600">
+            <p className="text-sm text-neutral-600 dark:text-[#B8C0C8]">
               Please reload the page to restore your session safely.
             </p>
             <button
@@ -141,14 +138,14 @@ const PageFallback: React.FC = () => {
 
   if (timedOut || !isOnline) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center bg-[#FBF9F4] px-4 py-12">
-        <div className="bg-white rounded-2xl border border-[#EAE5D9] p-7 max-w-md w-full text-center space-y-3.5 shadow-xs">
-          <h2 className="font-display text-lg font-bold text-[#1D3F1E]">
+      <div className="min-h-[60vh] flex items-center justify-center bg-[#FBF9F4] dark:bg-[#1B1E21] px-4 py-12">
+        <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-7 max-w-md w-full text-center space-y-3.5 shadow-xs">
+          <h2 className="font-display text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
             {!isOnline
               ? 'Page unavailable while offline'
               : 'Taking longer than expected'}
           </h2>
-          <p className="text-sm text-neutral-600">
+          <p className="text-sm text-neutral-600 dark:text-[#B8C0C8]">
             {!isOnline
               ? 'This section requires an internet connection to load. Browse cached products on Home or Categories anytime.'
               : 'Your connection seems slow. You can return to the storefront or reload the page.'}
@@ -165,7 +162,7 @@ const PageFallback: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('shop', { category: 'All', search: '' })}
-              className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:bg-[#F6F3EA] text-[#1D3F1E] text-xs sm:text-sm font-semibold cursor-pointer"
+              className="px-4 py-2 rounded-xl border border-[#EAE5D9] dark:border-[#454C56] bg-white dark:bg-[#2E3339] hover:bg-[#F6F3EA] dark:hover:bg-[#363C44] text-[#1D3F1E] dark:text-[#F4F6F4] text-xs sm:text-sm font-semibold cursor-pointer"
             >
               Browse Categories
             </button>
@@ -177,7 +174,7 @@ const PageFallback: React.FC = () => {
 
   return (
     <div
-      className="min-h-[calc(100vh-4rem)] flex items-center justify-center bg-gradient-to-br from-[#dce6d5] via-[#ebf0e3] to-[#f7f4ec] px-4 py-8"
+      className="min-h-[calc(100vh-4rem)] flex items-center justify-center bg-gradient-to-br from-[#dce6d5] via-[#ebf0e3] to-[#f7f4ec] dark:from-[#1B1E21] dark:via-[#22262B] dark:to-[#23272C] px-4 py-8"
       aria-busy="true"
       aria-label="Loading Barely Junk"
     >
@@ -188,21 +185,21 @@ const PageFallback: React.FC = () => {
 
 const NotFoundView: React.FC<{ onBackHome: () => void }> = ({ onBackHome }) => (
   <div className="max-w-lg mx-auto px-4 sm:px-6 lg:px-8 py-16">
-    <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center space-y-4 shadow-xs">
-      <p className="font-display text-4xl font-extrabold text-[#1D3F1E] tabular-nums">
+    <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-8 text-center space-y-4 shadow-xs">
+      <p className="font-display text-4xl font-extrabold text-[#1D3F1E] dark:text-[#8FE09F] tabular-nums">
         404
       </p>
-      <h1 className="font-display text-2xl font-extrabold text-[#1D3F1E]">
+      <h1 className="font-display text-2xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4]">
         Page Not Found
       </h1>
-      <p className="text-sm text-neutral-600">
+      <p className="text-sm text-neutral-600 dark:text-[#B8C0C8]">
         The page you are looking for does not exist or may have been moved.
       </p>
       <div className="pt-1">
         <button
           type="button"
           onClick={onBackHome}
-          className="px-6 py-3 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-sm font-semibold transition-colors cursor-pointer"
+          className="px-6 py-3 rounded-xl bg-[#1D3F1E] dark:bg-[#2E8B57] hover:bg-[#3a6b35] dark:hover:bg-[#369D63] text-white text-sm font-semibold transition-colors cursor-pointer"
         >
           Return to Storefront
         </button>
@@ -338,8 +335,6 @@ const AppShell: React.FC = () => {
         return <OrderSuccessPage />;
       case 'orders':
         return <OrdersPage />;
-      case 'reorder':
-        return <ReorderPage />;
       case 'addresses':
         return <AccountPage />;
       case 'reviews':
@@ -365,7 +360,7 @@ const AppShell: React.FC = () => {
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col bg-[#F5F8EF] text-[#101410]">
+    <div className="relative min-h-screen flex flex-col bg-[#F5F8EF] dark:bg-[#1B1E21] text-[#101410] dark:text-[#F4F6F4] transition-colors duration-200">
       <AmbientIngredientBackdrop />
       <SeoHead />
       <Navbar />
@@ -398,7 +393,7 @@ const AppShell: React.FC = () => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 440, damping: 32 }}
-            className="fixed bottom-[calc(74px+env(safe-area-inset-bottom))] md:bottom-5 right-4 sm:right-5 z-[60] flex items-center gap-2 px-4 py-3 rounded-xl bg-[#1D3F1E] text-white text-xs sm:text-sm font-medium shadow-xl"
+            className="fixed bottom-[calc(74px+env(safe-area-inset-bottom))] md:bottom-5 right-4 sm:right-5 z-[60] flex items-center gap-2 px-4 py-3 rounded-xl bg-[#1D3F1E] dark:bg-[#223A2C] dark:border dark:border-[#3B7A54] text-white text-xs sm:text-sm font-medium shadow-xl"
           >
             <CheckCircle2 className="w-4 h-4 text-[#7cd174] shrink-0" />
             <span>{toastMessage}</span>
@@ -413,9 +408,11 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <AppErrorBoundary>
-        <StoreProvider>
-          <AppShell />
-        </StoreProvider>
+        <ThemeProvider>
+          <StoreProvider>
+            <AppShell />
+          </StoreProvider>
+        </ThemeProvider>
       </AppErrorBoundary>
     </MotionConfig>
   );

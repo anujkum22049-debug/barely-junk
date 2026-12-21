@@ -9,6 +9,7 @@ import { OfflineCatalogBanner } from '../components/OfflineIndicator';
 import { Magnet } from '../components/reactbits/Magnet';
 import { Button } from '../components/ui/button';
 import { useStore } from '../context/StoreContext';
+import { useTheme } from '../context/ThemeContext';
 import { BRAND_IMAGES } from '../data/products';
 
 interface InteractiveWordmarkProps {
@@ -89,11 +90,11 @@ const InteractiveBrushWordmark: React.FC<InteractiveWordmarkProps> = ({
           style={maskStyle}
           aria-hidden="true"
         >
-          {/* Base matte mineral-graphite dry-brush ink */}
-          <div className="absolute inset-0 bg-[linear-gradient(180deg,#646964_0%,#4E534E_52%,#5E635E_100%)] pointer-events-none" />
+          {/* Base matte editorial ink (crisp ivory on smoky graphite in dark mode) */}
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,#646964_0%,#4E534E_52%,#5E635E_100%)] dark:bg-[linear-gradient(180deg,#F7F8F5_0%,#E2E7E0_55%,#ECEFE9_100%)] pointer-events-none" />
 
           {/* Subtle chalky matte top sheen inside dry-brush strokes */}
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_18%,rgba(255,255,255,0.22)_0%,transparent_72%)] pointer-events-none" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_18%,rgba(255,255,255,0.22)_0%,transparent_72%)] dark:bg-[radial-gradient(ellipse_at_50%_18%,rgba(255,255,255,0.24)_0%,transparent_70%)] pointer-events-none" />
 
           {/* Soft feathered 4-color spotlight (+5% radius) illuminating only the exact pointed stroke */}
           <div
@@ -117,6 +118,7 @@ const InteractiveBrushWordmark: React.FC<InteractiveWordmarkProps> = ({
 
 export const HomePage: React.FC = () => {
   const { navigate } = useStore();
+  const { isDark } = useTheme();
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const handleHeroCardSelect = useCallback(() => {
@@ -126,7 +128,13 @@ export const HomePage: React.FC = () => {
   return (
     <div className="bg-transparent">
       <section className="relative md:min-h-dvh bg-transparent pt-[88px] sm:pt-[104px] lg:pt-[120px] xl:pt-[134px] pb-2 sm:pb-8 flex flex-col justify-start overflow-x-clip">
-        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8">
+        {isDark && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[560px] bg-[radial-gradient(ellipse_70%_55%_at_50%_20%,rgba(56,142,88,0.16),rgba(38,68,52,0.06)_48%,transparent_75%)]"
+          />
+        )}
+        <div className="relative z-10 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8">
           <OfflineCatalogBanner compact />
 
           {/* Centered Hero Stack */}
@@ -150,9 +158,9 @@ export const HomePage: React.FC = () => {
                 <defs>
                   <path id="bj-craving-arc" d="M 32,70 Q 300,34 568,70" />
                   <linearGradient id="bj-craving-emerald" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#08482D" />
-                    <stop offset="55%" stopColor="#15803D" />
-                    <stop offset="100%" stopColor="#0A5C38" />
+                    <stop offset="0%" stopColor={isDark ? '#7CC46F' : '#08482D'} />
+                    <stop offset="55%" stopColor={isDark ? '#A6E099' : '#15803D'} />
+                    <stop offset="100%" stopColor={isDark ? '#65B87A' : '#0A5C38'} />
                   </linearGradient>
                   <filter id="bj-paint-brush" x="-6%" y="-20%" width="112%" height="140%">
                     <feTurbulence
@@ -173,7 +181,7 @@ export const HomePage: React.FC = () => {
                 </defs>
 
                 {/* Dark charcoal paint splatter droplets & flicks around left phrase */}
-                <g fill="#2A2E2A" filter="url(#bj-paint-brush)" aria-hidden="true">
+                <g fill={isDark ? '#9BA89C' : '#2A2E2A'} filter="url(#bj-paint-brush)" aria-hidden="true">
                   <circle cx="48" cy="40" r="2.2" opacity="0.65" />
                   <circle cx="57" cy="34" r="1.1" opacity="0.55" />
                   <path d="M 79,30 Q 84,26 87,32 Q 83,36 79,30 Z" opacity="0.72" />
@@ -187,7 +195,7 @@ export const HomePage: React.FC = () => {
                 </g>
 
                 {/* Emerald paint splatter droplets, flicks & brush underline around right phrase */}
-                <g fill="#0E5E3B" filter="url(#bj-paint-brush)" aria-hidden="true">
+                <g fill={isDark ? '#7CC46F' : '#0E5E3B'} filter="url(#bj-paint-brush)" aria-hidden="true">
                   <circle cx="348" cy="27" r="1.9" opacity="0.68" />
                   <circle cx="358" cy="23" r="1.1" opacity="0.52" />
                   <path d="M 384,78 Q 390,75 393,81 Q 386,84 384,78 Z" opacity="0.66" />
@@ -216,13 +224,13 @@ export const HomePage: React.FC = () => {
                   letterSpacing="0.35"
                   filter="url(#bj-paint-brush)"
                   paintOrder="stroke"
-                  stroke="#F5F8EF"
+                  stroke={isDark ? '#1B1E21' : '#F5F8EF'}
                   strokeWidth="4.5"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 >
                   <textPath href="#bj-craving-arc" startOffset="50%" textAnchor="middle">
-                    <tspan fill="#202420">Your cravings won&apos;t wait. </tspan>
+                    <tspan fill={isDark ? '#ECF2E6' : '#202420'}>Your cravings won&apos;t wait. </tspan>
                     <tspan fill="url(#bj-craving-emerald)">Why should you?</tspan>
                   </textPath>
                 </text>
@@ -237,7 +245,7 @@ export const HomePage: React.FC = () => {
                 transition={{ duration: 0.5, delay: 0.18, ease: EASE_OUT_EXPO }}
                 className="max-w-md lg:max-w-xl mx-auto"
               >
-                <p className="text-[13.5px] sm:text-[15.5px] lg:text-[16px] leading-[1.54] text-[#4A504A] text-balance">
+                <p className="text-[13.5px] sm:text-[15.5px] lg:text-[16px] leading-[1.54] text-[#4A504A] dark:text-[#CCD3DA] text-balance">
                   Real ingredients, unapologetic seasoning, and cheat-day flavor
                   you can eat every single day without your nutritionist judging
                   you.
@@ -268,7 +276,7 @@ export const HomePage: React.FC = () => {
                 }
                 className="hidden md:flex flex-col items-center pointer-events-none absolute right-0 lg:-right-10 xl:-right-24 min-[1380px]:-right-32 top-1/2 -translate-y-[42%] select-none z-10 will-change-transform"
               >
-                <span className="font-note font-bold text-[24px] lg:text-[28px] xl:text-[30px] leading-[1.02] text-[#08482D] rotate-[10deg] inline-block text-center">
+                <span className="font-note font-bold text-[24px] lg:text-[28px] xl:text-[30px] leading-[1.02] text-[#08482D] dark:text-[#8FE09F] rotate-[10deg] inline-block text-center">
                   Fresh in
                   <br />
                   every tube
@@ -293,7 +301,7 @@ export const HomePage: React.FC = () => {
                           ease: 'easeInOut',
                         }
                   }
-                  className="w-[60px] h-[44px] lg:w-[68px] lg:h-[50px] mt-0.5 text-[#08482D] will-change-transform"
+                  className="w-[60px] h-[44px] lg:w-[68px] lg:h-[50px] mt-0.5 text-[#08482D] dark:text-[#8FE09F] will-change-transform"
                 >
                   <path
                     pathLength="1"
@@ -317,15 +325,15 @@ export const HomePage: React.FC = () => {
             </div>
 
             {/* 4. Compact Shop Now Button (10% tighter vertical gap above curved product line) */}
-            <div className="relative z-20 w-full mt-5 sm:mt-6 mb-2 sm:mb-2.5 lg:mb-2.5 flex items-center justify-center">
+            <div className="relative z-20 w-full mt-5 sm:mt-6 mb-0 sm:mb-0.5 flex items-center justify-center">
               <Magnet strength={0.2}>
-                <div className="inline-flex items-center justify-center rounded-full border border-dashed border-[#08482D]/45 bg-[#F5F8EF]/85 backdrop-blur-xs p-1">
+                <div className="inline-flex items-center justify-center rounded-full border border-dashed border-[#08482D]/45 dark:border-[#6DD184]/35 bg-[#F5F8EF]/85 dark:bg-[#1B1E21]/70 backdrop-blur-xs p-1">
                   <Button
                     type="button"
                     variant="default"
                     size="sm"
                     onClick={() => navigate('shop', { category: 'All', search: '' })}
-                    className="h-8 sm:h-9 px-4 sm:px-5 text-[12.5px] sm:text-[13.5px] gap-1.5 active:scale-[0.97]"
+                    className="h-8 sm:h-9 px-4 sm:px-5 text-[12.5px] sm:text-[13.5px] gap-1.5 active:scale-[0.97] dark:shadow-[0_10px_26px_-8px_rgba(46,139,87,0.52),inset_0_1px_0_rgba(255,255,255,0.2)]"
                   >
                     <span>Shop Now</span>
                     <ArrowRight className="w-3.5 h-3.5" />

@@ -56,7 +56,7 @@ export const OfflineCatalogBanner: React.FC<{ compact?: boolean }> = ({
   return (
     <div
       role="status"
-      className={`rounded-xl bg-[#FDF5E4] border border-[#EED9AF] text-[#7A4F0B] flex flex-wrap items-center justify-between gap-2.5 ${
+      className={`rounded-xl bg-[#FDF5E4] dark:bg-amber-950/45 border border-[#EED9AF] dark:border-amber-800/60 text-[#7A4F0B] dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5 ${
         compact ? 'px-3.5 py-2 text-xs mb-4' : 'px-4 py-2.5 text-xs sm:text-sm mb-5'
       }`}
     >
@@ -74,7 +74,7 @@ export const OfflineCatalogBanner: React.FC<{ compact?: boolean }> = ({
           void refreshCatalog({ forceDbCheck: true });
           void refreshStoreSettings({ forceDbCheck: true });
         }}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-[#EED9AF] text-[#1D3F1E] text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-60"
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/80 dark:bg-amber-900/50 hover:bg-white dark:hover:bg-amber-900/70 border border-[#EED9AF] dark:border-amber-700/60 text-[#1D3F1E] dark:text-amber-100 text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-60"
       >
         <RefreshCw className={`w-3 h-3 ${catalogRefreshing ? 'animate-spin' : ''}`} />
         <span>Retry</span>

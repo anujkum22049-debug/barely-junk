@@ -57,10 +57,10 @@ const PAYMENT_OPTIONS: {
     subtitle: 'UPI, Debit & Credit Cards, Net Banking · Prepaid orders only',
     badge: (
       <span className="inline-flex items-center gap-1.5 text-[10px] font-bold">
-        <Smartphone className="w-4 h-4 text-[#3a6b35]" />
-        <span className="px-1.5 py-0.5 rounded bg-[#eef4eb] text-[#1D3F1E]">UPI</span>
-        <span className="px-1.5 py-0.5 rounded bg-blue-900 text-white">CARDS</span>
-        <CreditCard className="w-4 h-4 text-neutral-600 hidden sm:inline" />
+        <Smartphone className="w-4 h-4 text-[#3a6b35] dark:text-[#6DD184]" />
+        <span className="px-1.5 py-0.5 rounded bg-[#eef4eb] text-[#1D3F1E] dark:bg-[#223A2C] dark:text-[#8FE09F]">UPI</span>
+        <span className="px-1.5 py-0.5 rounded bg-blue-900 text-white dark:bg-blue-800">CARDS</span>
+        <CreditCard className="w-4 h-4 text-neutral-600 dark:text-[#B8C0C8] hidden sm:inline" />
       </span>
     ),
   },
@@ -272,17 +272,17 @@ export const CheckoutPage: React.FC = () => {
   if (cart.length === 0) {
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center">
-        <div className="bg-white rounded-2xl border border-[#EAE5D9] p-10">
-          <h1 className="font-display text-2xl font-bold text-[#1D3F1E]">
+        <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-10 transition-colors">
+          <h1 className="font-display text-2xl font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
             Your cart is empty
           </h1>
-          <p className="mt-2 text-sm text-neutral-600">
+          <p className="mt-2 text-sm text-neutral-600 dark:text-[#B8C0C8]">
             Add some snacks before heading to checkout.
           </p>
           <button
             type="button"
             onClick={() => navigate('shop', { category: 'All', search: '' })}
-            className="mt-6 px-6 py-3 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-sm font-semibold transition-colors cursor-pointer"
+            className="mt-6 px-6 py-3 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] text-white text-sm font-semibold transition-colors cursor-pointer"
           >
             Go to Shop
           </button>
@@ -294,28 +294,28 @@ export const CheckoutPage: React.FC = () => {
   if (!isAuthenticated) {
     return (
       <div className="max-w-xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
-        <div className="bg-white rounded-2xl border border-[#EAE5D9] p-7 sm:p-9 text-center space-y-4">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#e8f0e6] text-[#3a6b35] flex items-center justify-center">
+        <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-7 sm:p-9 text-center space-y-4 transition-colors">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#e8f0e6] text-[#3a6b35] dark:bg-[#223A2C] dark:text-[#8FE09F] flex items-center justify-center">
             <Lock className="w-7 h-7" />
           </div>
-          <h1 className="font-display text-2xl font-extrabold text-[#1D3F1E]">
+          <h1 className="font-display text-2xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4]">
             Sign in to continue checkout
           </h1>
-          <p className="text-sm text-neutral-600">
+          <p className="text-sm text-neutral-600 dark:text-[#B8C0C8]">
             Please log in or create your Barely Junk account to add your delivery address and place your order.
           </p>
           <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
             <button
               type="button"
               onClick={startLoginFromCart}
-              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-sm font-semibold transition-colors cursor-pointer"
+              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] text-white text-sm font-semibold transition-colors cursor-pointer"
             >
               Login / Sign Up
             </button>
             <button
               type="button"
               onClick={() => navigate('cart')}
-              className="w-full sm:w-auto px-6 py-3 rounded-xl border border-[#EAE5D9] text-[#1D3F1E] hover:bg-[#F6F3EA] text-sm font-semibold transition-colors cursor-pointer"
+              className="w-full sm:w-auto px-6 py-3 rounded-xl border border-[#EAE5D9] dark:border-[#454C56] text-[#1D3F1E] dark:text-[#F4F6F4] hover:bg-[#F6F3EA] dark:hover:bg-[#343A42] text-sm font-semibold transition-colors cursor-pointer"
             >
               Back to Cart
             </button>
@@ -643,7 +643,7 @@ export const CheckoutPage: React.FC = () => {
       {!isOnline && (
         <div
           role="alert"
-          className="mb-6 rounded-2xl bg-[#FDF5E4] border border-[#EED9AF] px-4 py-3 text-xs sm:text-sm text-[#7A4F0B] flex items-start gap-2.5"
+          className="mb-6 rounded-2xl bg-[#FDF5E4] border border-[#EED9AF] px-4 py-3 text-xs sm:text-sm text-[#7A4F0B] dark:bg-amber-950/40 dark:border-amber-800/60 dark:text-amber-200 flex items-start gap-2.5"
         >
           <WifiOff className="w-4 h-4 shrink-0 mt-0.5" />
           <span>
@@ -657,19 +657,21 @@ export const CheckoutPage: React.FC = () => {
           <div
             aria-hidden="true"
             className={`absolute top-4 left-1/2 right-[-50%] h-0.5 transition-colors ${
-              stepIndex >= 2 ? 'bg-[#3a6b35]' : 'bg-[#EAE5D9]'
+              stepIndex >= 2
+                ? 'bg-[#3a6b35] dark:bg-[#56BD72]'
+                : 'bg-[#EAE5D9] dark:bg-[#454C56]'
             }`}
           />
           <button
             type="button"
             onClick={() => setStep('address')}
-            className="relative z-10 flex flex-col items-center gap-1.5 text-[#1D3F1E] cursor-pointer px-1"
+            className="relative z-10 flex flex-col items-center gap-1.5 text-[#1D3F1E] dark:text-[#F4F6F4] cursor-pointer px-1"
           >
             <span
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                 stepIndex > 1
-                  ? 'bg-[#3a6b35] text-white'
-                  : 'bg-[#1D3F1E] text-white'
+                  ? 'bg-[#3a6b35] dark:bg-[#2E8B57] text-white'
+                  : 'bg-[#1D3F1E] dark:bg-[#2E8B57] text-white'
               }`}
             >
               {stepIndex > 1 ? <Check className="w-4 h-4" /> : '1'}
@@ -682,7 +684,9 @@ export const CheckoutPage: React.FC = () => {
           <div
             aria-hidden="true"
             className={`absolute top-4 left-1/2 right-[-50%] h-0.5 transition-colors ${
-              stepIndex >= 3 ? 'bg-[#3a6b35]' : 'bg-[#EAE5D9]'
+              stepIndex >= 3
+                ? 'bg-[#3a6b35] dark:bg-[#56BD72]'
+                : 'bg-[#EAE5D9] dark:bg-[#454C56]'
             }`}
           />
           <button
@@ -693,17 +697,17 @@ export const CheckoutPage: React.FC = () => {
             }}
             className={`relative z-10 flex flex-col items-center gap-1.5 px-1 ${
               hasValidSelectedAddress
-                ? 'text-[#1D3F1E] cursor-pointer'
-                : 'text-neutral-400 cursor-not-allowed'
+                ? 'text-[#1D3F1E] dark:text-[#F4F6F4] cursor-pointer'
+                : 'text-neutral-400 dark:text-[#8E97A1] cursor-not-allowed'
             }`}
           >
             <span
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                 stepIndex > 2
-                  ? 'bg-[#3a6b35] text-white'
+                  ? 'bg-[#3a6b35] dark:bg-[#2E8B57] text-white'
                   : stepIndex === 2
-                    ? 'bg-[#1D3F1E] text-white'
-                    : 'bg-[#EAE5D9] text-neutral-600'
+                    ? 'bg-[#1D3F1E] dark:bg-[#2E8B57] text-white'
+                    : 'bg-[#EAE5D9] dark:bg-[#343A42] text-neutral-600 dark:text-[#B8C0C8]'
               }`}
             >
               {stepIndex > 2 ? <Check className="w-4 h-4" /> : '2'}
@@ -721,15 +725,15 @@ export const CheckoutPage: React.FC = () => {
             }}
             className={`relative z-10 flex flex-col items-center gap-1.5 px-1 ${
               stepIndex >= 3
-                ? 'text-[#1D3F1E] cursor-pointer'
-                : 'text-neutral-400 cursor-not-allowed'
+                ? 'text-[#1D3F1E] dark:text-[#F4F6F4] cursor-pointer'
+                : 'text-neutral-400 dark:text-[#8E97A1] cursor-not-allowed'
             }`}
           >
             <span
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                 stepIndex === 3
-                  ? 'bg-[#1D3F1E] text-white'
-                  : 'bg-[#EAE5D9] text-neutral-600'
+                  ? 'bg-[#1D3F1E] dark:bg-[#2E8B57] text-white'
+                  : 'bg-[#EAE5D9] dark:bg-[#343A42] text-neutral-600 dark:text-[#B8C0C8]'
               }`}
             >
               3
@@ -745,10 +749,10 @@ export const CheckoutPage: React.FC = () => {
           <div className="lg:col-span-8 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tracking-tight">
                   Delivery Address
                 </h1>
-                <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
+                <p className="text-xs sm:text-sm text-neutral-600 dark:text-[#B8C0C8] mt-0.5">
                   {isNewCustomer
                     ? 'Add where you would like your Barely Junk snack box delivered.'
                     : 'Choose a saved address or add a new delivery address.'}
@@ -759,7 +763,7 @@ export const CheckoutPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={openManualAddForm}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-[#F6F3EA] text-[#1D3F1E] border border-[#EAE5D9] text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white dark:bg-[#262A2F] hover:bg-[#F6F3EA] dark:hover:bg-[#343A42] text-[#1D3F1E] dark:text-[#F4F6F4] border border-[#EAE5D9] dark:border-[#454C56] text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Add Address Manually</span>
@@ -774,7 +778,7 @@ export const CheckoutPage: React.FC = () => {
                   type="button"
                   onClick={handleDetectLocationForNewAddress}
                   disabled={detectingTopGps}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#e8f0e6] hover:bg-[#dce8d8] text-[#234d1d] border border-[#cde0c8] text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-70"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#e8f0e6] hover:bg-[#dce8d8] text-[#234d1d] border border-[#cde0c8] dark:bg-[#223A2C] dark:hover:bg-[#264230] dark:text-[#8FE09F] dark:border-[#3B7A54] text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-70"
                 >
                   {detectingTopGps ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -788,7 +792,7 @@ export const CheckoutPage: React.FC = () => {
                   </span>
                 </button>
                 {topGpsError && (
-                  <p className="text-xs font-medium text-red-600">{topGpsError}</p>
+                  <p className="text-xs font-medium text-red-600 dark:text-red-400">{topGpsError}</p>
                 )}
               </div>
             )}
@@ -830,10 +834,10 @@ export const CheckoutPage: React.FC = () => {
                     <div
                       key={addr.id}
                       onClick={() => setSelectedAddressId(addr.id)}
-                      className={`bg-white p-4 sm:p-5 rounded-2xl border transition-colors cursor-pointer ${
+                      className={`bg-white dark:bg-[#262A2F] p-4 sm:p-5 rounded-2xl border transition-colors cursor-pointer ${
                         selected
-                          ? 'border-[#3a6b35] ring-1 ring-[#3a6b35]/20'
-                          : 'border-[#EAE5D9] hover:border-[#CBB891]'
+                          ? 'border-[#3a6b35] ring-1 ring-[#3a6b35]/20 dark:border-[#6DD184] dark:ring-[#6DD184]/25'
+                          : 'border-[#EAE5D9] hover:border-[#CBB891] dark:border-[#353A41] dark:hover:border-[#5B636E]'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -843,28 +847,28 @@ export const CheckoutPage: React.FC = () => {
                             name="delivery-address"
                             checked={selected}
                             onChange={() => setSelectedAddressId(addr.id)}
-                            className="mt-1 accent-[#3a6b35] w-4 h-4 shrink-0"
+                            className="mt-1 accent-[#3a6b35] dark:accent-[#6DD184] w-4 h-4 shrink-0"
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-display text-sm sm:text-base font-bold text-[#1D3F1E]">
+                              <span className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                                 {addr.fullName}
                               </span>
-                              <span className="px-2 py-0.5 rounded-md bg-[#F6F3EA] border border-[#EAE5D9] text-[11px] font-semibold text-neutral-700">
+                              <span className="px-2 py-0.5 rounded-md bg-[#F6F3EA] border border-[#EAE5D9] text-[11px] font-semibold text-neutral-700 dark:bg-[#343A42] dark:border-[#454C56] dark:text-[#E2E6EA]">
                                 {addr.label}
                               </span>
                               {addr.isDefault && (
-                                <span className="text-[11px] font-semibold text-[#3a6b35]">
+                                <span className="text-[11px] font-semibold text-[#3a6b35] dark:text-[#8FE09F]">
                                   Default
                                 </span>
                               )}
                             </div>
 
-                            <p className="text-xs sm:text-sm text-neutral-700 mt-1 leading-relaxed">
+                            <p className="text-xs sm:text-sm text-neutral-700 dark:text-[#CCD3DA] mt-1 leading-relaxed">
                               {formatFullAddress(addr)}
                             </p>
 
-                            <p className="text-xs text-neutral-500 mt-1 tabular-nums">
+                            <p className="text-xs text-neutral-500 dark:text-[#9AA3AD] mt-1 tabular-nums">
                               Mobile: {addr.phone}
                             </p>
                           </div>
@@ -878,7 +882,7 @@ export const CheckoutPage: React.FC = () => {
                               openEditForm(addr);
                             }}
                             aria-label={`Edit address for ${addr.fullName}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#3a6b35] hover:bg-[#e8f0e6] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#3a6b35] hover:bg-[#e8f0e6] dark:text-[#8FE09F] dark:hover:bg-[#223A2C] transition-colors cursor-pointer"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                             <span className="hidden sm:inline">Edit</span>
@@ -902,7 +906,7 @@ export const CheckoutPage: React.FC = () => {
                               );
                             }}
                             aria-label={`Delete address for ${addr.fullName}`}
-                            className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 dark:text-[#9AA3AD] dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -918,7 +922,7 @@ export const CheckoutPage: React.FC = () => {
             {!isNewCustomer && formMode === 'none' && hasValidSelectedAddress && !pincodeStatus.serviceable && (
               <div
                 role="alert"
-                className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-800 flex items-start gap-2.5"
+                className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-800 dark:border-red-800/60 dark:bg-red-950/40 dark:text-red-300 flex items-start gap-2.5"
               >
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
@@ -935,7 +939,7 @@ export const CheckoutPage: React.FC = () => {
                   type="button"
                   disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
                   onClick={handleContinueFromSavedList}
-                  className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] disabled:bg-neutral-300 disabled:dark:bg-[#363C44] disabled:dark:text-[#8E97A1] disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <span>Continue to Order Summary</span>
                   <ArrowRight className="w-4 h-4" />
@@ -945,55 +949,55 @@ export const CheckoutPage: React.FC = () => {
           </div>
 
           {/* Right Mini Price Card */}
-          <aside className="lg:col-span-4 bg-white rounded-2xl border border-[#EAE5D9] p-5 sm:p-6 lg:sticky lg:top-24 space-y-4">
+          <aside className="lg:col-span-4 bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-5 sm:p-6 lg:sticky lg:top-24 space-y-4 transition-colors">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-bold text-[#1D3F1E]">
+              <h2 className="font-display text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                 Bag Summary
               </h2>
-              <span className="text-xs text-neutral-500 tabular-nums">
+              <span className="text-xs text-neutral-500 dark:text-[#9AA3AD] tabular-nums">
                 {itemCount} {itemCount === 1 ? 'item' : 'items'}
               </span>
             </div>
 
-            <div className="space-y-2.5 text-sm border-t border-[#EAE6DC] pt-3">
-              <div className="flex items-center justify-between text-neutral-600">
+            <div className="space-y-2.5 text-sm border-t border-[#EAE6DC] dark:border-[#353A41] pt-3">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span>Items total</span>
-                <span className="font-semibold text-neutral-950 tabular-nums">
+                <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                   ₹{subtotal}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-neutral-600">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span>Delivery charge</span>
                 {deliveryFee === 0 ? (
-                  <span className="font-bold text-[#3a6b35]">FREE</span>
+                  <span className="font-bold text-[#3a6b35] dark:text-[#8FE09F]">FREE</span>
                 ) : (
-                  <span className="font-semibold text-neutral-950 tabular-nums">
+                  <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                     ₹{deliveryFee}
                   </span>
                 )}
               </div>
-              <div className="flex items-center justify-between text-neutral-600">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span>Handling charge</span>
-                <span className="font-semibold text-neutral-950 tabular-nums">
+                <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                   ₹{handlingFee}
                 </span>
               </div>
               {storeSettings.gstEnabled && (storeSettings.gstRatePercent ?? 0) > 0 && (
-                <div className="flex items-center justify-between text-neutral-600">
+                <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                   <span>
                     GST ({storeSettings.gstRatePercent}%
                     {storeSettings.pricesIncludeGst !== false ? ' incl.' : ''})
                   </span>
-                  <span className="font-semibold text-neutral-950 tabular-nums">
+                  <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                     ₹{tax}
                   </span>
                 </div>
               )}
-              <div className="pt-3 border-t border-[#EAE6DC] flex items-center justify-between">
-                <span className="font-display text-base font-bold text-[#1D3F1E]">
+              <div className="pt-3 border-t border-[#EAE6DC] dark:border-[#353A41] flex items-center justify-between">
+                <span className="font-display text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                   Grand Total
                 </span>
-                <span className="font-display text-xl font-extrabold text-[#1D3F1E] tabular-nums">
+                <span className="font-display text-xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tabular-nums">
                   ₹{total}
                 </span>
               </div>
@@ -1008,17 +1012,17 @@ export const CheckoutPage: React.FC = () => {
           <div className="lg:col-span-7 space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tracking-tight">
                   Order Summary
                 </h1>
-                <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
+                <p className="text-xs sm:text-sm text-neutral-600 dark:text-[#B8C0C8] mt-0.5">
                   Verify your delivery address and items before payment.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setStep('address')}
-                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-neutral-600 hover:text-[#1D3F1E] cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-neutral-600 hover:text-[#1D3F1E] dark:text-[#B8C0C8] dark:hover:text-[#F4F6F4] cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
@@ -1026,36 +1030,36 @@ export const CheckoutPage: React.FC = () => {
             </div>
 
             {/* Selected Address Banner */}
-            <section className="bg-white rounded-2xl border border-[#EAE5D9] p-5">
+            <section className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-5 transition-colors">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#3a6b35] uppercase tracking-wider">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#3a6b35] dark:text-[#8FE09F] uppercase tracking-wider">
                     <MapPin className="w-3.5 h-3.5" />
                     <span>Delivering To</span>
                   </div>
                   {selectedAddress ? (
                     <>
                       <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                        <p className="font-display text-base font-bold text-[#1D3F1E]">
+                        <p className="font-display text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                           {selectedAddress.fullName}
                         </p>
-                        <span className="px-2 py-0.5 rounded-md bg-[#F6F3EA] border border-[#EAE5D9] text-[11px] font-semibold text-neutral-700">
+                        <span className="px-2 py-0.5 rounded-md bg-[#F6F3EA] border border-[#EAE5D9] text-[11px] font-semibold text-neutral-700 dark:bg-[#343A42] dark:border-[#454C56] dark:text-[#E2E6EA]">
                           {selectedAddress.label}
                         </span>
                       </div>
-                      <p className="text-sm text-neutral-700">
+                      <p className="text-sm text-neutral-700 dark:text-[#CCD3DA]">
                         {formatAddressStreet(selectedAddress)}
                       </p>
-                      <p className="text-sm text-neutral-700">
+                      <p className="text-sm text-neutral-700 dark:text-[#CCD3DA]">
                         {selectedAddress.city}, {selectedAddress.state} -{' '}
                         <span className="tabular-nums">{selectedAddress.pincode}</span>
                       </p>
-                      <p className="text-xs text-neutral-500 pt-0.5 tabular-nums">
+                      <p className="text-xs text-neutral-500 dark:text-[#9AA3AD] pt-0.5 tabular-nums">
                         Mobile: {selectedAddress.phone}
                       </p>
                     </>
                   ) : (
-                    <p className="text-sm text-red-600 font-medium">
+                    <p className="text-sm text-red-600 dark:text-red-400 font-medium">
                       No delivery address selected.
                     </p>
                   )}
@@ -1064,7 +1068,7 @@ export const CheckoutPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setStep('address')}
-                  className="px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] text-xs font-semibold text-[#1D3F1E] transition-colors cursor-pointer shrink-0"
+                  className="px-3.5 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F6F3EA] text-[#1D3F1E] dark:border-[#454C56] dark:bg-[#2E3339] dark:hover:bg-[#343A42] dark:text-[#F4F6F4] text-xs font-semibold transition-colors cursor-pointer shrink-0"
                 >
                   Change Address
                 </button>
@@ -1072,7 +1076,7 @@ export const CheckoutPage: React.FC = () => {
             </section>
 
             {/* Cart Items List */}
-            <section className="bg-white rounded-2xl border border-[#EAE5D9] divide-y divide-[#EAE6DC]/70">
+            <section className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] divide-y divide-[#EAE6DC]/70 dark:divide-[#353A41] transition-colors">
               {cart.map((item) => {
                 const product = resolveProductById(products, item.productId);
                 const unitPrice = getPackPricing(product, item.packSize)?.price ?? 0;
@@ -1082,22 +1086,22 @@ export const CheckoutPage: React.FC = () => {
                     key={`${item.productId}-${item.packSize}`}
                     className="p-4 flex items-center gap-3.5"
                   >
-                    <div className="w-14 h-14 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-1.5 shrink-0">
+                    <div className="w-14 h-14 rounded-xl bg-white dark:bg-white border border-[#EAE5D9] dark:border-[#454C56] p-1.5 shrink-0">
                       <ProductImage
                         src={product.image}
                         alt={product.name}
-                        className="w-full h-full object-contain mix-blend-multiply"
+                        className="w-full h-full object-contain mix-blend-multiply dark:mix-blend-normal"
                       />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="font-display text-sm font-semibold text-[#1D3F1E] truncate">
+                      <p className="font-display text-sm font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] truncate">
                         {product.name}
                       </p>
-                      <p className="text-xs text-neutral-500 mt-0.5">
+                      <p className="text-xs text-neutral-500 dark:text-[#9AA3AD] mt-0.5">
                         Pack: {item.packSize} · Qty: {item.quantity}
                       </p>
                     </div>
-                    <span className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] tabular-nums">
+                    <span className="font-display text-sm sm:text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4] tabular-nums">
                       ₹{lineTotal}
                     </span>
                   </div>
@@ -1107,59 +1111,59 @@ export const CheckoutPage: React.FC = () => {
           </div>
 
           {/* Price Details & Proceed CTA */}
-          <aside className="lg:col-span-5 bg-white rounded-2xl border border-[#EAE5D9] p-5 sm:p-6 lg:sticky lg:top-24">
-            <h2 className="font-display text-lg font-bold text-[#1D3F1E] mb-4">
+          <aside className="lg:col-span-5 bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-5 sm:p-6 lg:sticky lg:top-24 transition-colors">
+            <h2 className="font-display text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4] mb-4">
               Bill Details
             </h2>
 
             <div className="space-y-2.5 text-sm">
-              <div className="flex items-center justify-between text-neutral-600">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span className="inline-flex items-center gap-2">
-                  <Receipt className="w-4 h-4 text-neutral-400" />
+                  <Receipt className="w-4 h-4 text-neutral-400 dark:text-[#8E97A1]" />
                   <span>Items total ({itemCount})</span>
                 </span>
-                <span className="font-semibold text-neutral-950 tabular-nums">
+                <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                   ₹{subtotal}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-neutral-600">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span className="inline-flex items-center gap-2">
-                  <Truck className="w-4 h-4 text-neutral-400" />
+                  <Truck className="w-4 h-4 text-neutral-400 dark:text-[#8E97A1]" />
                   <span>Delivery Charges</span>
                 </span>
                 {deliveryFee === 0 ? (
-                  <span className="font-bold text-[#3a6b35]">FREE</span>
+                  <span className="font-bold text-[#3a6b35] dark:text-[#8FE09F]">FREE</span>
                 ) : (
-                  <span className="font-semibold text-neutral-950 tabular-nums">
+                  <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                     ₹{deliveryFee}
                   </span>
                 )}
               </div>
-              <div className="flex items-center justify-between text-neutral-600">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span className="inline-flex items-center gap-2">
-                  <Info className="w-4 h-4 text-neutral-400" />
+                  <Info className="w-4 h-4 text-neutral-400 dark:text-[#8E97A1]" />
                   <span>Handling Charge</span>
                 </span>
-                <span className="font-semibold text-neutral-950 tabular-nums">
+                <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                   ₹{handlingFee}
                 </span>
               </div>
               {storeSettings.gstEnabled && (storeSettings.gstRatePercent ?? 0) > 0 && (
-                <div className="flex items-center justify-between text-neutral-600">
+                <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                   <span>
                     GST ({storeSettings.gstRatePercent}%
                     {storeSettings.pricesIncludeGst !== false ? ' incl.' : ''})
                   </span>
-                  <span className="font-semibold text-neutral-950 tabular-nums">
+                  <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                     ₹{tax}
                   </span>
                 </div>
               )}
-              <div className="pt-3 border-t border-[#EAE6DC] flex items-center justify-between">
-                <span className="font-display text-base font-bold text-[#1D3F1E]">
+              <div className="pt-3 border-t border-[#EAE6DC] dark:border-[#353A41] flex items-center justify-between">
+                <span className="font-display text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                   Total Payable
                 </span>
-                <span className="font-display text-xl font-extrabold text-[#1D3F1E] tabular-nums">
+                <span className="font-display text-xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tabular-nums">
                   ₹{total}
                 </span>
               </div>
@@ -1169,7 +1173,7 @@ export const CheckoutPage: React.FC = () => {
               type="button"
               disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
               onClick={handleProceedToPayment}
-              className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold hidden lg:inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] disabled:bg-neutral-300 disabled:dark:bg-[#363C44] disabled:dark:text-[#8E97A1] disabled:cursor-not-allowed text-white text-sm font-semibold hidden lg:inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <span>Proceed to Payment</span>
               <ArrowRight className="w-4 h-4" />
@@ -1184,17 +1188,17 @@ export const CheckoutPage: React.FC = () => {
           <div className="lg:col-span-7 space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] tracking-tight">
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tracking-tight">
                   Payment
                 </h1>
-                <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
+                <p className="text-xs sm:text-sm text-neutral-600 dark:text-[#B8C0C8] mt-0.5">
                   Prepaid online checkout via Cashfree Payments (UPI, Cards &amp; Net Banking).
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setStep('summary')}
-                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-neutral-600 hover:text-[#1D3F1E] cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-neutral-600 hover:text-[#1D3F1E] dark:text-[#B8C0C8] dark:hover:text-[#F4F6F4] cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Order Summary</span>
@@ -1203,19 +1207,19 @@ export const CheckoutPage: React.FC = () => {
 
             {/* Compact Address Strip with Change Address */}
             {selectedAddress && (
-              <div className="bg-white rounded-2xl border border-[#EAE5D9] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors">
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-[#3a6b35] truncate">
+                  <p className="text-xs font-semibold text-[#3a6b35] dark:text-[#8FE09F] truncate">
                     Delivering to {selectedAddress.fullName} ({selectedAddress.label})
                   </p>
-                  <p className="text-xs text-neutral-600 truncate mt-0.5">
+                  <p className="text-xs text-neutral-600 dark:text-[#B8C0C8] truncate mt-0.5">
                     {formatFullAddress(selectedAddress)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setStep('address')}
-                  className="text-xs font-semibold text-[#1D3F1E] underline underline-offset-4 hover:text-[#3a6b35] cursor-pointer shrink-0"
+                  className="text-xs font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] underline underline-offset-4 hover:text-[#3a6b35] dark:hover:text-[#8FE09F] cursor-pointer shrink-0"
                 >
                   Change Address
                 </button>
@@ -1223,14 +1227,14 @@ export const CheckoutPage: React.FC = () => {
             )}
 
             {!storeSettings.isStoreOpen && (
-              <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-xs sm:text-sm text-red-800">
+              <div className="rounded-2xl border border-red-200 bg-red-50 dark:border-red-800/60 dark:bg-red-950/40 p-4 text-xs sm:text-sm text-red-800 dark:text-red-300">
                 <p className="font-bold">Orders Temporarily Paused</p>
                 <p className="mt-0.5">{storeSettings.closureNotice}</p>
               </div>
             )}
 
             {isBelowMinOrder && (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs sm:text-sm text-amber-900">
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 dark:border-amber-800/60 dark:bg-amber-950/40 p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
                 <p className="font-bold">Minimum Order Subtotal Required</p>
                 <p className="mt-0.5">
                   Add ₹{Math.ceil(storeSettings.minOrderValueRupees - subtotal)} more to reach our ₹
@@ -1242,7 +1246,7 @@ export const CheckoutPage: React.FC = () => {
             {!cashfreeConfigured && (
               <div
                 role="status"
-                className="rounded-2xl border border-[#EED9AF] bg-[#FDF5E4] p-4 text-xs sm:text-sm text-[#7A4F0B]"
+                className="rounded-2xl border border-[#EED9AF] bg-[#FDF5E4] dark:border-amber-800/60 dark:bg-amber-950/40 p-4 text-xs sm:text-sm text-[#7A4F0B] dark:text-amber-200"
               >
                 <p className="font-bold">Online Payments Temporarily Unavailable</p>
                 <p className="mt-0.5 leading-relaxed">
@@ -1254,7 +1258,7 @@ export const CheckoutPage: React.FC = () => {
             {cashfreeConfigured && !storeSettings.enableOnlinePayment && (
               <div
                 role="status"
-                className="rounded-2xl border border-[#EED9AF] bg-[#FDF5E4] p-4 text-xs sm:text-sm text-[#7A4F0B]"
+                className="rounded-2xl border border-[#EED9AF] bg-[#FDF5E4] dark:border-amber-800/60 dark:bg-amber-950/40 p-4 text-xs sm:text-sm text-[#7A4F0B] dark:text-amber-200"
               >
                 <p className="font-bold">Online Payment Temporarily Disabled</p>
                 <p className="mt-0.5">
@@ -1264,13 +1268,13 @@ export const CheckoutPage: React.FC = () => {
             )}
 
             {/* Payment Method Options */}
-            <section className="bg-white rounded-2xl border border-[#EAE5D9] divide-y divide-[#EAE6DC]/70">
+            <section className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] divide-y divide-[#EAE6DC]/70 dark:divide-[#353A41] transition-colors">
               {enabledPaymentOptions.map((option) => {
                 const selected = paymentMethod === option.id;
                 return (
                   <label
                     key={option.id}
-                    className="flex items-center justify-between gap-3 px-4 py-4 cursor-pointer hover:bg-[#FBF9F4] first:rounded-t-2xl last:rounded-b-2xl"
+                    className="flex items-center justify-between gap-3 px-4 py-4 cursor-pointer hover:bg-[#FBF9F4] dark:hover:bg-[#2E3339] first:rounded-t-2xl last:rounded-b-2xl transition-colors"
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <input
@@ -1282,13 +1286,13 @@ export const CheckoutPage: React.FC = () => {
                           setPaymentMethod(option.id);
                           setPaymentFeedback(null);
                         }}
-                        className="mt-1 accent-[#3a6b35] w-4 h-4 shrink-0"
+                        className="mt-1 accent-[#3a6b35] dark:accent-[#6DD184] w-4 h-4 shrink-0"
                       />
                       <div className="min-w-0">
-                        <span className="block font-display text-sm font-semibold text-[#1D3F1E]">
+                        <span className="block font-display text-sm font-semibold text-[#1D3F1E] dark:text-[#F4F6F4]">
                           {option.label}
                         </span>
-                        <span className="block text-xs text-neutral-500 mt-0.5">
+                        <span className="block text-xs text-neutral-500 dark:text-[#9AA3AD] mt-0.5">
                           {option.subtitle}
                         </span>
                       </div>
@@ -1305,8 +1309,8 @@ export const CheckoutPage: React.FC = () => {
                 role="alert"
                 className={`rounded-2xl border p-4 space-y-3 ${
                   paymentFeedback.kind === 'failed'
-                    ? 'bg-red-50 border-red-200 text-red-900'
-                    : 'bg-[#FDF5E4] border-[#EED9AF] text-[#7A4F0B]'
+                    ? 'bg-red-50 border-red-200 text-red-900 dark:bg-red-950/40 dark:border-red-800/60 dark:text-red-300'
+                    : 'bg-[#FDF5E4] border-[#EED9AF] text-[#7A4F0B] dark:bg-amber-950/40 dark:border-amber-800/60 dark:text-amber-200'
                 }`}
               >
                 <div className="flex items-start gap-2.5">
@@ -1334,7 +1338,7 @@ export const CheckoutPage: React.FC = () => {
                           paymentFeedback.pendingPaymentId!
                         )
                       }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       <span>Check Payment Status</span>
@@ -1344,7 +1348,7 @@ export const CheckoutPage: React.FC = () => {
                       type="button"
                       disabled={isSubmittingPayment || checkoutBlockedByStore}
                       onClick={handlePlaceOrder}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       <span>Retry Online Payment</span>
@@ -1355,50 +1359,50 @@ export const CheckoutPage: React.FC = () => {
             )}
           </div>
 
-          <aside className="lg:col-span-5 bg-white rounded-2xl border border-[#EAE5D9] p-5 sm:p-6 lg:sticky lg:top-24">
-            <h2 className="font-display text-lg font-bold text-[#1D3F1E] mb-4">
+          <aside className="lg:col-span-5 bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-5 sm:p-6 lg:sticky lg:top-24 transition-colors">
+            <h2 className="font-display text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4] mb-4">
               Payment Summary
             </h2>
 
             <div className="space-y-2.5 text-sm">
-              <div className="flex items-center justify-between text-neutral-600">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span>Items total ({itemCount})</span>
-                <span className="font-semibold text-neutral-950 tabular-nums">
+                <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                   ₹{subtotal}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-neutral-600">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span>Delivery Charges</span>
                 {deliveryFee === 0 ? (
-                  <span className="font-bold text-[#3a6b35]">FREE</span>
+                  <span className="font-bold text-[#3a6b35] dark:text-[#8FE09F]">FREE</span>
                 ) : (
-                  <span className="font-semibold text-neutral-950 tabular-nums">
+                  <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                     ₹{deliveryFee}
                   </span>
                 )}
               </div>
-              <div className="flex items-center justify-between text-neutral-600">
+              <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                 <span>Handling Charge</span>
-                <span className="font-semibold text-neutral-950 tabular-nums">
+                <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                   ₹{handlingFee}
                 </span>
               </div>
               {storeSettings.gstEnabled && (storeSettings.gstRatePercent ?? 0) > 0 && (
-                <div className="flex items-center justify-between text-neutral-600">
+                <div className="flex items-center justify-between text-neutral-600 dark:text-[#B8C0C8]">
                   <span>
                     GST ({storeSettings.gstRatePercent}%
                     {storeSettings.pricesIncludeGst !== false ? ' incl.' : ''})
                   </span>
-                  <span className="font-semibold text-neutral-950 tabular-nums">
+                  <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
                     ₹{tax}
                   </span>
                 </div>
               )}
-              <div className="pt-3 border-t border-[#EAE6DC] flex items-center justify-between">
-                <span className="font-display text-base font-bold text-[#1D3F1E]">
+              <div className="pt-3 border-t border-[#EAE6DC] dark:border-[#353A41] flex items-center justify-between">
+                <span className="font-display text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                   Total Payable
                 </span>
-                <span className="font-display text-xl font-extrabold text-[#1D3F1E] tabular-nums">
+                <span className="font-display text-xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tabular-nums">
                   ₹{total}
                 </span>
               </div>
@@ -1408,7 +1412,7 @@ export const CheckoutPage: React.FC = () => {
               type="button"
               disabled={!hasValidSelectedAddress || isSubmittingPayment || checkoutBlockedByStore}
               onClick={handlePlaceOrder}
-              className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold hidden lg:inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] disabled:bg-neutral-300 disabled:dark:bg-[#363C44] disabled:dark:text-[#8E97A1] disabled:cursor-not-allowed text-white text-sm font-semibold hidden lg:inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               {isSubmittingPayment ? (
                 <>
@@ -1434,13 +1438,13 @@ export const CheckoutPage: React.FC = () => {
 
       {/* Mobile-only Sticky Bottom Checkout Action Bar */}
       {showMobileStickyCta && (
-        <div className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur-sm border-t border-[#EAE5D9] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-6px_20px_rgba(29,63,30,0.08)]">
+        <div className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 dark:bg-[#1F2327]/95 backdrop-blur-sm border-t border-[#EAE5D9] dark:border-[#353A41] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-6px_20px_rgba(29,63,30,0.08)] dark:shadow-[0_-6px_24px_rgba(0,0,0,0.45)] transition-colors">
           <div className="flex items-center gap-3">
             <div className="shrink-0 leading-tight">
-              <span className="block font-display text-lg font-extrabold text-[#1D3F1E] tabular-nums">
+              <span className="block font-display text-lg font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tabular-nums">
                 ₹{total}
               </span>
-              <span className="block text-[10px] font-semibold tracking-wider text-neutral-500 uppercase">
+              <span className="block text-[10px] font-semibold tracking-wider text-neutral-500 dark:text-[#9AA3AD] uppercase">
                 Total
               </span>
             </div>
@@ -1450,7 +1454,7 @@ export const CheckoutPage: React.FC = () => {
                 type="button"
                 disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
                 onClick={handleContinueFromSavedList}
-                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] disabled:bg-neutral-300 disabled:dark:bg-[#363C44] disabled:dark:text-[#8E97A1] disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <span className="truncate">Continue</span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
@@ -1462,7 +1466,7 @@ export const CheckoutPage: React.FC = () => {
                 type="button"
                 disabled={!hasValidSelectedAddress || !pincodeStatus.serviceable}
                 onClick={handleProceedToPayment}
-                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] disabled:bg-neutral-300 disabled:dark:bg-[#363C44] disabled:dark:text-[#8E97A1] disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <span className="truncate">Proceed to Payment</span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
@@ -1474,7 +1478,7 @@ export const CheckoutPage: React.FC = () => {
                 type="button"
                 disabled={!hasValidSelectedAddress || isSubmittingPayment || checkoutBlockedByStore}
                 onClick={handlePlaceOrder}
-                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="flex-1 min-w-0 py-3 px-4 rounded-xl bg-[#3a6b35] hover:bg-[#2c5228] dark:bg-[#2E8B57] dark:hover:bg-[#369D63] disabled:bg-neutral-300 disabled:dark:bg-[#363C44] disabled:dark:text-[#8E97A1] disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 {isSubmittingPayment ? (
                   <>

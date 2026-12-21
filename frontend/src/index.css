@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
@@ -32,6 +33,22 @@
   --border: #D6E1C8;
   --ring: #08482D;
   --radius: 0.75rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #1B1E21;
+  --foreground: #F4F6F4;
+  --card: #262A2F;
+  --card-foreground: #F4F6F4;
+  --primary: #2E8B57;
+  --primary-foreground: #FFFFFF;
+  --secondary: #31363D;
+  --secondary-foreground: #8FE09F;
+  --muted: #212529;
+  --muted-foreground: #B8C0C8;
+  --border: #353A41;
+  --ring: #6DD184;
 }
 
 @layer base {
@@ -71,6 +88,13 @@
     color: var(--foreground);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    transition: background-color 200ms ease, color 200ms ease;
   }
 
   h1,
@@ -79,6 +103,116 @@
   h4,
   .font-display {
     font-family: var(--font-display);
+  }
+}
+
+/* Liquid water wave Light ↔ Dark View Transition */
+::view-transition-group(root) {
+  animation: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+}
+
+/* Pause element-level color transitions during snapshot capture so old/new water layers stay razor sharp */
+html[data-theme-transitioning] *,
+html[data-theme-transitioning] *::before,
+html[data-theme-transitioning] *::after {
+  transition: none !important;
+}
+
+.bj-water-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 9995;
+}
+
+.bj-water-overlay::backdrop {
+  background: transparent;
+}
+
+@keyframes bj-droplet-ripple {
+  0% {
+    opacity: 0.78;
+    transform: translate(-50%, -50%) scale(0.25);
+  }
+  70% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(3.8);
+  }
+}
+
+.bj-water-ripple-ring {
+  position: fixed;
+  width: 72px;
+  height: 72px;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: bj-droplet-ripple 780ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Smooth fallback cross-fade for browsers without View Transitions API */
+html.theme-fallback-transition,
+html.theme-fallback-transition body,
+html.theme-fallback-transition header,
+html.theme-fallback-transition nav,
+html.theme-fallback-transition main,
+html.theme-fallback-transition section,
+html.theme-fallback-transition footer,
+html.theme-fallback-transition button,
+html.theme-fallback-transition a,
+html.theme-fallback-transition input,
+html.theme-fallback-transition select,
+html.theme-fallback-transition textarea,
+html.theme-fallback-transition div {
+  transition:
+    background-color 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    fill 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 360ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(root),
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+
+  .bj-water-overlay {
+    display: none !important;
+  }
+
+  html.theme-fallback-transition,
+  html.theme-fallback-transition * {
+    transition: none !important;
   }
 }
 
@@ -97,42 +231,6 @@
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
-}
-
-.bj-carousel-edge-mask {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    #000 9%,
-    #000 91%,
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    #000 9%,
-    #000 91%,
-    transparent 100%
-  );
-}
-
-@media (min-width: 640px) {
-  .bj-carousel-edge-mask {
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent 0%,
-      #000 13%,
-      #000 87%,
-      transparent 100%
-    );
-    mask-image: linear-gradient(
-      to right,
-      transparent 0%,
-      #000 13%,
-      #000 87%,
-      transparent 100%
-    );
-  }
 }
 
 .font-note {
@@ -186,6 +284,17 @@
   -webkit-background-clip: text;
   color: transparent;
   animation: bj-shiny-sweep 5.5s ease-in-out infinite;
+}
+
+.dark .bj-shiny-text {
+  background-image: linear-gradient(
+    115deg,
+    #9ed992 0%,
+    #9ed992 42%,
+    #e8f8e3 50%,
+    #9ed992 58%,
+    #9ed992 100%
+  );
 }
 
 @keyframes bj-word-wave {
@@ -253,6 +362,9 @@
     animation: none;
     background-image: none;
     color: #08482d;
+  }
+  .dark .bj-shiny-text {
+    color: #9ed992;
   }
   .bj-word-wave,
   .bj-crest-float,
