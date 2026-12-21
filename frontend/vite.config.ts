@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const FRONTEND_ROOT = import.meta.dirname;
@@ -11,14 +12,35 @@ const RESOLVED_ENV_DIR = existsSync(path.join(FRONTEND_ROOT, '.env'))
   ? FRONTEND_ROOT
   : WORKSPACE_ROOT;
 
+function createVersionManifestPlugin(buildId: string, builtAt: string): Plugin {
+  return {
+    name: 'barely-junk-version-manifest',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify({ buildId, builtAt }, null, 2),
+      });
+    },
+  };
+}
+
 export default defineConfig(() => {
+  const builtAt = new Date().toISOString();
+  const buildId = `${builtAt.replace(/[^0-9]/g, '').slice(0, 14)}-${crypto.randomBytes(4).toString('hex')}`;
+
   return {
     root: FRONTEND_ROOT,
     envDir: RESOLVED_ENV_DIR,
     publicDir: path.join(FRONTEND_ROOT, 'public'),
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      createVersionManifestPlugin(buildId, builtAt),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
@@ -67,9 +89,13 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,webp,svg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**', '**/google*.html'],
+          globIgnores: ['**/assets/aistudio/**', '**/google*.html', '**/version.json'],
           navigateFallback: null,
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname === '/version.json',
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: ({ url, request }) =>
                 request.method === 'GET' && url.pathname === '/api/products',
@@ -109,10 +135,10 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'barely-junk-pages',
-                networkTimeoutSeconds: 3,
+                networkTimeoutSeconds: 6,
                 expiration: {
                   maxEntries: 15,
-                  maxAgeSeconds: 60 * 60 * 24,
+                  maxAgeSeconds: 60 * 60 * 2,
                 },
                 cacheableResponse: {
                   statuses: [200],

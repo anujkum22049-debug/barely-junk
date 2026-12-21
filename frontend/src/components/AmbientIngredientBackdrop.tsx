@@ -241,7 +241,7 @@ export const AmbientIngredientBackdrop: React.FC = () => {
   return (
     <div
       aria-hidden="true"
-      className="fixed inset-0 z-[1] pointer-events-none select-none overflow-hidden opacity-[0.22] dark:invert dark:opacity-[0.075]"
+      className="fixed inset-0 z-[1] pointer-events-none select-none overflow-hidden opacity-[0.22] dark:invert dark:grayscale dark:opacity-[0.20]"
     >
       <div
         ref={parallaxRef}

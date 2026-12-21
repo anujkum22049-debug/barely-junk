@@ -238,6 +238,8 @@ async function sendSeoHtmlResponse(
 ): Promise<void> {
   const resolved = await resolveServerRouteSeo(req);
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   if (resolved.descriptor.robots === 'noindex, nofollow' || isSecretAdminPath(req.path)) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   }
@@ -877,6 +879,7 @@ export function createApp(options: CreateAppOptions = {}) {
             const fileName = path.basename(filePath);
             if (
               fileName === 'sw.js' ||
+              fileName === 'version.json' ||
               fileName === 'manifest.webmanifest' ||
               fileName === 'offline.html' ||
               fileName === 'index.html' ||

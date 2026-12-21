@@ -18,9 +18,17 @@ export interface ThemeTransitionOrigin {
 
 export const THEME_STORAGE_KEY = 'barely_junk_theme';
 
-const WAVE_DURATION_MS = 920;
-const WAVE_SAMPLES = 28;
-const KEYFRAME_COUNT = 30;
+// Tuned for a natural, unhurried yet responsive liquid tide
+const WAVE_DURATION_MS = 1180;
+const WAVE_SAMPLES = 20;
+const KEYFRAME_COUNT = 18;
+const CREST_BAND_HEIGHT_PX = 160;
+const CREST_BAND_HALF_PX = CREST_BAND_HEIGHT_PX / 2;
+const WAVE_AMPLITUDE_PX = 20;
+const WAVE_OFFSCREEN_PAD_PX = 96;
+const WAVE_HORIZONTAL_TRAVEL = 0.55;
+const SVG_VIEWBOX_W = 1000;
+const SVG_PERIOD_W = 500; // 1 full wavelength spans 100vw inside a 200%-wide SVG
 
 interface ViewTransitionLike {
   ready: Promise<void>;
@@ -32,7 +40,6 @@ interface WaterWaveState {
   id: number;
   x: number;
   y: number;
-  oxNorm: number;
   direction: 'to-dark' | 'to-light';
 }
 
@@ -45,6 +52,60 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+function buildSineWaveLinePath(
+  amplitude: number,
+  phaseRad: number,
+  yOffset = 0,
+  steps = 48
+): string {
+  const parts: string[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const x = (i / steps) * SVG_VIEWBOX_W;
+    const y =
+      CREST_BAND_HALF_PX +
+      yOffset +
+      amplitude * Math.sin((2 * Math.PI * x) / SVG_PERIOD_W + phaseRad);
+    parts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`);
+  }
+  return parts.join(' ');
+}
+
+function buildSineWaveAreaPath(
+  amplitude: number,
+  phaseRad: number,
+  yOffset: number,
+  fillEdge: 'top' | 'bottom'
+): string {
+  const line = buildSineWaveLinePath(amplitude, phaseRad, yOffset);
+  const edgeY = fillEdge === 'top' ? 0 : CREST_BAND_HEIGHT_PX;
+  return `${line} L${SVG_VIEWBOX_W} ${edgeY} L0 ${edgeY} Z`;
+}
+
+// Precomputed once at module load for zero runtime cost and pixel-locked sync with clip-path
+const MAIN_CREST_LINE = buildSineWaveLinePath(WAVE_AMPLITUDE_PX, 0, 0);
+const DARK_BACK_SWELL_AREA = buildSineWaveAreaPath(WAVE_AMPLITUDE_PX + 5, 1.15, -14, 'top');
+const DARK_MID_BODY_AREA = buildSineWaveAreaPath(WAVE_AMPLITUDE_PX, 0, -2, 'top');
+const DARK_CAUSTIC_LINE = buildSineWaveLinePath(WAVE_AMPLITUDE_PX * 0.85, 0.45, -12);
+const LIGHT_BACK_SWELL_AREA = buildSineWaveAreaPath(WAVE_AMPLITUDE_PX + 5, 1.15, 14, 'bottom');
+const LIGHT_MID_BODY_AREA = buildSineWaveAreaPath(WAVE_AMPLITUDE_PX, 0, 2, 'bottom');
+const LIGHT_CAUSTIC_LINE = buildSineWaveLinePath(WAVE_AMPLITUDE_PX * 0.85, 0.45, 12);
+
+// Small specular droplets riding organically along the wave peaks (pure SVG, zero extra timers)
+const WATER_DROPLETS = [
+  { x: 96, rx: 1.0, ry: 2.3, dy: -6, o: 0.72 },
+  { x: 245, rx: 0.75, ry: 1.6, dy: 5, o: 0.58 },
+  { x: 372, rx: 1.15, ry: 2.7, dy: -8, o: 0.66 },
+  { x: 596, rx: 0.95, ry: 2.1, dy: -5, o: 0.68 },
+  { x: 745, rx: 0.8, ry: 1.7, dy: 6, o: 0.55 },
+  { x: 872, rx: 1.1, ry: 2.5, dy: -7, o: 0.7 },
+].map((drop) => ({
+  ...drop,
+  y:
+    CREST_BAND_HALF_PX +
+    WAVE_AMPLITUDE_PX * Math.sin((2 * Math.PI * drop.x) / SVG_PERIOD_W) +
+    drop.dy,
+}));
 
 function readInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'light';
@@ -84,80 +145,98 @@ function persistTheme(theme: ThemeMode): void {
   }
 }
 
-function easeWaterFlow(p: number): number {
-  return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+/** Smooth fluid tide easing with calm entry, generous mid-screen glide, and soft settle */
+function easeFluidTide(p: number): number {
+  return 0.5 - 0.5 * Math.cos(Math.PI * p);
 }
 
-/** Computes undulating horizontal water crest points (in viewport % coordinates) */
-function computeWavePoints(
+function computeWaveBaseYPx(
   p: number,
-  oxNorm: number,
-  samples = WAVE_SAMPLES
-): Array<[number, number]> {
-  const e = easeWaterFlow(p);
-  const yBase = -8 + 122 * e;
-  const envelope = Math.sin(Math.PI * p);
-  const bulgeEnv = Math.sin(Math.PI * Math.min(1, e * 1.15));
-
-  const points: Array<[number, number]> = [];
-  for (let i = 0; i <= samples; i += 1) {
-    const u = i / samples;
-    // Droplet lead dip directly below the clicked Sun/Moon toggle
-    const bulge = Math.exp(-Math.pow((u - oxNorm) / 0.28, 2)) * 9.5 * bulgeEnv;
-    const wave1 = Math.sin(u * Math.PI * 3.1 + p * Math.PI * 3.6) * 3.9 * envelope;
-    const wave2 =
-      Math.sin(u * Math.PI * 5.8 - p * Math.PI * 2.8 + 1.15) * 1.9 * envelope;
-    const yPct = yBase + bulge + wave1 + wave2;
-    points.push([u * 100, yPct]);
-  }
-  return points;
+  direction: 'to-dark' | 'to-light',
+  viewportHeight: number
+): number {
+  const e = easeFluidTide(p);
+  const startY =
+    direction === 'to-dark'
+      ? -WAVE_OFFSCREEN_PAD_PX
+      : viewportHeight + WAVE_OFFSCREEN_PAD_PX;
+  const endY =
+    direction === 'to-dark'
+      ? viewportHeight + WAVE_OFFSCREEN_PAD_PX
+      : -WAVE_OFFSCREEN_PAD_PX;
+  return startY + (endY - startY) * e;
 }
 
-function buildWaterClipPath(points: Array<[number, number]>): string {
-  const tail = points
-    .slice()
-    .reverse()
-    .map(([x, y]) => `${x.toFixed(2)}% ${y.toFixed(2)}%`)
-    .join(', ');
-  return `polygon(0% 0%, 100% 0%, ${tail})`;
+function computeHorizontalShift(
+  p: number,
+  direction: 'to-dark' | 'to-light'
+): number {
+  // Forward drift on dark pour (top->bottom), natural rollback on light retreat (bottom->top)
+  return direction === 'to-dark'
+    ? p * WAVE_HORIZONTAL_TRAVEL
+    : (1 - p) * WAVE_HORIZONTAL_TRAVEL;
 }
 
-function buildWaterCrestPath(points: Array<[number, number]>): string {
-  if (points.length === 0) return '';
-  let d = `M ${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
-  for (let i = 1; i < points.length; i += 1) {
-    const [x, y] = points[i];
-    d += ` L ${x.toFixed(2)} ${y.toFixed(2)}`;
-  }
-  return d;
-}
-
-function buildWaterTrailPath(
-  points: Array<[number, number]>,
-  trailDepth = 10
-): string {
-  if (points.length === 0) return '';
-  let d = `M ${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
-  for (let i = 1; i < points.length; i += 1) {
-    d += ` L ${points[i][0].toFixed(2)} ${points[i][1].toFixed(2)}`;
-  }
-  for (let i = points.length - 1; i >= 0; i -= 1) {
-    d += ` L ${points[i][0].toFixed(2)} ${(points[i][1] - trailDepth).toFixed(2)}`;
-  }
-  d += ' Z';
-  return d;
-}
-
-function buildWaterKeyframes(oxNorm: number): Keyframe[] {
+function buildDirectionalWaveKeyframes(
+  direction: 'to-dark' | 'to-light',
+  viewportHeight: number
+): Keyframe[] {
   const keyframes: Keyframe[] = [];
   for (let step = 0; step <= KEYFRAME_COUNT; step += 1) {
     const p = step / KEYFRAME_COUNT;
-    const pts = computeWavePoints(p, oxNorm);
+    const yBasePx = computeWaveBaseYPx(p, direction, viewportHeight);
+    const shift = computeHorizontalShift(p, direction);
+    const pts: string[] = [];
+
+    for (let i = WAVE_SAMPLES; i >= 0; i -= 1) {
+      const u = i / WAVE_SAMPLES;
+      // Sub-pixel locked to the SVG MAIN_CREST_LINE shifted by -(shift * 50)%
+      const yPx = yBasePx + WAVE_AMPLITUDE_PX * Math.sin(2 * Math.PI * (u + shift));
+      pts.push(`${(u * 100).toFixed(2)}% ${yPx.toFixed(1)}px`);
+    }
+
+    const clipPath =
+      direction === 'to-dark'
+        ? `polygon(0% 0%, 100% 0%, ${pts.join(', ')})`
+        : `polygon(0% 100%, 100% 100%, ${pts.join(', ')})`;
+
+    keyframes.push({ clipPath });
+  }
+  return keyframes;
+}
+
+function buildCrestVerticalKeyframes(
+  direction: 'to-dark' | 'to-light',
+  viewportHeight: number
+): Keyframe[] {
+  const keyframes: Keyframe[] = [];
+  for (let step = 0; step <= KEYFRAME_COUNT; step += 1) {
+    const p = step / KEYFRAME_COUNT;
+    const yBasePx = computeWaveBaseYPx(p, direction, viewportHeight);
+    const yTopPx = yBasePx - CREST_BAND_HALF_PX;
+    const opacity =
+      p < 0.05
+        ? p / 0.05
+        : p > 0.92
+          ? Math.max(0, (1 - p) / 0.08)
+          : 1;
     keyframes.push({
-      clipPath: buildWaterClipPath(pts),
+      transform: `translate3d(0, ${yTopPx.toFixed(1)}px, 0)`,
+      opacity: Number(opacity.toFixed(3)),
     });
   }
   return keyframes;
+}
+
+function buildCrestHorizontalKeyframes(
+  direction: 'to-dark' | 'to-light'
+): Keyframe[] {
+  const startShift = computeHorizontalShift(0, direction);
+  const endShift = computeHorizontalShift(1, direction);
+  return [
+    { transform: `translate3d(${-(startShift * 50).toFixed(2)}%, 0, 0)` },
+    { transform: `translate3d(${-(endShift * 50).toFixed(2)}%, 0, 0)` },
+  ];
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
@@ -170,21 +249,21 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   const themeRef = useRef<ThemeMode>(theme);
   const activeTransitionRef = useRef<ViewTransitionLike | null>(null);
   const clipAnimationRef = useRef<Animation | null>(null);
+  const crestYAnimationRef = useRef<Animation | null>(null);
+  const crestXAnimationRef = useRef<Animation | null>(null);
   const fallbackTimerRef = useRef<number | null>(null);
   const waveCleanupTimerRef = useRef<number | null>(null);
-  const waveRafRef = useRef<number | null>(null);
   const waveIdRef = useRef(0);
 
   const overlayRef = useRef<HTMLDivElement | null>(null);
-  const crestGlowPathRef = useRef<SVGPathElement | null>(null);
-  const crestLipPathRef = useRef<SVGPathElement | null>(null);
-  const trailPathRef = useRef<SVGPathElement | null>(null);
+  const crestTrackRef = useRef<HTMLDivElement | null>(null);
+  const crestSvgRef = useRef<SVGSVGElement | null>(null);
 
-  const stopWaterOverlayRaf = useCallback(() => {
-    if (waveRafRef.current !== null) {
-      window.cancelAnimationFrame(waveRafRef.current);
-      waveRafRef.current = null;
-    }
+  const cleanupWaveOverlay = useCallback(() => {
+    crestYAnimationRef.current?.cancel();
+    crestYAnimationRef.current = null;
+    crestXAnimationRef.current?.cancel();
+    crestXAnimationRef.current = null;
     if (waveCleanupTimerRef.current !== null) {
       window.clearTimeout(waveCleanupTimerRef.current);
       waveCleanupTimerRef.current = null;
@@ -194,7 +273,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         overlay.hidePopover();
       } catch {
-        // Ignore if not currently open
+        // Ignore if already hidden
       }
     }
   }, []);
@@ -212,9 +291,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       clipAnimationRef.current?.cancel();
       activeTransitionRef.current?.skipTransition?.();
-      stopWaterOverlayRaf();
+      cleanupWaveOverlay();
     };
-  }, [stopWaterOverlayRaf]);
+  }, [cleanupWaveOverlay]);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
@@ -226,82 +305,67 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  // Drive the top-layer glistening SVG water crest & sheen in locked sync with the View Transition wave
-  const startWaterCrestOverlay = useCallback(
-    (wave: WaterWaveState, startTimeMs: number) => {
+  const animateCrestTrack = useCallback(
+    (wave: WaterWaveState, viewportHeight: number) => {
       const overlay = overlayRef.current;
       if (overlay && typeof overlay.showPopover === 'function') {
         try {
           overlay.hidePopover?.();
           overlay.showPopover();
         } catch {
-          // Graceful fallback to fixed positioning if popover is unsupported
+          // Graceful fallback to fixed positioning
         }
       }
 
-      const tick = (nowMs: number) => {
-        const elapsed = Math.max(0, nowMs - startTimeMs);
-        const p = Math.min(1, elapsed / WAVE_DURATION_MS);
-        const pts = computeWavePoints(p, wave.oxNorm);
+      const track = crestTrackRef.current;
+      if (track && typeof track.animate === 'function') {
+        crestYAnimationRef.current = track.animate(
+          buildCrestVerticalKeyframes(wave.direction, viewportHeight),
+          {
+            duration: WAVE_DURATION_MS,
+            easing: 'linear',
+            fill: 'forwards',
+          }
+        );
+      }
 
-        const crestD = buildWaterCrestPath(pts);
-        const trailD = buildWaterTrailPath(pts, 11);
-
-        crestGlowPathRef.current?.setAttribute('d', crestD);
-        crestLipPathRef.current?.setAttribute('d', crestD);
-        trailPathRef.current?.setAttribute('d', trailD);
-
-        const fadeAlpha =
-          p < 0.08
-            ? p / 0.08
-            : p > 0.86
-              ? Math.max(0, (1 - p) / 0.14)
-              : 1;
-        const opacityStr = fadeAlpha.toFixed(3);
-        crestGlowPathRef.current?.setAttribute('opacity', opacityStr);
-        crestLipPathRef.current?.setAttribute('opacity', opacityStr);
-        trailPathRef.current?.setAttribute('opacity', (fadeAlpha * 0.85).toFixed(3));
-
-        if (p < 1) {
-          waveRafRef.current = window.requestAnimationFrame(tick);
-        } else {
-          waveRafRef.current = null;
-        }
-      };
-
-      waveRafRef.current = window.requestAnimationFrame(tick);
+      const svg = crestSvgRef.current;
+      if (svg && typeof svg.animate === 'function') {
+        crestXAnimationRef.current = svg.animate(
+          buildCrestHorizontalKeyframes(wave.direction),
+          {
+            duration: WAVE_DURATION_MS,
+            easing: 'linear',
+            fill: 'forwards',
+          }
+        );
+      }
 
       waveCleanupTimerRef.current = window.setTimeout(() => {
         if (waveIdRef.current === wave.id) {
-          stopWaterOverlayRaf();
+          cleanupWaveOverlay();
           setWaterWave(null);
         }
-      }, WAVE_DURATION_MS + 180);
+      }, WAVE_DURATION_MS + 120);
     },
-    [stopWaterOverlayRaf]
+    [cleanupWaveOverlay]
   );
 
-  const launchWaterWave = useCallback(
+  const createWaveState = useCallback(
     (
       direction: 'to-dark' | 'to-light',
       origin?: ThemeTransitionOrigin
     ): WaterWaveState => {
-      stopWaterOverlayRaf();
-      const x = origin?.x ?? window.innerWidth / 2;
-      const y = origin?.y ?? 28;
-      const oxNorm = Math.max(0.06, Math.min(0.94, x / Math.max(1, window.innerWidth)));
+      cleanupWaveOverlay();
       waveIdRef.current += 1;
-
-      const wave: WaterWaveState = {
+      return {
         id: waveIdRef.current,
-        x,
-        y,
-        oxNorm,
+        x: origin?.x ?? window.innerWidth / 2,
+        y: origin?.y ?? 28,
         direction,
       };
-      return wave;
     },
-    [stopWaterOverlayRaf]
+    [cleanupWaveOverlay]
   );
 
   const commitThemeWithAnimation = useCallback(
@@ -324,6 +388,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const direction: 'to-dark' | 'to-light' =
         next === 'dark' ? 'to-dark' : 'to-light';
+      const viewportHeight = window.innerHeight || 800;
       const root = doc.documentElement;
       const startViewTransition = (
         doc as unknown as {
@@ -339,7 +404,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
           activeTransitionRef.current = null;
         }
 
-        const wave = launchWaterWave(direction, origin);
+        const wave = createWaveState(direction, origin);
         root.setAttribute('data-theme-transitioning', 'true');
         setIsTransitioning(true);
 
@@ -370,21 +435,20 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
         transition.ready
           .then(() => {
             if (activeTransitionRef.current !== transition) return;
-            const startTimeMs = performance.now();
-            const keyframes = buildWaterKeyframes(wave.oxNorm);
-
-            clipAnimationRef.current = root.animate(keyframes, {
-              duration: WAVE_DURATION_MS,
-              easing: 'linear',
-              fill: 'forwards',
-              pseudoElement: '::view-transition-new(root)',
-            });
-
-            // Re-open the transparent popover AFTER ::view-transition is promoted so crest shines on top
-            startWaterCrestOverlay(wave, startTimeMs);
+            clipAnimationRef.current = root.animate(
+              buildDirectionalWaveKeyframes(direction, viewportHeight),
+              {
+                duration: WAVE_DURATION_MS,
+                easing: 'linear',
+                fill: 'forwards',
+                pseudoElement: '::view-transition-new(root)',
+              }
+            );
+            // Sub-pixel locked multi-layer SVG water crest rides on the compositor top layer
+            animateCrestTrack(wave, viewportHeight);
           })
           .catch(() => {
-            // Transition was aborted by a rapid subsequent click
+            // Aborted by a subsequent rapid toggle
           });
 
         transition.finished
@@ -402,11 +466,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
-      // Smooth fallback cross-fade + live water wave overlay
+      // Smooth fallback cross-fade + GPU directional water wave crest
       if (fallbackTimerRef.current !== null) {
         window.clearTimeout(fallbackTimerRef.current);
       }
-      const wave = launchWaterWave(direction, origin);
+      const wave = createWaveState(direction, origin);
       root.classList.add('theme-fallback-transition');
       setIsTransitioning(true);
       flushSync(() => {
@@ -416,15 +480,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
         setThemeState(next);
         setWaterWave(wave);
       });
-      startWaterCrestOverlay(wave, performance.now());
+      animateCrestTrack(wave, viewportHeight);
 
       fallbackTimerRef.current = window.setTimeout(() => {
         root.classList.remove('theme-fallback-transition');
         setIsTransitioning(false);
         fallbackTimerRef.current = null;
-      }, 520);
+      }, 700);
     },
-    [launchWaterWave, startWaterCrestOverlay]
+    [animateCrestTrack, createWaveState]
   );
 
   const setTheme = useCallback(
@@ -454,9 +518,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const isToDark = waterWave?.direction === 'to-dark';
-  const trailGradientId = isToDark
-    ? 'bj-water-trail-dark'
-    : 'bj-water-trail-light';
 
   return (
     <ThemeContext.Provider value={value}>
@@ -470,8 +531,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
           aria-hidden="true"
           className="bj-water-overlay"
         >
-          {/* Three staggered glossy droplet ripple rings radiating from the toggle button */}
-          {[0, 110, 220].map((delayMs, idx) => (
+          {/* Two lightweight GPU-only concentric droplet ripples from the toggle point */}
+          {[0, 120].map((delayMs, idx) => (
             <span
               key={idx}
               style={{
@@ -479,79 +540,122 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
                 top: `${waterWave.y}px`,
                 animationDelay: `${delayMs}ms`,
                 border: isToDark
-                  ? `${idx === 0 ? 2 : 1.25}px solid rgba(143, 224, 159, ${0.72 - idx * 0.16})`
-                  : `${idx === 0 ? 2 : 1.25}px solid rgba(255, 255, 255, ${0.85 - idx * 0.18})`,
-                boxShadow: isToDark
-                  ? '0 0 12px rgba(46, 139, 87, 0.35), inset 0 0 8px rgba(143, 224, 159, 0.18)'
-                  : '0 0 14px rgba(109, 209, 132, 0.35), inset 0 0 8px rgba(255, 255, 255, 0.3)',
+                  ? `${idx === 0 ? 1.75 : 1.1}px solid rgba(154, 232, 174, ${0.72 - idx * 0.22})`
+                  : `${idx === 0 ? 1.75 : 1.1}px solid rgba(255, 255, 255, ${0.86 - idx * 0.24})`,
               }}
               className="bj-water-ripple-ring"
             />
           ))}
 
-          {/* Undulating translucent liquid water wave sheen + glistening meniscus highlight */}
-          <svg
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            className="w-full h-full block"
-          >
-            <defs>
-              <linearGradient
-                id="bj-water-trail-dark"
-                x1="0%"
-                y1="100%"
-                x2="0%"
-                y2="0%"
-              >
-                <stop offset="0%" stopColor="rgba(109, 209, 132, 0.32)" />
-                <stop offset="38%" stopColor="rgba(46, 139, 87, 0.16)" />
-                <stop offset="100%" stopColor="rgba(27, 30, 33, 0)" />
-              </linearGradient>
-              <linearGradient
-                id="bj-water-trail-light"
-                x1="0%"
-                y1="100%"
-                x2="0%"
-                y2="0%"
-              >
-                <stop offset="0%" stopColor="rgba(255, 255, 255, 0.56)" />
-                <stop offset="40%" stopColor="rgba(166, 232, 182, 0.24)" />
-                <stop offset="100%" stopColor="rgba(245, 248, 239, 0)" />
-              </linearGradient>
-            </defs>
+          {/* Multi-layered translucent liquid wave crest locked pixel-for-pixel to the reveal boundary */}
+          <div ref={crestTrackRef} style={{ opacity: 0 }} className="bj-water-crest-track">
+            <svg
+              ref={crestSvgRef}
+              viewBox={`0 0 ${SVG_VIEWBOX_W} ${CREST_BAND_HEIGHT_PX}`}
+              preserveAspectRatio="none"
+              className="bj-water-crest-svg"
+            >
+              <defs>
+                <linearGradient id="bj-dark-back-swell" x1="0%" y1="100%" x2="0%" y2="0%">
+                  <stop offset="0%" stopColor="rgba(46, 139, 87, 0.26)" />
+                  <stop offset="60%" stopColor="rgba(27, 42, 34, 0.12)" />
+                  <stop offset="100%" stopColor="rgba(27, 30, 33, 0)" />
+                </linearGradient>
+                <linearGradient id="bj-dark-mid-body" x1="0%" y1="100%" x2="0%" y2="0%">
+                  <stop offset="0%" stopColor="rgba(122, 224, 149, 0.36)" />
+                  <stop offset="32%" stopColor="rgba(46, 139, 87, 0.2)" />
+                  <stop offset="100%" stopColor="rgba(27, 30, 33, 0)" />
+                </linearGradient>
+                <linearGradient id="bj-light-back-swell" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="rgba(166, 232, 182, 0.28)" />
+                  <stop offset="60%" stopColor="rgba(245, 248, 239, 0.16)" />
+                  <stop offset="100%" stopColor="rgba(245, 248, 239, 0)" />
+                </linearGradient>
+                <linearGradient id="bj-light-mid-body" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="rgba(255, 255, 255, 0.62)" />
+                  <stop offset="36%" stopColor="rgba(190, 238, 198, 0.24)" />
+                  <stop offset="100%" stopColor="rgba(245, 248, 239, 0)" />
+                </linearGradient>
+              </defs>
 
-            <path
-              ref={trailPathRef}
-              fill={`url(#${trailGradientId})`}
-              opacity="0"
-            />
-            <path
-              ref={crestGlowPathRef}
-              fill="none"
-              stroke={
-                isToDark
-                  ? 'rgba(46, 139, 87, 0.58)'
-                  : 'rgba(109, 209, 132, 0.52)'
-              }
-              strokeWidth="6"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-              opacity="0"
-            />
-            <path
-              ref={crestLipPathRef}
-              fill="none"
-              stroke={
-                isToDark
-                  ? 'rgba(182, 242, 198, 0.88)'
-                  : 'rgba(255, 255, 255, 0.94)'
-              }
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-              opacity="0"
-            />
-          </svg>
+              {isToDark ? (
+                <>
+                  {/* Layer 1: deep trailing emerald-slate swell */}
+                  <path d={DARK_BACK_SWELL_AREA} fill="url(#bj-dark-back-swell)" />
+                  {/* Layer 2: mid translucent liquid body */}
+                  <path d={DARK_MID_BODY_AREA} fill="url(#bj-dark-mid-body)" />
+                  {/* Layer 3: subtle interior caustic shimmer line */}
+                  <path
+                    d={DARK_CAUSTIC_LINE}
+                    fill="none"
+                    stroke="rgba(143, 224, 159, 0.28)"
+                    strokeWidth="2.5"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {/* Layer 4: glassy rounded meniscus cushion */}
+                  <path
+                    d={MAIN_CREST_LINE}
+                    fill="none"
+                    stroke="rgba(46, 139, 87, 0.52)"
+                    strokeWidth="7"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {/* Layer 5: razor-thin specular mint highlight lip */}
+                  <path
+                    d={MAIN_CREST_LINE}
+                    fill="none"
+                    stroke="rgba(198, 248, 210, 0.9)"
+                    strokeWidth="1.8"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </>
+              ) : (
+                <>
+                  {/* Layer 1: deep trailing bright morning swell */}
+                  <path d={LIGHT_BACK_SWELL_AREA} fill="url(#bj-light-back-swell)" />
+                  {/* Layer 2: mid translucent fresh water body */}
+                  <path d={LIGHT_MID_BODY_AREA} fill="url(#bj-light-mid-body)" />
+                  {/* Layer 3: subtle interior caustic highlight line */}
+                  <path
+                    d={LIGHT_CAUSTIC_LINE}
+                    fill="none"
+                    stroke="rgba(255, 255, 255, 0.42)"
+                    strokeWidth="2.5"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {/* Layer 4: glassy aqua cushion lip */}
+                  <path
+                    d={MAIN_CREST_LINE}
+                    fill="none"
+                    stroke="rgba(109, 209, 132, 0.46)"
+                    strokeWidth="7"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {/* Layer 5: razor-thin sunlit white highlight lip */}
+                  <path
+                    d={MAIN_CREST_LINE}
+                    fill="none"
+                    stroke="rgba(255, 255, 255, 0.96)"
+                    strokeWidth="1.8"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </>
+              )}
+
+              {/* Subtle glossy water micro-droplets riding along the crest peaks */}
+              {WATER_DROPLETS.map((drop, index) => (
+                <ellipse
+                  key={index}
+                  cx={drop.x}
+                  cy={drop.y}
+                  rx={drop.rx}
+                  ry={drop.ry}
+                  fill={isToDark ? 'rgba(205, 250, 216, 0.85)' : 'rgba(255, 255, 255, 0.95)'}
+                  opacity={drop.o}
+                />
+              ))}
+            </svg>
+          </div>
         </div>
       )}
     </ThemeContext.Provider>

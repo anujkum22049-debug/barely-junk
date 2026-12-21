@@ -145,6 +145,7 @@ html[data-theme-transitioning] *::after {
   background: transparent;
   overflow: hidden;
   pointer-events: none;
+  contain: strict;
   z-index: 9995;
 }
 
@@ -152,28 +153,50 @@ html[data-theme-transitioning] *::after {
   background: transparent;
 }
 
+.bj-water-crest-track {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100vw;
+  height: 160px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  transform: translate3d(0, -240px, 0);
+}
+
+.bj-water-crest-svg {
+  width: 200%;
+  height: 100%;
+  display: block;
+  will-change: transform;
+  backface-visibility: hidden;
+  transform: translate3d(0%, 0, 0);
+}
+
 @keyframes bj-droplet-ripple {
   0% {
-    opacity: 0.78;
-    transform: translate(-50%, -50%) scale(0.25);
+    opacity: 0.72;
+    transform: translate3d(-50%, -50%, 0) scale(0.24);
   }
-  70% {
+  65% {
     opacity: 0.28;
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(3.8);
+    transform: translate3d(-50%, -50%, 0) scale(3.5);
   }
 }
 
 .bj-water-ripple-ring {
   position: fixed;
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
   border-radius: 9999px;
   pointer-events: none;
   will-change: transform, opacity;
-  animation: bj-droplet-ripple 780ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  backface-visibility: hidden;
+  animation: bj-droplet-ripple 860ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* Smooth fallback cross-fade for browsers without View Transitions API */
@@ -191,12 +214,11 @@ html.theme-fallback-transition select,
 html.theme-fallback-transition textarea,
 html.theme-fallback-transition div {
   transition:
-    background-color 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
-    fill 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    stroke 360ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+    background-color 640ms cubic-bezier(0.37, 0, 0.63, 1),
+    color 560ms cubic-bezier(0.37, 0, 0.63, 1),
+    border-color 600ms cubic-bezier(0.37, 0, 0.63, 1),
+    fill 520ms cubic-bezier(0.37, 0, 0.63, 1),
+    stroke 520ms cubic-bezier(0.37, 0, 0.63, 1) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

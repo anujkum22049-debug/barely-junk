@@ -316,12 +316,28 @@ export function isSmtpConfigured(): boolean {
   );
 }
 
+export function extractEmailAddress(value: string): string {
+  const angleMatch = value.match(/<([^<>]+)>/);
+  const candidate = (angleMatch ? angleMatch[1] : value).trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate) ? candidate : '';
+}
+
 export function resolveSmtpFromAddress(): string {
   const configuredFrom = process.env.SMTP_FROM?.trim();
   if (configuredFrom) return configuredFrom;
   const smtpUser = process.env.SMTP_USER?.trim();
   if (smtpUser) return `Barely Junk <${smtpUser}>`;
   return 'Barely Junk <no-reply@barelyjunk.tech>';
+}
+
+export function resolveSmtpReplyToAddress(): string {
+  const configuredReplyTo = process.env.SMTP_REPLY_TO?.trim();
+  if (configuredReplyTo) return configuredReplyTo;
+  const fromEmail = extractEmailAddress(resolveSmtpFromAddress());
+  if (fromEmail && !/^no-?reply@/i.test(fromEmail)) return fromEmail;
+  const smtpUser = extractEmailAddress(process.env.SMTP_USER?.trim() || '');
+  if (smtpUser) return smtpUser;
+  return 'support@barelyjunk.tech';
 }
 
 export function logStartupReadinessWarnings(): void {
@@ -371,6 +387,22 @@ export function logStartupReadinessWarnings(): void {
     console.warn(
       '[startup] SMTP credentials are not configured in production; Email OTP and order emails will fail.'
     );
+  } else {
+    const smtpHost = (process.env.SMTP_HOST ?? '').trim().toLowerCase();
+    const smtpUserEmail = extractEmailAddress(process.env.SMTP_USER ?? '');
+    const smtpFromEmail = extractEmailAddress(resolveSmtpFromAddress());
+    const userDomain = smtpUserEmail.split('@')[1]?.toLowerCase() ?? '';
+    const fromDomain = smtpFromEmail.split('@')[1]?.toLowerCase() ?? '';
+    if (
+      smtpHost.includes('gmail.com') &&
+      userDomain &&
+      fromDomain &&
+      userDomain !== fromDomain
+    ) {
+      console.warn(
+        `[startup] SMTP_FROM domain (${fromDomain}) does not match SMTP_USER domain (${userDomain}) while using Gmail SMTP. Gmail marks mismatched senders as spam—set SMTP_FROM to "Barely Junk <${smtpUserEmail}>" or switch to a transactional provider (AWS SES / Brevo / Resend) with SPF, DKIM, and DMARC configured for ${fromDomain}.`
+      );
+    }
   }
   const cf = getCashfreeServerConfig();
   if (!cf.liveConfigured) {
@@ -415,23 +447,67 @@ export function buildOtpEmailContent(params: {
       ? 'completing your Barely Junk account registration'
       : 'signing in to your Barely Junk account';
   const safeCode = escapeEmailHtml(params.code);
+  const supportEmail = extractEmailAddress(resolveSmtpReplyToAddress()) || 'support@barelyjunk.tech';
+  const safeSupportEmail = escapeEmailHtml(supportEmail);
+  const preheader = `Use your verification code to continue ${actionText}. Valid for ${ttlMinutes} minutes.`;
 
   return {
     subject: 'Your Barely Junk Verification Code',
-    text: `${greetingText}\n\nYour 6-digit verification code for ${actionText} is: ${params.code}\n\nThis code expires in ${ttlMinutes} minutes. Never share this code with anyone.\n\n— Barely Junk`,
-    html: `
-      <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#FBF9F4; padding:24px; color:#1D3F1E;">
-        <div style="max-width:480px; margin:0 auto; background:#FFFFFF; border:1px solid #EAE5D9; border-radius:16px; padding:28px;">
-          <h2 style="margin:0 0 12px; color:#1D3F1E;">Barely Junk</h2>
-          <p style="margin:0 0 16px; color:#374151; font-size:14px;">${greetingHtml}</p>
-          <p style="margin:0 0 18px; color:#374151; font-size:14px;">Use this verification code for ${escapeEmailHtml(actionText)}:</p>
-          <div style="background:#F6F3EA; border:1px solid #EAE5D9; border-radius:12px; padding:16px; text-align:center; font-size:28px; font-weight:800; letter-spacing:8px; color:#1D3F1E;">
-            ${safeCode}
-          </div>
-          <p style="margin:18px 0 0; color:#6B7280; font-size:12px;">Valid for ${ttlMinutes} minutes. If you did not request this code, you can ignore this email.</p>
-        </div>
-      </div>
-    `,
+    text: [
+      greetingText,
+      '',
+      `Use this 6-digit verification code for ${actionText}:`,
+      '',
+      params.code,
+      '',
+      `This code expires in ${ttlMinutes} minutes. Do not share it with anyone.`,
+      '',
+      'If you did not request this code, you can safely ignore this email.',
+      '',
+      'Barely Junk — https://barelyjunk.tech',
+      `Questions? Contact ${supportEmail}`,
+    ].join('\n'),
+    html: `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your Barely Junk Verification Code</title>
+</head>
+<body style="margin:0; padding:0; background-color:#FBF9F4; font-family:Arial, Helvetica, sans-serif; color:#1D3F1E;">
+  <div style="display:none; max-height:0; overflow:hidden; opacity:0; color:transparent;">${escapeEmailHtml(preheader)}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FBF9F4; padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px; background-color:#FFFFFF; border:1px solid #EAE5D9; border-radius:16px;">
+          <tr>
+            <td style="padding:28px;">
+              <p style="margin:0 0 6px; font-size:12px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:#3A6B35;">Barely Junk</p>
+              <h1 style="margin:0 0 14px; font-size:20px; line-height:1.3; color:#1D3F1E;">Verification Code</h1>
+              <p style="margin:0 0 12px; font-size:14px; line-height:1.5; color:#374151;">${greetingHtml}</p>
+              <p style="margin:0 0 20px; font-size:14px; line-height:1.5; color:#374151;">Use the verification code below for ${escapeEmailHtml(actionText)}:</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" style="background-color:#F6F3EA; border:1px solid #EAE5D9; border-radius:12px; padding:16px; font-size:28px; font-weight:800; letter-spacing:8px; color:#1D3F1E;">
+                    ${safeCode}
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 0; font-size:13px; line-height:1.5; color:#4B5563;">This code is valid for <strong>${ttlMinutes} minutes</strong>. Never share it with anyone.</p>
+              <p style="margin:10px 0 0; font-size:12px; line-height:1.5; color:#6B7280;">If you did not request this code, you can safely ignore this email.</p>
+              <hr style="border:0; border-top:1px solid #EAE5D9; margin:22px 0 16px;" />
+              <p style="margin:0; font-size:12px; line-height:1.5; color:#6B7280;">
+                Sent by <strong>Barely Junk</strong> (<a href="https://barelyjunk.tech" style="color:#3A6B35; text-decoration:none;">barelyjunk.tech</a>)<br />
+                Need help? Reply to this email or contact <a href="mailto:${safeSupportEmail}" style="color:#3A6B35; text-decoration:none;">${safeSupportEmail}</a>.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`,
   };
 }
 
@@ -461,14 +537,24 @@ export async function sendOtpEmail(params: {
       },
     });
 
+    const from = resolveSmtpFromAddress();
+    const replyTo = resolveSmtpReplyToAddress();
+    const fromEmail = extractEmailAddress(from);
+    const fromDomain = fromEmail.split('@')[1] || 'barelyjunk.tech';
     const content = buildOtpEmailContent({ code, username, purpose });
 
     await transporter.sendMail({
-      from: resolveSmtpFromAddress(),
+      from,
       to,
+      replyTo,
       subject: content.subject,
       text: content.text,
       html: content.html,
+      messageId: `<otp-${crypto.randomUUID()}@${fromDomain}>`,
+      headers: {
+        'Auto-Submitted': 'auto-generated',
+        'X-Auto-Response-Suppress': 'All',
+      },
     });
 
     return { deliveredVia: 'smtp' };

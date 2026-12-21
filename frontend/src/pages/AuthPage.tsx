@@ -551,6 +551,9 @@ export const AuthPage: React.FC = () => {
                         : `Code expires in ${Math.floor(otpSecondsLeft / 60)}:${String(otpSecondsLeft % 60).padStart(2, '0')}`}
                     </p>
                   )}
+                  <p className="mt-2 text-[11.5px] text-center text-neutral-500 dark:text-[#9AA3AD] leading-snug">
+                    Can&apos;t find the email? Check your <span className="font-semibold text-neutral-700 dark:text-[#CCD3DA]">Spam</span> or <span className="font-semibold text-neutral-700 dark:text-[#CCD3DA]">Promotions</span> folder and mark it as <span className="font-semibold text-neutral-700 dark:text-[#CCD3DA]">Not spam</span>.
+                  </p>
                   {devOtpPreview && (
                     <div className="mt-2.5 p-2.5 rounded-xl bg-[#FDF5E4] dark:bg-amber-950/40 border border-[#EED9AF] dark:border-amber-800/60 text-xs text-[#7A4F0B] dark:text-amber-200 flex items-center justify-between gap-2">
                       <span>Development Email Preview Code:</span>

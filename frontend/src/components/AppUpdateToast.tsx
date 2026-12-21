@@ -66,7 +66,7 @@ export const AppUpdateToast: React.FC = () => {
                 </button>
               </div>
               <p className="text-xs text-[#5E5E61] dark:text-[#B8C0C8] mt-0.5 leading-snug">
-                Refresh to get the latest Barely Junk update.
+                Tap to load the latest Barely Junk version.
               </p>
 
               <div className="mt-2.5 flex items-center gap-2">
@@ -77,7 +77,7 @@ export const AppUpdateToast: React.FC = () => {
                   className="h-8 px-3.5 rounded-full bg-[#08482D] dark:bg-[#2E8B57] hover:bg-[#063822] dark:hover:bg-[#369D63] text-white text-xs font-display font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-70"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                  <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+                  <span>{refreshing ? 'Updating...' : 'Update now'}</span>
                 </button>
                 <button
                   type="button"

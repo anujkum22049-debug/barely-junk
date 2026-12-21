@@ -1,7 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
-import { notifyAppUpdateAvailable } from './utils/pwaUpdate';
+import {
+  applyPendingAppUpdate,
+  checkServerVersionAndUpdate,
+  notifyAppUpdateAvailable,
+  stripVersionCacheBustParam,
+} from './utils/pwaUpdate';
 
 const DEV_WORKBOX_CACHE_PREFIXES = [
   'workbox-precache-',
@@ -72,26 +77,83 @@ async function cleanupDevServiceWorker(): Promise<void> {
 }
 
 if (typeof window !== 'undefined') {
+  stripVersionCacheBustParam();
+
   window.addEventListener('vite:preloadError', () => {
     const reloadKey = 'barely_junk_preload_reloaded';
     try {
       if (!window.sessionStorage.getItem(reloadKey)) {
         window.sessionStorage.setItem(reloadKey, '1');
-        window.location.reload();
+        void applyPendingAppUpdate();
       }
     } catch {
-      window.location.reload();
+      void applyPendingAppUpdate();
     }
   });
 
   if (import.meta.env.PROD) {
+    // Authoritative server version check runs immediately (even if iOS caches sw.js)
+    void checkServerVersionAndUpdate(true);
+
+    let lastUpdateCheckMs = 0;
+    let swRegistration: ServiceWorkerRegistration | undefined;
+
+    const runUpdateChecks = (force = false) => {
+      if (!navigator.onLine) return;
+      const now = Date.now();
+      if (!force && now - lastUpdateCheckMs < 20_000) return;
+      lastUpdateCheckMs = now;
+      void checkServerVersionAndUpdate(force);
+      if (swRegistration) {
+        void swRegistration.update().catch(() => {});
+      }
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        runUpdateChecks();
+      }
+    });
+    // Handles iOS Safari Home Screen BFCache resumes where visibilitychange may not fire
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) {
+        runUpdateChecks(true);
+      }
+    });
+    window.addEventListener('focus', () => runUpdateChecks());
+    window.addEventListener('online', () => runUpdateChecks(true));
+    window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        runUpdateChecks();
+      }
+    }, 5 * 60 * 1000);
+
     if ('serviceWorker' in navigator) {
       const hadController = Boolean(navigator.serviceWorker.controller);
       let updateSW: ((reloadPage?: boolean) => Promise<void>) | undefined;
+      let handledControllerChange = false;
+
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!hadController) return;
-        notifyAppUpdateAvailable(updateSW ? () => updateSW?.(true) : undefined);
+        if (!hadController || handledControllerChange) return;
+        handledControllerChange = true;
+        // Verify live build ID and auto-reload on safe pages so users always run the latest bundle
+        void checkServerVersionAndUpdate(true).then((didCheckDetectMismatch) => {
+          if (!didCheckDetectMismatch) {
+            notifyAppUpdateAvailable(updateSW ? () => updateSW?.(true) : undefined);
+          }
+        });
       });
+
+      // Register with updateViaCache: 'none' so browsers never serve sw.js update checks from HTTP cache
+      void navigator.serviceWorker
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .then((registration) => {
+          swRegistration = registration;
+          void registration.update().catch(() => {});
+        })
+        .catch(() => {
+          // Non-fatal: fall through to vite-plugin-pwa registration.
+        });
 
       void import('virtual:pwa-register')
         .then(({ registerSW }) => {
@@ -99,28 +161,12 @@ if (typeof window !== 'undefined') {
             immediate: true,
             onNeedRefresh() {
               notifyAppUpdateAvailable(updateSW ? () => updateSW?.(true) : undefined);
+              void checkServerVersionAndUpdate(true);
             },
             onRegisteredSW(_swUrl, registration) {
               if (!registration) return;
-              let lastUpdateCheckMs = 0;
-              const checkForUpdate = (force = false) => {
-                if (!navigator.onLine) return;
-                const now = Date.now();
-                if (!force && now - lastUpdateCheckMs < 30_000) return;
-                lastUpdateCheckMs = now;
-                void registration.update().catch(() => {});
-              };
-
-              checkForUpdate(true);
-
-              document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible') {
-                  checkForUpdate();
-                }
-              });
-              window.addEventListener('focus', () => checkForUpdate());
-              window.addEventListener('online', () => checkForUpdate(true));
-              window.setInterval(() => checkForUpdate(), 15 * 60 * 1000);
+              swRegistration = registration;
+              void registration.update().catch(() => {});
             },
           });
         })
@@ -134,4 +180,3 @@ if (typeof window !== 'undefined') {
 }
 
 createRoot(document.getElementById('root')!).render(<App />);
-
