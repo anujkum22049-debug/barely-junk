@@ -433,4 +433,170 @@ describe('Cashfree Production Webhook Verification, Replay Deduplication & Refun
     assert.equal(capped.refundedAmount, 50000);
     assert.equal(capped.paymentStatus, 'Refunded');
   });
+
+  it('keeps refundStatus as Initiated during PENDING/ONHOLD, settles to Processed on SUCCESS without double-counting, and rejects stale downgrades', async () => {
+    const pendingPartial = deriveRefundState(100000, 30000, true);
+    assert.equal(pendingPartial.paymentStatus, 'Partially Refunded');
+    assert.equal(pendingPartial.refundStatus, 'Initiated');
+
+    const pendingFull = deriveRefundState(100000, 100000, true);
+    assert.equal(pendingFull.paymentStatus, 'Refunded');
+    assert.equal(pendingFull.refundStatus, 'Initiated');
+
+    const failedZero = deriveRefundState(100000, 0, false, true);
+    assert.equal(failedZero.paymentStatus, 'Paid');
+    assert.equal(failedZero.refundStatus, 'Failed');
+
+    const harness = createInMemoryWebhookHarness(
+      makePayment({
+        amountPaise: 50000,
+        gatewayStatus: 'SUCCESS',
+        paymentStatus: 'Paid',
+        lastEventCreatedAt: 1000,
+      })
+    );
+
+    const pendingRes = await processCashfreeWebhook(harness.store, {
+      eventIdHeader: 'cf_evt_rfnd_pending',
+      payload: {
+        type: 'REFUND_STATUS_WEBHOOK',
+        event_time: '2026-12-01T10:40:00.000Z',
+        data: {
+          refund: {
+            refund_id: 'cfref_lifecycle_1',
+            cf_refund_id: 99001,
+            order_id: 'cf_order_bj_1',
+            cf_payment_id: '5011223344',
+            refund_amount: 500,
+            refund_status: 'PENDING',
+          },
+        },
+      },
+    });
+    assert.deepEqual(pendingRes, { duplicate: false });
+    assert.equal(harness.getState().payment.paymentStatus, 'Refunded');
+    assert.equal(harness.getState().payment.refundStatus, 'Initiated');
+    assert.equal(harness.getState().payment.refundedAmountPaise, 50000);
+    // gatewayStatus must remain SUCCESS until settlement
+    assert.equal(harness.getState().payment.gatewayStatus, 'SUCCESS');
+
+    const successRes = await processCashfreeWebhook(harness.store, {
+      eventIdHeader: 'cf_evt_rfnd_success',
+      payload: {
+        type: 'REFUND_STATUS_WEBHOOK',
+        event_time: '2026-12-01T10:40:00.000Z',
+        data: {
+          refund: {
+            refund_id: 'cfref_lifecycle_1',
+            cf_refund_id: 99001,
+            order_id: 'cf_order_bj_1',
+            cf_payment_id: '5011223344',
+            refund_amount: 500,
+            refund_status: 'SUCCESS',
+            refund_arn: 'ARN1234567890',
+          },
+        },
+      },
+    });
+    assert.deepEqual(successRes, { duplicate: false });
+    assert.equal(harness.getState().payment.refundStatus, 'Processed');
+    assert.equal(harness.getState().payment.refundedAmountPaise, 50000);
+    assert.equal(harness.getState().payment.gatewayStatus, 'refunded');
+    assert.equal(harness.getState().payment.refundRecords?.[0]?.arn, 'ARN1234567890');
+
+    // Late stale PENDING replay after SUCCESS must be ignored
+    const stalePending = await processCashfreeWebhook(harness.store, {
+      eventIdHeader: 'cf_evt_rfnd_stale_pending',
+      payload: {
+        type: 'REFUND_STATUS_WEBHOOK',
+        event_time: '2026-12-01T10:41:00.000Z',
+        data: {
+          refund: {
+            refund_id: 'cfref_lifecycle_1',
+            order_id: 'cf_order_bj_1',
+            cf_payment_id: '5011223344',
+            refund_amount: 500,
+            refund_status: 'PENDING',
+          },
+        },
+      },
+    });
+    assert.deepEqual(stalePending, { duplicate: false, ignored: true });
+    assert.equal(harness.getState().payment.refundStatus, 'Processed');
+    assert.equal(harness.getState().payment.gatewayStatus, 'refunded');
+  });
+
+  it('rolls back refunded balance, paymentStatus, and gatewayStatus when an in-flight refund FAILS or is CANCELLED', async () => {
+    const harness = createInMemoryWebhookHarness(
+      makePayment({
+        amountPaise: 60000,
+        gatewayStatus: 'SUCCESS',
+        paymentStatus: 'Refunded',
+        refundStatus: 'Initiated',
+        refundType: 'Full',
+        refundedAmountPaise: 60000,
+        pendingRefundId: 'cfref_fail_1',
+        pendingRefundAmountPaise: 60000,
+        lastRefundId: 'cfref_fail_1',
+        refundRecords: [
+          {
+            refundId: 'cfref_fail_1',
+            amountPaise: 60000,
+            status: 'PENDING',
+            source: 'admin',
+            createdAt: '2026-12-01T10:00:00.000Z',
+            updatedAt: '2026-12-01T10:00:00.000Z',
+          },
+        ],
+        lastEventCreatedAt: 1000,
+      })
+    );
+
+    const failedRes = await processCashfreeWebhook(harness.store, {
+      eventIdHeader: 'cf_evt_rfnd_failed',
+      payload: {
+        type: 'REFUND_STATUS_WEBHOOK',
+        event_time: '2026-12-01T10:50:00.000Z',
+        data: {
+          refund: {
+            refund_id: 'cfref_fail_1',
+            order_id: 'cf_order_bj_1',
+            cf_payment_id: '5011223344',
+            refund_amount: 600,
+            refund_status: 'FAILED',
+          },
+        },
+      },
+    });
+    assert.deepEqual(failedRes, { duplicate: false });
+    assert.equal(harness.getState().payment.refundedAmountPaise, 0);
+    assert.equal(harness.getState().payment.paymentStatus, 'Paid');
+    assert.equal(harness.getState().payment.refundStatus, 'Failed');
+    assert.equal(harness.getState().payment.refundType, 'None');
+    assert.equal(harness.getState().payment.gatewayStatus, 'SUCCESS');
+    assert.equal(harness.getState().payment.pendingRefundId, null);
+    assert.equal(harness.getState().orderPaymentStatus, 'Paid');
+
+    // A subsequent partial refund on the same order still works cleanly from ₹600 balance
+    const retryPartial = await processCashfreeWebhook(harness.store, {
+      eventIdHeader: 'cf_evt_rfnd_retry_ok',
+      payload: {
+        type: 'REFUND_STATUS_WEBHOOK',
+        event_time: '2026-12-01T11:00:00.000Z',
+        data: {
+          refund: {
+            refund_id: 'cfref_retry_2',
+            order_id: 'cf_order_bj_1',
+            cf_payment_id: '5011223344',
+            refund_amount: 200,
+            refund_status: 'SUCCESS',
+          },
+        },
+      },
+    });
+    assert.deepEqual(retryPartial, { duplicate: false });
+    assert.equal(harness.getState().payment.refundedAmountPaise, 20000);
+    assert.equal(harness.getState().payment.paymentStatus, 'Partially Refunded');
+    assert.equal(harness.getState().payment.refundStatus, 'Partially Processed');
+  });
 });

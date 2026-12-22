@@ -21,6 +21,7 @@ export interface GatewayRefundStatusSnapshot {
   cfRefundId?: string | number;
   refundStatus?: string;
   refundAmount?: number;
+  refundArn?: string;
 }
 
 export interface IdempotentRefundStore {
@@ -38,16 +39,24 @@ export interface IdempotentRefundStore {
     amountPaise: number;
     reason?: string;
     refundId?: string;
-  }) => Promise<{ refundId: string; refundStatus?: string }>;
+  }) => Promise<{
+    refundId: string;
+    cfRefundId?: string | number;
+    refundStatus?: string;
+    refundArn?: string;
+  }>;
 }
 
 export type IdempotentRefundOutcome =
   | {
       ok: true;
       refundId: string;
+      cfRefundId?: string | null;
       amountPaise: number;
       reconciled: boolean;
       gatewayRefundPending: boolean;
+      gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD';
+      arn?: string | null;
     }
   | {
       ok: false;
@@ -107,7 +116,15 @@ async function inspectExistingPendingRefund(
   cashfreeOrderId: string,
   existing: PendingRefundRecord
 ): Promise<
-  | { action: 'recovered'; refundId: string; amountPaise: number; gatewayRefundPending: boolean }
+  | {
+      action: 'recovered';
+      refundId: string;
+      cfRefundId: string | null;
+      amountPaise: number;
+      gatewayRefundPending: boolean;
+      gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD';
+      arn: string | null;
+    }
   | { action: 'cleared' }
   | { action: 'fail'; status: number; code: string; message: string }
 > {
@@ -143,11 +160,16 @@ async function inspectExistingPendingRefund(
         snapshot.refundAmount > 0
           ? rupeesToPaise(snapshot.refundAmount)
           : existingAmount;
+      const gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' =
+        rawStatus === 'PENDING' || rawStatus === 'ONHOLD' ? rawStatus : 'SUCCESS';
       return {
         action: 'recovered',
         refundId: snapshot.refundId?.trim() || existingId,
+        cfRefundId: snapshot.cfRefundId !== undefined ? String(snapshot.cfRefundId) : null,
         amountPaise: recoveredAmount,
-        gatewayRefundPending: rawStatus === 'PENDING' || rawStatus === 'ONHOLD',
+        gatewayRefundPending: gatewayRefundStatus !== 'SUCCESS',
+        gatewayRefundStatus,
+        arn: snapshot.refundArn?.trim() || null,
       };
     }
 
@@ -207,9 +229,12 @@ export async function executeIdempotentCashfreeRefund(
       return {
         ok: true,
         refundId: inspected.refundId,
+        cfRefundId: inspected.cfRefundId,
         amountPaise: inspected.amountPaise,
         reconciled: true,
         gatewayRefundPending: inspected.gatewayRefundPending,
+        gatewayRefundStatus: inspected.gatewayRefundStatus,
+        arn: inspected.arn,
       };
     }
     if (inspected.action === 'fail') {
@@ -240,9 +265,12 @@ export async function executeIdempotentCashfreeRefund(
       return {
         ok: true,
         refundId: inspected.refundId,
+        cfRefundId: inspected.cfRefundId,
         amountPaise: inspected.amountPaise,
         reconciled: true,
         gatewayRefundPending: inspected.gatewayRefundPending,
+        gatewayRefundStatus: inspected.gatewayRefundStatus,
+        arn: inspected.arn,
       };
     }
     if (inspected.action === 'fail') {
@@ -279,12 +307,17 @@ export async function executeIdempotentCashfreeRefund(
       refundId,
     });
     const rawStatus = normalizeRefundStatus(cfRefund.refundStatus);
+    const gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' =
+      rawStatus === 'PENDING' || rawStatus === 'ONHOLD' ? rawStatus : 'SUCCESS';
     return {
       ok: true,
       refundId: cfRefund.refundId?.trim() || refundId,
+      cfRefundId: cfRefund.cfRefundId !== undefined ? String(cfRefund.cfRefundId) : null,
       amountPaise: params.amountPaise,
       reconciled: false,
-      gatewayRefundPending: rawStatus === 'PENDING' || rawStatus === 'ONHOLD',
+      gatewayRefundPending: gatewayRefundStatus !== 'SUCCESS',
+      gatewayRefundStatus,
+      arn: cfRefund.refundArn?.trim() || null,
     };
   } catch (err) {
     if (isDeterministicClientRejection(err) && !isNotFoundGatewayError(err)) {
@@ -311,12 +344,17 @@ export async function executeIdempotentCashfreeRefund(
             snapshot.refundAmount > 0
               ? rupeesToPaise(snapshot.refundAmount)
               : params.amountPaise;
+          const gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' =
+            rawStatus === 'PENDING' || rawStatus === 'ONHOLD' ? rawStatus : 'SUCCESS';
           return {
             ok: true,
             refundId: snapshot.refundId?.trim() || refundId,
+            cfRefundId: snapshot.cfRefundId !== undefined ? String(snapshot.cfRefundId) : null,
             amountPaise: recoveredAmount,
             reconciled: true,
-            gatewayRefundPending: rawStatus === 'PENDING' || rawStatus === 'ONHOLD',
+            gatewayRefundPending: gatewayRefundStatus !== 'SUCCESS',
+            gatewayRefundStatus,
+            arn: snapshot.refundArn?.trim() || null,
           };
         }
         if (snapshot && isGatewayRefundTerminalFailure(rawStatus)) {

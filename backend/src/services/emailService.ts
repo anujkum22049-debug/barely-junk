@@ -303,12 +303,23 @@ export function buildRefundUpdateEmail(params: {
     order.customerName || order.address.fullName || 'Valued Customer'
   );
   const safeOrderId = sanitizeHeaderText(order.id);
-  const statusLabel = refundStatus === 'Processed' ? 'Processed' : 'Initiated';
+  const statusLabel =
+    refundStatus === 'Processed'
+      ? 'Processed'
+      : refundStatus === 'Partially Processed'
+        ? 'Partially Processed'
+        : refundStatus === 'Failed'
+          ? 'Failed'
+          : 'Initiated';
 
   const bodyHtml = `
     <p style="margin:0 0 12px; color:#374151; font-size:14px;">Hi ${escapeEmailHtml(customerName)},</p>
     <p style="margin:0 0 14px; color:#374151; font-size:14px; line-height:1.5;">
-      A refund for your order <strong>#${escapeEmailHtml(safeOrderId)}</strong> has been <strong>${escapeEmailHtml(statusLabel.toLowerCase())}</strong>.
+      ${
+        statusLabel === 'Failed'
+          ? `A refund attempt for your order <strong>#${escapeEmailHtml(safeOrderId)}</strong> could not be completed by the payment bank.`
+          : `A refund for your order <strong>#${escapeEmailHtml(safeOrderId)}</strong> has been <strong>${escapeEmailHtml(statusLabel.toLowerCase())}</strong>.`
+      }
     </p>
     <div style="background:#F6F3EA; border:1px solid #EAE5D9; border-radius:12px; padding:14px; font-size:13px; color:#1D3F1E;">
       <div><strong>Refund Amount:</strong> ₹${amountRupees.toFixed(2).replace(/\.00$/, '')}</div>
@@ -317,7 +328,11 @@ export function buildRefundUpdateEmail(params: {
       ${reason ? `<div><strong>Note:</strong> ${escapeEmailHtml(reason)}</div>` : ''}
     </div>
     <p style="margin:14px 0 0; color:#4B5563; font-size:12px; line-height:1.5;">
-      Depending on your bank or UPI provider, refunds usually settle within 5–7 business days.
+      ${
+        statusLabel === 'Failed'
+          ? `Your refundable balance remains intact. Our team can re-initiate the refund shortly, or reply to ${escapeEmailHtml(supportEmail)} for help.`
+          : 'Depending on your bank or UPI provider, refunds usually settle within 5–7 business days.'
+      }
     </p>
   `;
 

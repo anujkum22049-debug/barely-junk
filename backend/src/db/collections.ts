@@ -1,4 +1,5 @@
 import type { Collection, Db } from 'mongodb';
+import type { RefundLedgerEntry } from '../../../shared/types.ts';
 
 export const COLLECTION_NAMES = {
   users: 'users',
@@ -184,6 +185,7 @@ export interface PaymentDoc {
   pendingRefundAmountPaise?: number | null;
   pendingRefundReason?: string | null;
   pendingRefundCreatedAt?: string | null;
+  refundRecords?: RefundLedgerEntry[];
   lastWebhookEventId: string | null;
   lastEventCreatedAt: number | null;
   verifiedAt: string | null;

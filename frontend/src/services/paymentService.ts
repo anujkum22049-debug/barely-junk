@@ -173,44 +173,7 @@ export function canTransitionPaymentStatus(
   return PAYMENT_TRANSITIONS[currentStatus].includes(nextStatus);
 }
 
-export function deriveRefundState(
-  totalAmountPaise: number,
-  totalRefundedPaise: number,
-  refundInitiated = false
-): {
-  paymentStatus: Extract<PaymentStatus, 'Paid' | 'Partially Refunded' | 'Refunded'>;
-  refundStatus: RefundStatus;
-  refundType: RefundType;
-  refundedAmount: number;
-} {
-  const safeTotal = Math.max(0, Math.round(totalAmountPaise));
-  const safeRefunded = Math.max(0, Math.round(totalRefundedPaise));
-
-  if (safeRefunded <= 0) {
-    return {
-      paymentStatus: 'Paid',
-      refundStatus: refundInitiated ? 'Initiated' : 'None',
-      refundType: 'None',
-      refundedAmount: 0,
-    };
-  }
-
-  if (safeTotal > 0 && safeRefunded < safeTotal) {
-    return {
-      paymentStatus: 'Partially Refunded',
-      refundStatus: 'Partially Processed',
-      refundType: 'Partial',
-      refundedAmount: safeRefunded,
-    };
-  }
-
-  return {
-    paymentStatus: 'Refunded',
-    refundStatus: 'Processed',
-    refundType: 'Full',
-    refundedAmount: safeTotal > 0 ? safeTotal : safeRefunded,
-  };
-}
+export { deriveRefundState } from '../../../shared/paymentMath.ts';
 
 // ---------------------------------------------------------------------------
 // Cashfree JS SDK v3 (Production Only)

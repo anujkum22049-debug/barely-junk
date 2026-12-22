@@ -207,17 +207,41 @@ export function normalizeStoredOrder(
   let refundType = rawPayment?.refundType ?? 'None';
   const refundedAmount = Math.max(0, Math.round(rawPayment?.refundedAmount ?? 0));
 
+  const hasInFlightLedgerRefund = Boolean(
+    rawPayment?.refundRecords?.some((r) => r.status === 'PENDING' || r.status === 'ONHOLD')
+  );
+  const refundInitiated =
+    rawPayment?.refundStatus === 'Initiated' || hasInFlightLedgerRefund;
+  const refundFailed =
+    rawPayment?.refundStatus === 'Failed' ||
+    Boolean(
+      rawPayment?.refundRecords?.length &&
+        rawPayment.refundRecords.some(
+          (r) => r.status === 'FAILED' || r.status === 'CANCELLED'
+        ) &&
+        refundedAmount === 0
+    );
+
   if (refundedAmount > 0 && amountPaise > 0) {
-    const derived = deriveRefundState(amountPaise, refundedAmount);
+    const derived = deriveRefundState(
+      amountPaise,
+      refundedAmount,
+      refundInitiated,
+      refundFailed
+    );
     paymentStatus = derived.paymentStatus;
     refundStatus = derived.refundStatus;
     refundType = derived.refundType;
   } else if (paymentStatus === 'Partially Refunded') {
     refundType = 'Partial';
-    if (refundStatus === 'None') refundStatus = 'Partially Processed';
+    if (refundStatus === 'None') {
+      refundStatus = refundInitiated ? 'Initiated' : 'Partially Processed';
+    }
   } else if (paymentStatus === 'Refunded') {
     refundType = 'Full';
-    if (refundStatus === 'None') refundStatus = 'Processed';
+    if (refundStatus === 'None') {
+      refundStatus = refundInitiated ? 'Initiated' : 'Processed';
+    }
   }
 
   const fallbackIso = new Date().toISOString();
@@ -244,8 +268,6 @@ export function normalizeStoredOrder(
         orderId: raw.id,
         cashfreeOrderId: null,
         cashfreePaymentId: null,
-        razorpayOrderId: null,
-        razorpayPaymentId: null,
         paymentMethod: method,
         paymentChannel: channel,
         paymentStatus,

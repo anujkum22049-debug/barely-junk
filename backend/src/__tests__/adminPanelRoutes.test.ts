@@ -891,6 +891,105 @@ describe('Final Admin Panel — Order Cancellation, Inventory Adjustment & Refun
     assert.equal(summaries[0]?.history[0]?.refundId, 'rfnd_partial_1');
     assert.equal(summaries[0]?.history[1]?.refundId, 'rfnd_final_1');
   });
+
+  it('preserves durable refund ledger history even after admin audit logs are cleaned', () => {
+    const orderRow = {
+      id: 'ord_r2',
+      userId: 'u1',
+      idempotencyKey: 'idem_r2',
+      status: 'Processing',
+      placedAt: '19 Nov 2026',
+      createdAt: '2026-11-19T10:00:00.000Z',
+      updatedAt: '2026-11-19T10:30:00.000Z',
+      completedAt: null,
+      cancelledAt: null,
+      cancellationReason: null,
+      shippingAddressJson: JSON.stringify({
+        id: 'a1',
+        fullName: 'Aarav',
+        phone: '9876543210',
+        pincode: '380009',
+        houseBuilding: '12',
+        streetArea: 'CG Road',
+        city: 'Ahmedabad',
+        state: 'Gujarat',
+        label: 'Home',
+      }),
+      paymentMethod: 'Online Payment',
+      paymentStatus: 'Partially Refunded',
+      inventoryStatus: 'reserved',
+      stockShortageJson: null,
+      reservationExpiresAt: null,
+      subtotalPaise: 50000,
+      taxPaise: 0,
+      gstRateBps: 0,
+      hsnCode: '',
+      gstMode: 'disabled',
+      deliveryFeePaise: 0,
+      handlingFeePaise: 0,
+      totalPaise: 50000,
+      currency: 'INR',
+      trackingCourier: null,
+      trackingNumber: null,
+      trackingUrl: null,
+      dispatchedAt: null,
+    };
+
+    const paymentRow = {
+      id: 'pay_r2',
+      orderId: 'ord_r2',
+      paymentGateway: 'cashfree',
+      cashfreeOrderId: 'cf_order_r2',
+      cfOrderId: '100999',
+      cashfreePaymentId: '50112299',
+      paymentMethod: 'Online Payment',
+      paymentChannel: 'upi',
+      gatewayStatus: 'SUCCESS',
+      paymentStatus: 'Partially Refunded',
+      refundStatus: 'Initiated',
+      refundType: 'Partial',
+      refundedAmountPaise: 15000,
+      lastRefundId: 'cfref_ledger_1',
+      refundRecords: [
+        {
+          refundId: 'cfref_ledger_1',
+          amountPaise: 15000,
+          status: 'PENDING' as const,
+          source: 'admin' as const,
+          reason: 'Damaged tin',
+          arn: null,
+          actorEmail: 'admin@barelyjunk.in',
+          createdAt: '2026-11-19T10:15:00.000Z',
+          updatedAt: '2026-11-19T10:15:00.000Z',
+          settledAt: null,
+        },
+      ],
+      lastWebhookEventId: null,
+      lastEventCreatedAt: null,
+      verifiedAt: '2026-11-19T10:01:00.000Z',
+      amountPaise: 50000,
+      currency: 'INR',
+      createdAt: '2026-11-19T10:00:00.000Z',
+      updatedAt: '2026-11-19T10:15:00.000Z',
+    };
+
+    const summaries = buildRefundOrderSummaries({
+      orders: [orderRow],
+      itemsByOrder: new Map(),
+      paymentByOrder: new Map([['ord_r2', paymentRow]]),
+      userById: new Map([
+        ['u1', { name: 'Aarav', email: 'aarav@example.com', phone: '9876543210' }],
+      ]),
+      auditRows: [],
+    });
+
+    assert.equal(summaries.length, 1);
+    assert.equal(summaries[0]?.history.length, 1);
+    assert.equal(summaries[0]?.history[0]?.refundId, 'cfref_ledger_1');
+    assert.equal(summaries[0]?.history[0]?.status, 'PENDING');
+    assert.equal(summaries[0]?.history[0]?.amountRupees, 150);
+    assert.equal(summaries[0]?.order.payment?.refundStatus, 'Initiated');
+  });
 });
 
 describe('Final Admin Panel — Store Settings & Pricing Enforcement', () => {

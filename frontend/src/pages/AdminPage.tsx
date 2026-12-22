@@ -23,6 +23,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Trash2,
   Users,
   X,
   XCircle,
@@ -39,6 +40,8 @@ import { requestEmailOtp, stepUpAdminAuth } from '../services/authService';
 import {
   AdminReviewItem,
   cancelAdminOrder,
+  clearAllAdminAuditLogs,
+  deleteAdminAuditLog,
   fetchAdminAuditLogs,
   fetchAdminCategories,
   fetchAdminCustomerDetail,
@@ -51,6 +54,7 @@ import {
   fetchAdminReviews,
   fetchAdminStoreSettings,
   issueAdminOrderRefund,
+  reconcileAdminOrderRefund,
   moderateAdminReview,
   resolveAdminOrderShortage,
   updateAdminOrderStatus,
@@ -209,7 +213,7 @@ export const AdminPage: React.FC = () => {
   >({});
 
   // Refund filter, pagination & inline 2-step confirmation state
-  const [refundFilter, setRefundFilter] = useState<'All' | 'Refundable' | 'Refunded'>('All');
+  const [refundFilter, setRefundFilter] = useState<'All' | 'Refundable' | 'Refunded' | 'InFlight'>('All');
   const [refundSearch, setRefundSearch] = useState('');
   const [refundsPage, setRefundsPage] = useState(1);
   const [refundsPagination, setRefundsPagination] = useState<AdminPaginationMeta | null>(null);
@@ -252,6 +256,9 @@ export const AdminPage: React.FC = () => {
   >('All');
   const [auditActionFilter, setAuditActionFilter] = useState<string>('All');
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditClearConfirmOpen, setAuditClearConfirmOpen] = useState(false);
+  const [auditClearingAll, setAuditClearingAll] = useState(false);
+  const [deletingAuditLogId, setDeletingAuditLogId] = useState<string | null>(null);
 
   // Store settings edit-mode, save & pause confirmation state
   const [isEditingSettings, setIsEditingSettings] = useState(false);
@@ -283,6 +290,44 @@ export const AdminPage: React.FC = () => {
     }
     return false;
   }, []);
+
+  const handleClearAllAuditLogs = async () => {
+    if (auditClearingAll) return;
+    setAuditClearingAll(true);
+    try {
+      const res = await clearAllAdminAuditLogs();
+      setAuditLogs([]);
+      setAuditTargetFilter('All');
+      setAuditActionFilter('All');
+      setAuditSearch('');
+      setAuditClearConfirmOpen(false);
+      showToast(
+        res.deletedCount > 0
+          ? `Deleted ${res.deletedCount} admin audit log${res.deletedCount === 1 ? '' : 's'}.`
+          : 'Admin audit logs are already clean.'
+      );
+    } catch (err) {
+      if (openStepUpModalIfRequired(err)) return;
+      showToast(err instanceof Error ? err.message : 'Unable to clear admin audit logs.');
+    } finally {
+      setAuditClearingAll(false);
+    }
+  };
+
+  const handleDeleteAuditLog = async (logId: string) => {
+    if (deletingAuditLogId || auditClearingAll) return;
+    setDeletingAuditLogId(logId);
+    try {
+      await deleteAdminAuditLog(logId);
+      setAuditLogs((prev) => prev.filter((item) => item.id !== logId));
+      showToast('Audit log entry deleted.');
+    } catch (err) {
+      if (openStepUpModalIfRequired(err)) return;
+      showToast(err instanceof Error ? err.message : 'Unable to delete audit log entry.');
+    } finally {
+      setDeletingAuditLogId(null);
+    }
+  };
 
   const handleRequestStepUpOtp = async () => {
     if (!user.email || reauthSendingOtp || reauthBusy) return;
@@ -753,7 +798,25 @@ export const AdminPage: React.FC = () => {
       const remainingPaise = Math.max(0, totalPaise - refundedPaise);
 
       if (refundFilter === 'Refundable' && remainingPaise <= 0) return false;
-      if (refundFilter === 'Refunded' && refundedPaise <= 0) return false;
+      if (
+        refundFilter === 'Refunded' &&
+        refundedPaise <= 0 &&
+        !(order.payment?.refundRecords && order.payment.refundRecords.length > 0)
+      ) {
+        return false;
+      }
+      if (refundFilter === 'InFlight') {
+        const hasPending = Boolean(order.payment?.pendingRefundId);
+        const isInitiatedOrFailed =
+          order.payment?.refundStatus === 'Initiated' ||
+          order.payment?.refundStatus === 'Failed';
+        const hasInFlightLedger = Boolean(
+          order.payment?.refundRecords?.some(
+            (r) => r.status === 'PENDING' || r.status === 'ONHOLD'
+          )
+        );
+        if (!hasPending && !isInitiatedOrFailed && !hasInFlightLedger) return false;
+      }
 
       if (!query) return true;
       return (
@@ -763,7 +826,15 @@ export const AdminPage: React.FC = () => {
         (order.payment?.cashfreePaymentId ?? '').toLowerCase().includes(query) ||
         (order.payment?.cashfreeOrderId ?? '').toLowerCase().includes(query) ||
         (order.payment?.razorpayPaymentId ?? '').toLowerCase().includes(query) ||
-        (order.payment?.lastRefundId ?? '').toLowerCase().includes(query)
+        (order.payment?.lastRefundId ?? '').toLowerCase().includes(query) ||
+        (order.payment?.pendingRefundId ?? '').toLowerCase().includes(query) ||
+        Boolean(
+          order.payment?.refundRecords?.some(
+            (r) =>
+              r.refundId.toLowerCase().includes(query) ||
+              (r.arn ?? '').toLowerCase().includes(query)
+          )
+        )
       );
     });
   }, [orders, refundFilter, refundSearch, refundSummaries, refundsPagination]);
@@ -1056,22 +1127,18 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const handleReconcilePendingRefund = async (order: Order) => {
-    const pendingId = order.payment?.pendingRefundId;
-    if (!pendingId || reconcilingRefundOrderId) return;
-    const totalPaise = order.payment?.amount ?? rupeesToPaise(order.total);
-    const refundedPaise = order.payment?.refundedAmount ?? 0;
-    const remainingPaise = Math.max(0, totalPaise - refundedPaise);
-    const pendingPaise = order.payment?.pendingRefundAmountPaise ?? remainingPaise;
-    const amountRupees = paiseToRupees(Math.max(100, pendingPaise));
+  const handleReconcilePendingRefund = async (order: Order, specificRefundId?: string) => {
+    const targetRefundId =
+      specificRefundId ||
+      order.payment?.pendingRefundId ||
+      order.payment?.refundRecords?.find(
+        (r) => r.status === 'PENDING' || r.status === 'ONHOLD'
+      )?.refundId;
+    if (!targetRefundId || reconcilingRefundOrderId) return;
 
     setReconcilingRefundOrderId(order.id);
     try {
-      const res = await issueAdminOrderRefund(
-        order.id,
-        amountRupees,
-        order.payment?.pendingRefundReason || 'Reconcile pending Cashfree refund'
-      );
+      const res = await reconcileAdminOrderRefund(order.id, targetRefundId);
       const updated = hydrateBackendOrderImages(res.order);
       setOrders((prev) => prev.map((o) => (o.id === order.id ? updated : o)));
       void refreshOrders();
@@ -1079,9 +1146,7 @@ export const AdminPage: React.FC = () => {
       refreshRefundSummaries();
       refreshAuditTrail();
       showToast(
-        res.reconciled
-          ? `Reconciled Cashfree refund ${res.refundId ?? pendingId} for #${order.id}`
-          : `Refund updated (${updated.payment?.paymentStatus ?? 'Synced'}) for #${order.id}`
+        `Synced refund ${res.refundId} (${res.gatewayStatus}) for #${order.id}`
       );
     } catch (err) {
       if (!openStepUpModalIfRequired(err)) {
@@ -2453,6 +2518,7 @@ export const AdminPage: React.FC = () => {
                           { id: 'All', label: 'All Paid Orders' },
                           { id: 'Refundable', label: 'Refundable Balance' },
                           { id: 'Refunded', label: 'Has Refunds' },
+                          { id: 'InFlight', label: 'In-Flight / Failed' },
                         ] as const
                       ).map((tab) => {
                         const active = refundFilter === tab.id;
@@ -2520,6 +2586,20 @@ export const AdminPage: React.FC = () => {
                                 >
                                   {meta.label}
                                 </span>
+                                {order.payment?.refundStatus &&
+                                  order.payment.refundStatus !== 'None' && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                                        order.payment.refundStatus === 'Initiated'
+                                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                          : order.payment.refundStatus === 'Failed'
+                                            ? 'bg-red-100 text-red-800 border border-red-200'
+                                            : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                      }`}
+                                    >
+                                      {order.payment.refundStatus}
+                                    </span>
+                                  )}
                                 <span className="text-xs text-neutral-500">
                                   ({order.status})
                                 </span>
@@ -2678,25 +2758,67 @@ export const AdminPage: React.FC = () => {
                           {history.length > 0 && (
                             <div className="pt-2 border-t border-[#EAE6DC]/60 space-y-1.5">
                               <p className="text-[11px] font-bold text-[#1D3F1E]">
-                                Recorded Refund History
+                                Recorded Refund Ledger
                               </p>
-                              {history.map((entry) => (
-                                <div
-                                  key={entry.id}
-                                  className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-[#FBF9F4] border border-[#EAE6DC] rounded-lg px-2.5 py-1.5"
-                                >
-                                  <span className="text-neutral-700 tabular-nums">
-                                    <strong>{entry.refundId || entry.action}</strong>
-                                    {entry.amountRupees !== undefined
-                                      ? ` · ₹${entry.amountRupees}`
-                                      : ''}
-                                    {entry.reason ? ` · "${entry.reason}"` : ''}
-                                  </span>
-                                  <span className="text-neutral-500 tabular-nums">
-                                    {entry.adminEmail} · {formatDateTimeDisplay(entry.createdAt)}
-                                  </span>
-                                </div>
-                              ))}
+                              {history.map((entry) => {
+                                const isInFlight =
+                                  entry.status === 'PENDING' || entry.status === 'ONHOLD';
+                                const isFailed =
+                                  entry.status === 'FAILED' || entry.status === 'CANCELLED';
+                                const statusBadgeClass = isInFlight
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : isFailed
+                                    ? 'bg-red-100 text-red-800'
+                                    : entry.status === 'SUCCESS'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-neutral-200 text-neutral-700';
+
+                                return (
+                                  <div
+                                    key={entry.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-[#FBF9F4] border border-[#EAE6DC] rounded-lg px-2.5 py-1.5"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-1.5 text-neutral-700 tabular-nums">
+                                      <strong>{entry.refundId || entry.action}</strong>
+                                      {entry.status && (
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${statusBadgeClass}`}
+                                        >
+                                          {entry.status}
+                                        </span>
+                                      )}
+                                      {entry.amountRupees !== undefined
+                                        ? ` · ₹${entry.amountRupees}`
+                                        : ''}
+                                      {entry.arn ? ` · ARN ${entry.arn}` : ''}
+                                      {entry.reason ? ` · "${entry.reason}"` : ''}
+                                    </div>
+                                    <div className="flex items-center gap-2 text-neutral-500 tabular-nums">
+                                      <span>
+                                        {entry.adminEmail} ·{' '}
+                                        {formatDateTimeDisplay(entry.createdAt)}
+                                      </span>
+                                      {isInFlight && entry.refundId && (
+                                        <button
+                                          type="button"
+                                          disabled={reconcilingRefundOrderId === order.id}
+                                          onClick={() =>
+                                            void handleReconcilePendingRefund(
+                                              order,
+                                              entry.refundId
+                                            )
+                                          }
+                                          className="px-2 py-0.5 rounded bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                                        >
+                                          {reconcilingRefundOrderId === order.id
+                                            ? 'Syncing...'
+                                            : 'Sync Status'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </article>
@@ -3208,14 +3330,81 @@ export const AdminPage: React.FC = () => {
                       value={auditSearch}
                       onChange={(e) => setAuditSearch(e.target.value)}
                       placeholder="Search admin, target ID, or details..."
-                      className="flex-1 sm:w-60 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                      className="flex-1 sm:w-56 px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:bg-white focus:border-[#3a6b35]"
                     />
+
+                    <button
+                      type="button"
+                      disabled={auditLogs.length === 0 || auditClearingAll}
+                      onClick={() => setAuditClearConfirmOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 hover:border-red-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                    >
+                      {auditClearingAll ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>Clean All Logs</span>
+                    </button>
                   </div>
                 </div>
 
+                {auditClearConfirmOpen && (
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="clean-audit-logs-title"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+                  >
+                    <div className="w-full max-w-md rounded-2xl bg-white border border-[#EAE5D9] shadow-xl p-5 space-y-4">
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center shrink-0">
+                          <Trash2 className="w-4 h-4 text-red-600" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3
+                            id="clean-audit-logs-title"
+                            className="font-display text-sm font-bold text-[#1D3F1E]"
+                          >
+                            Clean all admin audit logs?
+                          </h3>
+                          <p className="text-xs text-neutral-600 leading-relaxed">
+                            This will permanently delete all {auditLogs.length} loaded log
+                            {auditLogs.length === 1 ? ' entry' : ' entries'} (and any older
+                            records) from your database so the Audit Logs page is completely
+                            empty. This action cannot be undone.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EAE6DC]">
+                        <button
+                          type="button"
+                          disabled={auditClearingAll}
+                          onClick={() => setAuditClearConfirmOpen(false)}
+                          className="px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[#EAE5D9] bg-[#FBF9F4] text-neutral-700 hover:bg-[#F3EFE4] disabled:opacity-50 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={auditClearingAll}
+                          onClick={() => void handleClearAllAuditLogs()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-red-600 hover:bg-red-700 text-white disabled:opacity-60 cursor-pointer"
+                        >
+                          {auditClearingAll && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Delete All Logs</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {filteredAuditLogs.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center text-sm text-neutral-600">
-                    No matching audit log entries recorded.
+                    {auditLogs.length === 0
+                      ? 'Audit logs are clean. No entries recorded.'
+                      : 'No matching audit log entries recorded.'}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -3233,9 +3422,25 @@ export const AdminPage: React.FC = () => {
                               {log.targetType} #{log.targetId}
                             </span>
                           </div>
-                          <span className="text-[11px] text-neutral-500 tabular-nums">
-                            {formatDateTimeDisplay(log.createdAt)}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-neutral-500 tabular-nums">
+                              {formatDateTimeDisplay(log.createdAt)}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={deletingAuditLogId === log.id || auditClearingAll}
+                              onClick={() => void handleDeleteAuditLog(log.id)}
+                              aria-label={`Delete audit log ${log.action}`}
+                              title="Delete log entry"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-transparent hover:border-red-200 hover:bg-red-50 text-neutral-400 hover:text-red-600 disabled:opacity-40 transition-colors cursor-pointer"
+                            >
+                              {deletingAuditLogId === log.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
                         </div>
 
                         <p className="text-xs text-neutral-600">

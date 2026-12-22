@@ -738,6 +738,7 @@ export interface CashfreeRefundStatusResponse {
   refund_currency?: string;
   refund_status?: string;
   refund_note?: string;
+  refund_arn?: string;
 }
 
 export async function fetchCashfreeRefundStatus(

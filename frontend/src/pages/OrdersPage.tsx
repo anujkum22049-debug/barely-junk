@@ -661,10 +661,26 @@ export const OrdersPage: React.FC = () => {
                       {refundStatus && refundStatus !== 'None' && (
                         <div className="flex items-center justify-between text-neutral-700 dark:text-[#B8C0C8]">
                           <span>Refund Status</span>
-                          <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4]">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-xs font-semibold ${
+                              refundStatus === 'Initiated'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                                : refundStatus === 'Failed'
+                                  ? 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200'
+                                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200'
+                            }`}
+                          >
                             {paymentInfo?.refundType && paymentInfo.refundType !== 'None'
                               ? `${paymentInfo.refundType} · ${refundStatus}`
                               : refundStatus}
+                          </span>
+                        </div>
+                      )}
+                      {paymentInfo?.lastRefundId && (
+                        <div className="flex items-center justify-between gap-3 text-neutral-700 dark:text-[#B8C0C8]">
+                          <span>Refund Reference</span>
+                          <span className="font-mono text-xs font-semibold text-neutral-950 dark:text-[#F4F6F4] truncate">
+                            {paymentInfo.lastRefundId}
                           </span>
                         </div>
                       )}

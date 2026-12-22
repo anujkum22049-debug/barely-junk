@@ -117,6 +117,33 @@ export type RefundStatus =
 
 export type RefundType = 'None' | 'Partial' | 'Full';
 
+export type RefundLedgerStatus =
+  | 'PENDING'
+  | 'ONHOLD'
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export type RefundLedgerSource =
+  | 'admin'
+  | 'admin_cancel'
+  | 'customer_cancel'
+  | 'webhook';
+
+export interface RefundLedgerEntry {
+  refundId: string;
+  cfRefundId?: string | null;
+  amountPaise: number;
+  status: RefundLedgerStatus;
+  source: RefundLedgerSource;
+  reason?: string | null;
+  arn?: string | null;
+  actorEmail?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  settledAt?: string | null;
+}
+
 export type GatewayLifecycleStatus =
   | 'created'
   | 'ACTIVE'
@@ -160,6 +187,8 @@ export interface PaymentInfo {
   pendingRefundAmountPaise?: number | null;
   pendingRefundReason?: string | null;
   pendingRefundCreatedAt?: string | null;
+  /** Durable per-refund ledger independent of admin audit logs */
+  refundRecords?: RefundLedgerEntry[];
   /** Last processed webhook idempotency/event ID & epoch timestamp (seconds) for monotonic safety */
   lastWebhookEventId?: string;
   lastEventCreatedAt?: number;
@@ -457,6 +486,10 @@ export interface AdminRefundLogEntry {
   action: string;
   refundId?: string;
   amountRupees?: number;
+  status?: RefundLedgerStatus;
+  source?: RefundLedgerSource;
+  arn?: string;
+  settledAt?: string;
   reason?: string;
   createdAt: string;
 }

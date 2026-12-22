@@ -6,16 +6,19 @@ import { calculateOrderGstBreakdown, checkPincodeServiceability, type GstMode } 
 import { formatOrderDate } from '../../../shared/orderStatus.ts';
 import {
   canTransitionPaymentStatus,
-  deriveRefundState,
   isVerifiedCapturedOnlinePayment,
+  normalizeRefundLedgerStatus,
   paiseToRupees,
+  reconcilePaymentRefundLedger,
   rupeesToPaise,
+  upsertRefundLedgerEntry,
 } from '../../../shared/paymentMath.ts';
 import type {
   GatewayLifecycleStatus,
   OrderStockShortageItem,
   PackSize,
   PaymentStatus,
+  RefundLedgerEntry,
 } from '../../../shared/types.ts';
 import type { MongoCollections, PaymentDoc } from '../db/collections.ts';
 import { getCols, runMongoTransaction } from '../db/mongodb.ts';
@@ -1019,6 +1022,9 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
                 pendingRefundAmountPaise: 1,
                 pendingRefundReason: 1,
                 pendingRefundCreatedAt: 1,
+                refundRecords: 1,
+                lastRefundId: 1,
+                refundStatus: 1,
               },
             }
           );
@@ -1087,6 +1093,7 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
             cfRefundId: cfStatus.cf_refund_id,
             refundStatus: cfStatus.refund_status,
             refundAmount: cfStatus.refund_amount,
+            refundArn: cfStatus.refund_arn,
           };
         },
         async issueGatewayRefund({
@@ -1100,6 +1107,7 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
             cf_refund_id?: string | number;
             refund_id?: string;
             refund_status?: string;
+            refund_arn?: string;
           }>(`/orders/${encodeURIComponent(cashfreeOrderId)}/refunds`, {
             method: 'POST',
             idempotencyKey: refundId,
@@ -1111,7 +1119,9 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
           });
           return {
             refundId: cfRefund.refund_id || String(cfRefund.cf_refund_id || refundId),
+            cfRefundId: cfRefund.cf_refund_id,
             refundStatus: cfRefund.refund_status,
+            refundArn: cfRefund.refund_arn,
           };
         },
         async applyCancellationTx({ orderId: targetOrderId, reason: cancelReason, nowIso, refund }) {
@@ -1151,12 +1161,15 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
                 },
                 {
                   $set: {
-                    ...(refund.paymentStatus === 'Refunded' ? { gatewayStatus: 'refunded' } : {}),
+                    ...(refund.paymentStatus === 'Refunded' && refund.refundStatus === 'Processed'
+                      ? { gatewayStatus: 'refunded' }
+                      : {}),
                     paymentStatus: refund.paymentStatus,
                     refundStatus: refund.refundStatus,
                     refundType: refund.refundType,
                     refundedAmountPaise: refund.nextRefundedAmountPaise,
                     lastRefundId: refund.refundId,
+                    ...(refund.refundRecords ? { refundRecords: refund.refundRecords } : {}),
                     pendingRefundId: null,
                     pendingRefundAmountPaise: null,
                     pendingRefundReason: null,
@@ -1295,6 +1308,8 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
         liveGatewayConfigured: cfConfig.liveConfigured,
         isProduction: checkIsProduction(),
         allowedStatuses: ['Order Placed', 'Processing'],
+        refundSource: 'customer_cancel',
+        actorEmail: req.auth?.user.email ?? null,
       }
     );
 
@@ -1312,8 +1327,14 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
               reason,
               refundId: outcome.refundId,
               refundAmountRupees:
-                outcome.refundId && hydrated.payment?.refundedAmount
-                  ? paiseToRupees(hydrated.payment.refundedAmount)
+                outcome.refundId && hydrated.payment
+                  ? (() => {
+                      const entry = hydrated.payment.refundRecords?.find(
+                        (r) => r.refundId === outcome.refundId
+                      );
+                      const paise = entry?.amountPaise ?? hydrated.payment.refundedAmount ?? 0;
+                      return paise > 0 ? paiseToRupees(paise) : undefined;
+                    })()
                   : undefined,
               storeName: active.settings.storeName,
               supportEmail: active.settings.supportEmail,
@@ -1682,8 +1703,6 @@ router.post(
             cashfreeOrderId: null,
             cfOrderId: null,
             cashfreePaymentId: null,
-            razorpayOrderId: null,
-            razorpayPaymentId: null,
             paymentMethod: 'Online Payment',
             paymentChannel: null,
             gatewayStatus: 'created',
@@ -2340,6 +2359,7 @@ export interface CashfreeWebhookPayload {
       refund_currency?: string;
       refund_status?: string;
       refund_arn?: string;
+      refund_note?: string;
     };
   };
 }
@@ -2537,7 +2557,10 @@ export async function processCashfreeWebhook(
   }
 
   // Monotonic timestamp guard: ignore out-of-order stale events
+  // (Refund status webhooks are validated per-refundId via ledger state precedence so
+  //  PENDING -> SUCCESS or PENDING -> FAILED arriving in the same second still settle cleanly.)
   if (
+    eventName !== 'REFUND_STATUS_WEBHOOK' &&
     targetPayment.lastEventCreatedAt !== null &&
     targetPayment.lastEventCreatedAt !== undefined &&
     incomingCreatedAt < targetPayment.lastEventCreatedAt
@@ -2688,103 +2711,179 @@ export async function processCashfreeWebhook(
   }
 
   if (eventName === 'REFUND_STATUS_WEBHOOK') {
-    const rawRefundStatus = (refundEntity?.refund_status ?? 'SUCCESS')
-      .trim()
-      .toUpperCase();
+    const ledgerStatus = normalizeRefundLedgerStatus(refundEntity?.refund_status);
     const refundId = (
       refundEntity?.refund_id ||
       (refundEntity?.cf_refund_id ? String(refundEntity.cf_refund_id) : '')
     ).trim();
+    const cfRefundId =
+      refundEntity?.cf_refund_id !== undefined && refundEntity?.cf_refund_id !== null
+        ? String(refundEntity.cf_refund_id).trim()
+        : null;
+    const refundArn = refundEntity?.refund_arn?.trim() || null;
 
-    if (rawRefundStatus === 'CANCELLED' || rawRefundStatus === 'FAILED') {
-      if (targetPayment.pendingRefundId && refundId && targetPayment.pendingRefundId === refundId) {
-        await store.updatePayment(targetPayment.id, {
-          pendingRefundId: null,
-          pendingRefundAmountPaise: null,
-          pendingRefundReason: null,
-          pendingRefundCreatedAt: null,
-          lastWebhookEventId: eventIdHeader,
-          lastEventCreatedAt: incomingCreatedAt,
-          updatedAt: nowIso,
-        });
-      }
+    if (!refundId) {
       return { duplicate: false, ignored: true };
     }
 
-    const refundAmountPaise =
+    const webhookAmountPaise =
       typeof refundEntity?.refund_amount === 'number' &&
-      Number.isFinite(refundEntity.refund_amount)
+      Number.isFinite(refundEntity.refund_amount) &&
+      refundEntity.refund_amount > 0
         ? rupeesToPaise(refundEntity.refund_amount)
         : 0;
 
-    if (refundAmountPaise <= 0) {
-      return { duplicate: false, ignored: true };
-    }
+    // Seed baseline ledger for legacy pre-ledger payments so prior balances are never lost or double-counted
+    const baselineRecords: RefundLedgerEntry[] = Array.isArray(targetPayment.refundRecords)
+      ? targetPayment.refundRecords.map((entry) => ({ ...entry }))
+      : [];
 
-    // Refund-level idempotency across admin-initiated refunds and Cashfree refund webhooks
-    if (refundId) {
-      const alreadyLastRefund = targetPayment.lastRefundId === refundId;
-      const claimedRefund =
-        !alreadyLastRefund &&
-        (await store.claimWebhookEvent({
-          eventId: `refund_applied:${refundId}`,
-          eventName: `${eventName}:refund`,
-          cashfreeOrderId: cfOrderId,
-          cashfreePaymentId: cfPaymentId,
-          eventCreatedAt: incomingCreatedAt,
-          processedAt: nowIso,
-        }));
-
-      if (!claimedRefund) {
-        await store.updatePayment(targetPayment.id, {
-          ...(targetPayment.pendingRefundId === refundId
-            ? {
-                pendingRefundId: null,
-                pendingRefundAmountPaise: null,
-                pendingRefundReason: null,
-                pendingRefundCreatedAt: null,
-              }
-            : {}),
-          lastWebhookEventId: eventIdHeader,
-          lastEventCreatedAt: incomingCreatedAt,
-          updatedAt: nowIso,
+    if (baselineRecords.length === 0 && targetPayment.refundedAmountPaise > 0) {
+      const priorId = targetPayment.lastRefundId?.trim();
+      const priorStatus =
+        targetPayment.refundStatus === 'Initiated' ? 'PENDING' : 'SUCCESS';
+      if (priorId && priorId === refundId) {
+        baselineRecords.push({
+          refundId: priorId,
+          amountPaise:
+            webhookAmountPaise > 0
+              ? Math.min(targetPayment.refundedAmountPaise, webhookAmountPaise)
+              : targetPayment.refundedAmountPaise,
+          status: priorStatus,
+          source: 'admin',
+          createdAt: targetPayment.updatedAt,
+          updatedAt: targetPayment.updatedAt,
+          settledAt: priorStatus === 'SUCCESS' ? targetPayment.updatedAt : null,
         });
-        return { duplicate: false, ignored: true };
+        const residual = targetPayment.refundedAmountPaise - baselineRecords[0].amountPaise;
+        if (residual > 0) {
+          baselineRecords.push({
+            refundId: 'legacy_prior_refunds',
+            amountPaise: residual,
+            status: 'SUCCESS',
+            source: 'admin',
+            reason: 'Pre-ledger settled refunds',
+            createdAt: targetPayment.createdAt,
+            updatedAt: targetPayment.updatedAt,
+            settledAt: targetPayment.updatedAt,
+          });
+        }
+      } else {
+        baselineRecords.push({
+          refundId: priorId || 'legacy_prior_refunds',
+          amountPaise: targetPayment.refundedAmountPaise,
+          status: 'SUCCESS',
+          source: 'admin',
+          reason: 'Pre-ledger settled refunds',
+          createdAt: targetPayment.createdAt,
+          updatedAt: targetPayment.updatedAt,
+          settledAt: targetPayment.updatedAt,
+        });
       }
     }
 
-    const nextRefundedTotal = Math.min(
-      targetPayment.amountPaise,
-      targetPayment.refundedAmountPaise + refundAmountPaise
-    );
-    const refundState = deriveRefundState(
-      targetPayment.amountPaise,
-      nextRefundedTotal,
-      rawRefundStatus === 'PENDING' || rawRefundStatus === 'ONHOLD'
-    );
+    const existingEntry = baselineRecords.find((entry) => entry.refundId === refundId);
+    const effectiveAmountPaise =
+      webhookAmountPaise > 0
+        ? webhookAmountPaise
+        : existingEntry?.amountPaise ??
+          (targetPayment.pendingRefundId === refundId
+            ? targetPayment.pendingRefundAmountPaise ?? 0
+            : 0);
 
     if (
-      !canTransitionPaymentStatus(
-        currentStatus,
-        refundState.paymentStatus,
-        targetPayment.lastEventCreatedAt ?? undefined,
-        incomingCreatedAt
-      )
+      (ledgerStatus === 'FAILED' || ledgerStatus === 'CANCELLED') &&
+      !existingEntry &&
+      targetPayment.pendingRefundId !== refundId
     ) {
       return { duplicate: false, ignored: true };
     }
 
+    if (
+      ledgerStatus !== 'FAILED' &&
+      ledgerStatus !== 'CANCELLED' &&
+      effectiveAmountPaise <= 0
+    ) {
+      return { duplicate: false, ignored: true };
+    }
+
+    // Per-(refundId, status) idempotency so PENDING -> SUCCESS and PENDING -> FAILED both advance
+    await store.claimWebhookEvent({
+      eventId: `refund_applied:${refundId}:${ledgerStatus}`,
+      eventName: `${eventName}:${ledgerStatus.toLowerCase()}`,
+      cashfreeOrderId: cfOrderId,
+      cashfreePaymentId: cfPaymentId,
+      eventCreatedAt: incomingCreatedAt,
+      processedAt: nowIso,
+    });
+
+    const merged = upsertRefundLedgerEntry(baselineRecords, {
+      refundId,
+      cfRefundId,
+      amountPaise: effectiveAmountPaise,
+      status: ledgerStatus,
+      source: 'webhook',
+      reason: refundEntity?.refund_note ?? null,
+      arn: refundArn,
+      nowIso,
+    });
+
+    const matchesPending =
+      Boolean(targetPayment.pendingRefundId) && targetPayment.pendingRefundId === refundId;
+
+    const isMetadataOnlyEcho =
+      merged.previousStatus === 'SUCCESS' &&
+      merged.effectiveStatus === 'SUCCESS' &&
+      (existingEntry?.amountPaise ?? effectiveAmountPaise) === effectiveAmountPaise;
+
+    if (!merged.changed && !matchesPending) {
+      return { duplicate: false, ignored: true };
+    }
+
+    if (isMetadataOnlyEcho && !matchesPending) {
+      await store.updatePayment(targetPayment.id, {
+        refundRecords: merged.records,
+        lastWebhookEventId: eventIdHeader,
+        lastEventCreatedAt: Math.max(targetPayment.lastEventCreatedAt ?? 0, incomingCreatedAt),
+        updatedAt: nowIso,
+      });
+      return { duplicate: false, ignored: true };
+    }
+
+    const refundState = reconcilePaymentRefundLedger({
+      totalAmountPaise: targetPayment.amountPaise,
+      records: merged.records,
+    });
+
+    const nextLastEventCreatedAt = Math.max(
+      targetPayment.lastEventCreatedAt ?? 0,
+      incomingCreatedAt
+    );
+
+    const isSettledFullRefund =
+      refundState.paymentStatus === 'Refunded' && refundState.refundStatus === 'Processed';
+    const nextGatewayStatus = isSettledFullRefund
+      ? 'refunded'
+      : targetPayment.gatewayStatus === 'refunded'
+        ? 'SUCCESS'
+        : targetPayment.gatewayStatus;
+
+    const clearsPending =
+      matchesPending &&
+      (ledgerStatus === 'SUCCESS' || ledgerStatus === 'FAILED' || ledgerStatus === 'CANCELLED');
+
     await store.updatePayment(targetPayment.id, {
-      gatewayStatus:
-        refundState.paymentStatus === 'Refunded'
-          ? 'refunded'
-          : targetPayment.gatewayStatus,
+      gatewayStatus: nextGatewayStatus,
       paymentStatus: refundState.paymentStatus,
       refundStatus: refundState.refundStatus,
       refundType: refundState.refundType,
       refundedAmountPaise: refundState.refundedAmount,
-      lastRefundId: refundId || targetPayment.lastRefundId,
-      ...(targetPayment.pendingRefundId && refundId && targetPayment.pendingRefundId === refundId
+      refundRecords: merged.records,
+      lastRefundId:
+        ledgerStatus === 'FAILED' || ledgerStatus === 'CANCELLED'
+          ? targetPayment.lastRefundId
+          : refundId,
+      ...(clearsPending
         ? {
             pendingRefundId: null,
             pendingRefundAmountPaise: null,
@@ -2793,7 +2892,7 @@ export async function processCashfreeWebhook(
           }
         : {}),
       lastWebhookEventId: eventIdHeader,
-      lastEventCreatedAt: incomingCreatedAt,
+      lastEventCreatedAt: nextLastEventCreatedAt,
       updatedAt: nowIso,
     });
 
@@ -2926,23 +3025,27 @@ export async function cashfreeWebhookHandler(req: Request, res: Response): Promi
             typeof refundEntity?.refund_amount === 'number' &&
             refundEntity.refund_amount > 0
           ) {
-            const rawStatus = (refundEntity.refund_status ?? 'SUCCESS').trim().toUpperCase();
-            if (rawStatus !== 'CANCELLED' && rawStatus !== 'FAILED') {
-              const statusText = rawStatus === 'SUCCESS' ? 'Processed' : 'Initiated';
-              await dispatchIdempotentTransactionalEmail({
-                dedupKey: `email:refund:${hydrated.id}:${refundId}:${statusText.toLowerCase()}`,
-                eventName: `email.refund_${statusText.toLowerCase()}`,
-                to: hydrated.customerEmail,
-                content: buildRefundUpdateEmail({
-                  order: hydrated,
-                  refundId,
-                  amountRupees: refundEntity.refund_amount,
-                  refundStatus: statusText,
-                  storeName: active.settings.storeName,
-                  supportEmail: active.settings.supportEmail,
-                }),
-              });
-            }
+            const normalizedStatus = normalizeRefundLedgerStatus(refundEntity.refund_status);
+            const statusText =
+              normalizedStatus === 'SUCCESS'
+                ? 'Processed'
+                : normalizedStatus === 'FAILED' || normalizedStatus === 'CANCELLED'
+                  ? 'Failed'
+                  : 'Initiated';
+            await dispatchIdempotentTransactionalEmail({
+              dedupKey: `email:refund:${hydrated.id}:${refundId}:${statusText.toLowerCase()}`,
+              eventName: `email.refund_${statusText.toLowerCase()}`,
+              to: hydrated.customerEmail,
+              content: buildRefundUpdateEmail({
+                order: hydrated,
+                refundId,
+                amountRupees: refundEntity.refund_amount,
+                refundStatus: statusText,
+                reason: refundEntity.refund_note,
+                storeName: active.settings.storeName,
+                supportEmail: active.settings.supportEmail,
+              }),
+            });
           }
         })().catch(() => {});
       }

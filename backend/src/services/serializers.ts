@@ -18,6 +18,7 @@ import type {
   PaymentStatus,
   Product,
   ProductReview,
+  RefundLedgerEntry,
   RefundStatus,
   RefundType,
   ReviewRating,
@@ -255,6 +256,7 @@ export function serializeOrder(
     pendingRefundAmountPaise?: number | null;
     pendingRefundReason?: string | null;
     pendingRefundCreatedAt?: string | null;
+    refundRecords?: RefundLedgerEntry[];
     lastWebhookEventId: string | null;
     lastEventCreatedAt: number | null;
     verifiedAt: string | null;
@@ -322,6 +324,9 @@ export function serializeOrder(
               pendingRefundReason: paymentRow.pendingRefundReason ?? null,
               pendingRefundCreatedAt: paymentRow.pendingRefundCreatedAt ?? null,
             }
+          : {}),
+        ...(Array.isArray(paymentRow.refundRecords) && paymentRow.refundRecords.length > 0
+          ? { refundRecords: paymentRow.refundRecords }
           : {}),
         lastWebhookEventId: paymentRow.lastWebhookEventId ?? undefined,
         lastEventCreatedAt: paymentRow.lastEventCreatedAt ?? undefined,

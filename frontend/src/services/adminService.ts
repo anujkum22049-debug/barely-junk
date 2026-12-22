@@ -165,6 +165,19 @@ export function issueAdminOrderRefund(
   );
 }
 
+export function reconcileAdminOrderRefund(
+  orderId: string,
+  refundId?: string
+): Promise<{ order: Order; refundId: string; gatewayStatus: string }> {
+  return apiRequest<{ order: Order; refundId: string; gatewayStatus: string }>(
+    `/api/admin/orders/${encodeURIComponent(orderId)}/refund/reconcile`,
+    {
+      method: 'POST',
+      body: refundId ? { refundId } : {},
+    }
+  );
+}
+
 export function fetchAdminRefunds(
   optionsOrSignal?:
     | AbortSignal
@@ -484,6 +497,23 @@ export function fetchAdminAuditLogs(
     method: 'GET',
     signal,
   });
+}
+
+export function clearAllAdminAuditLogs(): Promise<{ deletedCount: number }> {
+  return apiRequest<{ deletedCount: number }>('/api/admin/audit-logs', {
+    method: 'DELETE',
+  });
+}
+
+export function deleteAdminAuditLog(
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  return apiRequest<{ deleted: boolean; id: string }>(
+    `/api/admin/audit-logs/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    }
+  );
 }
 
 export function fetchAdminStoreSettings(
