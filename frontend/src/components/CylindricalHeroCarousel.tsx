@@ -362,7 +362,11 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
       lastFrameMs = nowMs;
 
-      if (!dragging) {
+      const themeTransitionActive = Boolean(
+        document.documentElement.dataset.celestialMode
+      );
+
+      if (!dragging && !themeTransitionActive) {
         const targetAuto = prefersReducedMotion
           ? 0
           : hovered
@@ -383,7 +387,9 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         }
       }
 
-      layoutCards();
+      if (!themeTransitionActive) {
+        layoutCards();
+      }
       rafId = requestAnimationFrame(tick);
     };
 

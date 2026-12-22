@@ -232,12 +232,6 @@ export const MobileBottomNav: React.FC = () => {
   ];
 
   const navVisible = isVisible || accountMenuOpen;
-  const activeIndex = items.findIndex((item) => item.isActive);
-  const lastActiveIndexRef = useRef(0);
-  if (activeIndex >= 0) {
-    lastActiveIndexRef.current = activeIndex;
-  }
-  const indicatorIndex = activeIndex >= 0 ? activeIndex : lastActiveIndexRef.current;
 
   return (
     <>
@@ -329,45 +323,30 @@ export const MobileBottomNav: React.FC = () => {
             : 'translate-y-full pointer-events-none'
         }`}
       >
-        <div className="relative grid grid-cols-4 h-[60px]">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
-          >
-            <motion.div
-              initial={false}
-              animate={{
-                x: `${indicatorIndex * 100}%`,
-                opacity: activeIndex >= 0 ? 1 : 0,
-              }}
-              transition={SPRING_TACTILE}
-              className="w-1/4 h-full flex justify-center"
-            >
-              <span className="w-9 h-full rounded-b-full bg-[#08482D] dark:bg-[#6DD184]" />
-            </motion.div>
-          </div>
-
+        <div className="grid grid-cols-4 h-[60px]">
           {items.map((item) => (
-            <button
+            <motion.button
               key={item.id}
               ref={item.isAccountButton ? accountButtonRef : undefined}
               type="button"
               tabIndex={navVisible ? 0 : -1}
+              whileTap={{ scale: 0.94 }}
+              transition={SPRING_TACTILE}
               onClick={item.onClick}
               aria-haspopup={item.isAccountButton && isAuthenticated ? 'menu' : undefined}
               aria-expanded={item.isAccountButton && isAuthenticated ? accountMenuOpen : undefined}
               aria-current={item.isActive ? 'page' : undefined}
-              className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
                 item.isActive
                   ? 'text-[#08482D] dark:text-[#8FE09F] font-bold'
                   : 'text-[#5E5E61] dark:text-[#AEB6BE] hover:text-[#101410] dark:hover:text-[#F4F6F4] font-medium'
               }`}
             >
               <span
-                className={`flex items-center justify-center px-3.5 py-0.5 rounded-full transition-colors duration-200 ${
+                className={`flex items-center justify-center px-3.5 py-1 rounded-full transition-colors duration-200 ${
                   item.isActive
-                    ? 'bg-[#08482D]/[0.09] dark:bg-[#6DD184]/[0.14] text-[#08482D] dark:text-[#8FE09F]'
-                    : 'text-[#5E5E61] dark:text-[#AEB6BE]'
+                    ? 'bg-[#08482D]/[0.1] dark:bg-[#6DD184]/[0.16] text-[#08482D] dark:text-[#8FE09F]'
+                    : 'bg-transparent text-[#5E5E61] dark:text-[#AEB6BE]'
                 }`}
               >
                 {item.icon}
@@ -375,7 +354,7 @@ export const MobileBottomNav: React.FC = () => {
               <span className="text-[11px] leading-none whitespace-nowrap">
                 {item.label}
               </span>
-            </button>
+            </motion.button>
           ))}
         </div>
       </nav>

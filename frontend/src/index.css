@@ -106,135 +106,272 @@
   }
 }
 
-/* Liquid water wave Light ↔ Dark View Transition */
-::view-transition-group(root) {
+/*
+ * Synchronized 3-Stage Sun <-> Full Moon Theme Transition (~1480ms).
+ * Light -> Warm Evening Amber -> Dark  |  Dark -> Soft Dawn -> Light.
+ */
+/* Freeze element CSS transitions and ambient animations strictly during the View Transition
+   so old/new snapshots stay pixel-aligned (no ghosted double images or mid-fade colors). */
+html[data-celestial-mode]:not(.bj-celestial-fallback),
+html[data-celestial-mode]:not(.bj-celestial-fallback) body,
+html[data-celestial-mode]:not(.bj-celestial-fallback) * {
+  transition: none !important;
+}
+
+html[data-celestial-mode] .bj-doodle-layer-primary,
+html[data-celestial-mode] .bj-doodle-layer-secondary,
+html[data-celestial-mode] .bj-shiny-text,
+html[data-celestial-mode] .bj-word-wave,
+html[data-celestial-mode] .bj-crest-float {
+  animation-play-state: paused !important;
+}
+
+html[data-celestial-mode]::view-transition {
+  pointer-events: none;
+  overflow: hidden;
+}
+
+html[data-celestial-mode]::view-transition-group(root) {
+  z-index: 1;
   animation: none;
 }
 
-::view-transition-old(root),
-::view-transition-new(root) {
+html[data-celestial-mode]::view-transition-group(bj-sky-stage) {
+  z-index: 2;
+  opacity: 0;
+  animation: none;
+  pointer-events: none;
+}
+
+html[data-celestial-mode]::view-transition-group(bj-celestial-aura) {
+  z-index: 3;
+  opacity: 0;
+  transform-origin: center center;
+  animation: none;
+  pointer-events: none;
+}
+
+html[data-celestial-mode]::view-transition-group(bj-celestial-orb) {
+  z-index: 4;
+  opacity: 0;
+  transform-origin: center center;
+  animation: none;
+  pointer-events: none;
+}
+
+html[data-celestial-mode]::view-transition-old(root),
+html[data-celestial-mode]::view-transition-new(root),
+html[data-celestial-mode]::view-transition-old(bj-sky-stage),
+html[data-celestial-mode]::view-transition-new(bj-sky-stage),
+html[data-celestial-mode]::view-transition-old(bj-celestial-aura),
+html[data-celestial-mode]::view-transition-new(bj-celestial-aura),
+html[data-celestial-mode]::view-transition-old(bj-celestial-orb),
+html[data-celestial-mode]::view-transition-new(bj-celestial-orb) {
   animation: none;
   mix-blend-mode: normal;
 }
 
-::view-transition-old(root) {
-  z-index: 1;
+/* Prevent stale overlay snapshots from ghosting during rapid repeated clicks */
+html[data-celestial-mode]::view-transition-old(bj-sky-stage),
+html[data-celestial-mode]::view-transition-old(bj-celestial-aura),
+html[data-celestial-mode]::view-transition-old(bj-celestial-orb) {
+  display: none;
 }
 
-::view-transition-new(root) {
-  z-index: 2;
+html[data-celestial-mode]::view-transition-old(root) {
+  opacity: 1;
 }
 
-/* Pause element-level color transitions during snapshot capture so old/new water layers stay razor sharp */
-html[data-theme-transitioning] *,
-html[data-theme-transitioning] *::before,
-html[data-theme-transitioning] *::after {
-  transition: none !important;
+/* Starts transparent so destination colors never flash before the synchronized timeline begins */
+html[data-celestial-mode]::view-transition-new(root) {
+  opacity: 0;
 }
 
-.bj-water-overlay {
+html[data-celestial-mode]::view-transition-new(bj-sky-stage),
+html[data-celestial-mode]::view-transition-new(bj-celestial-aura),
+html[data-celestial-mode]::view-transition-new(bj-celestial-orb) {
+  width: 100%;
+  height: 100%;
+}
+
+/* Celestial overlay stage (used for crisp View Transition snapshots and live fallback browsers) */
+.bj-celestial-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 9999;
+}
+
+/* Delicate, airy Stage 2 atmospheric glow concentrated gently near the right-side celestial arc
+   so the transition feels warm and cohesive WITHOUT fogging text into muddy beige-gray. */
+.bj-sky-stage {
   position: fixed;
   inset: 0;
   width: 100vw;
   height: 100dvh;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  overflow: hidden;
+  view-transition-name: bj-sky-stage;
+  contain: layout style;
   pointer-events: none;
-  contain: strict;
-  z-index: 9995;
+  will-change: opacity;
 }
 
-.bj-water-overlay::backdrop {
-  background: transparent;
+.bj-celestial-layer--sunset .bj-sky-stage {
+  background:
+    radial-gradient(
+      ellipse 56% 52% at 92% 32%,
+      rgba(222, 162, 102, 0.14) 0%,
+      rgba(168, 122, 92, 0.06) 48%,
+      rgba(28, 32, 42, 0) 80%
+    ),
+    linear-gradient(
+      160deg,
+      rgba(214, 160, 104, 0.06) 0%,
+      rgba(156, 118, 96, 0.05) 50%,
+      rgba(26, 30, 38, 0.08) 100%
+    );
 }
 
-.bj-water-crest-track {
+.bj-celestial-layer--sunrise .bj-sky-stage {
+  background:
+    radial-gradient(
+      ellipse 56% 52% at 92% 32%,
+      rgba(244, 194, 110, 0.11) 0%,
+      rgba(226, 162, 88, 0.05) 48%,
+      rgba(226, 162, 88, 0) 80%
+    ),
+    linear-gradient(
+      20deg,
+      rgba(150, 174, 202, 0.04) 0%,
+      rgba(232, 180, 116, 0.045) 52%,
+      rgba(246, 212, 148, 0.05) 100%
+    );
+}
+
+/* Subtle compact radial aura tightly hugging the celestial object (zero screen washout) */
+.bj-celestial-aura {
   position: fixed;
   left: 0;
   top: 0;
-  width: 100vw;
-  height: 160px;
+  width: 28vmax;
+  height: 28vmax;
+  border-radius: 50%;
+  view-transition-name: bj-celestial-aura;
+  contain: layout style;
   pointer-events: none;
   will-change: transform, opacity;
-  backface-visibility: hidden;
-  transform: translate3d(0, -240px, 0);
 }
 
-.bj-water-crest-svg {
-  width: 200%;
-  height: 100%;
-  display: block;
-  will-change: transform;
-  backface-visibility: hidden;
-  transform: translate3d(0%, 0, 0);
+.bj-celestial-layer--sunrise .bj-celestial-aura {
+  background: radial-gradient(
+    circle,
+    rgba(238, 168, 62, 0.09) 0%,
+    rgba(218, 128, 42, 0.04) 40%,
+    rgba(218, 128, 42, 0) 74%
+  );
 }
 
-@keyframes bj-droplet-ripple {
-  0% {
-    opacity: 0.72;
-    transform: translate3d(-50%, -50%, 0) scale(0.24);
-  }
-  65% {
-    opacity: 0.28;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(-50%, -50%, 0) scale(3.5);
-  }
+.bj-celestial-layer--sunset .bj-celestial-aura {
+  background: radial-gradient(
+    circle,
+    rgba(242, 224, 174, 0.14) 0%,
+    rgba(212, 188, 134, 0.06) 40%,
+    rgba(212, 188, 134, 0) 74%
+  );
 }
 
-.bj-water-ripple-ring {
+/* Compact shared celestial orb container (108x108 centered at arc coordinate) */
+.bj-celestial-orb {
   position: fixed;
-  width: 64px;
-  height: 64px;
-  border-radius: 9999px;
+  left: 0;
+  top: 0;
+  width: 108px;
+  height: 108px;
+  view-transition-name: bj-celestial-orb;
+  contain: layout style;
   pointer-events: none;
   will-change: transform, opacity;
-  backface-visibility: hidden;
-  animation: bj-droplet-ripple 860ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Smooth fallback cross-fade for browsers without View Transitions API */
-html.theme-fallback-transition,
-html.theme-fallback-transition body,
-html.theme-fallback-transition header,
-html.theme-fallback-transition nav,
-html.theme-fallback-transition main,
-html.theme-fallback-transition section,
-html.theme-fallback-transition footer,
-html.theme-fallback-transition button,
-html.theme-fallback-transition a,
-html.theme-fallback-transition input,
-html.theme-fallback-transition select,
-html.theme-fallback-transition textarea,
-html.theme-fallback-transition div {
-  transition:
-    background-color 640ms cubic-bezier(0.37, 0, 0.63, 1),
-    color 560ms cubic-bezier(0.37, 0, 0.63, 1),
-    border-color 600ms cubic-bezier(0.37, 0, 0.63, 1),
-    fill 520ms cubic-bezier(0.37, 0, 0.63, 1),
-    stroke 520ms cubic-bezier(0.37, 0, 0.63, 1) !important;
+.bj-orb-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 70px;
+  height: 70px;
+  margin-left: -35px;
+  margin-top: -35px;
+  border-radius: 50%;
+}
+
+/* Gentle amber outer glow exclusively for the soft golden-orange Sun */
+.bj-celestial-layer--sunrise .bj-orb-halo {
+  background: radial-gradient(
+    circle,
+    rgba(236, 162, 56, 0.18) 0%,
+    rgba(216, 124, 36, 0.07) 44%,
+    rgba(216, 124, 36, 0) 76%
+  );
+}
+
+/* Gentle warm champagne-cream halo exclusively for the Full Moon */
+.bj-celestial-layer--sunset .bj-orb-halo {
+  background: radial-gradient(
+    circle,
+    rgba(240, 218, 160, 0.24) 0%,
+    rgba(206, 178, 118, 0.1) 44%,
+    rgba(206, 178, 118, 0) 78%
+  );
+}
+
+.bj-celestial-svg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 80px;
+  height: 80px;
+  margin-left: -40px;
+  margin-top: -40px;
+}
+
+.bj-sun-svg {
+  filter: drop-shadow(0 0 5px rgba(218, 134, 38, 0.24));
+}
+
+.bj-moon-svg {
+  filter: drop-shadow(0 0 6px rgba(214, 188, 126, 0.36));
+}
+
+/* Synchronized fallback transition for browsers without View Transitions API */
+html.bj-celestial-fallback,
+html.bj-celestial-fallback body,
+html.bj-celestial-fallback *:not(.bj-celestial-layer):not(.bj-celestial-layer *) {
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow;
+  transition-duration: 1380ms;
+  transition-delay: 120ms;
+  transition-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+}
+
+html.bj-celestial-fallback[data-celestial-mode='sunset'],
+html.bj-celestial-fallback[data-celestial-mode='sunset'] body,
+html.bj-celestial-fallback[data-celestial-mode='sunset'] *:not(.bj-celestial-layer):not(.bj-celestial-layer *) {
+  transition-duration: 1460ms;
+}
+
+html.bj-celestial-fallback .bj-sky-stage,
+html.bj-celestial-fallback .bj-celestial-aura,
+html.bj-celestial-fallback .bj-celestial-orb {
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(root),
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation: none !important;
+  html.bj-celestial-fallback,
+  html.bj-celestial-fallback body,
+  html.bj-celestial-fallback *:not(.bj-celestial-layer):not(.bj-celestial-layer *) {
+    transition-duration: 0ms !important;
   }
-
-  .bj-water-overlay {
+  .bj-celestial-layer {
     display: none !important;
-  }
-
-  html.theme-fallback-transition,
-  html.theme-fallback-transition * {
-    transition: none !important;
   }
 }
 
