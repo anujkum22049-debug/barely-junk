@@ -4,9 +4,12 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   getBestSellerLineProducts,
+  getCanonicalCategoryKey,
   PRODUCT_LINE_CARD_HEIGHT,
   PRODUCT_LINE_CARD_WIDTH,
+  PRODUCT_LINE_MAX_PER_CATEGORY,
   resolveProductLineImage,
+  selectProductLineItems,
 } from '../../../shared/catalogInterleave.ts';
 import type { Product } from '../../../shared/types.ts';
 import { createAdminProductSchema, patchProductSchema } from '../routes/adminRoutes.ts';
@@ -224,13 +227,16 @@ describe('Best Sellers Feature', () => {
       path.resolve(process.cwd(), 'frontend/src/components/CylindricalHeroCarousel.tsx'),
       'utf-8'
     );
-    assert.match(carouselSrc, /getBestSellerLineProducts/);
+    assert.match(carouselSrc, /selectProductLineItems/);
     assert.match(carouselSrc, /resolveProductLineImage/);
     assert.equal(carouselSrc.includes('CANISTER_CATALOG'), false);
     assert.match(carouselSrc, /HERO_CANISTER_IMAGES/);
     assert.match(carouselSrc, /resolveCarouselCardPresentation/);
     assert.match(carouselSrc, /MIN_BELT_SLOTS = 12/);
     assert.match(carouselSrc, /computeRequiredBeltCount/);
+    assert.match(carouselSrc, /if \(uniqueCount === 1\) return 1;/);
+    assert.match(carouselSrc, /card\.product\.isBestSeller === true/);
+    assert.match(carouselSrc, /BEST SELLER/);
     assert.equal(carouselSrc.includes('shouldWrapLoop'), false);
     assert.equal(carouselSrc.includes('halfGroupU'), false);
 
@@ -240,5 +246,138 @@ describe('Best Sellers Feature', () => {
     );
     assert.match(homePageSrc, /className="font-note"/);
     assert.equal(homePageSrc.includes('className="font-brush"'), false);
+  });
+
+  it('implements Best Seller Priority + Automatic Category Fallback across all 6 selection scenarios', () => {
+    function makeSeededRng(seed: number): () => number {
+      let state = seed >>> 0;
+      return () => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    const baseCatalog: Product[] = [
+      // Makhana (4 active + 1 inactive + 1 out-of-stock)
+      makeProduct({ id: 'm1', name: 'Makhana 1', category: 'Makhana', popularityScore: 95 }),
+      makeProduct({ id: 'm2', name: 'Makhana 2', category: ' makhana ', popularityScore: 80 }),
+      makeProduct({ id: 'm3', name: 'Makhana 3', category: 'MAKHANA', popularityScore: 70 }),
+      makeProduct({ id: 'm4', name: 'Makhana 4', category: 'Makhana', popularityScore: 60 }),
+      makeProduct({ id: 'm-inactive', category: 'Makhana', isActive: false, isBestSeller: true }),
+      makeProduct({ id: 'm-oos', category: 'Makhana', inStock: false, isBestSeller: true }),
+      // Chips (4 active)
+      makeProduct({ id: 'c1', name: 'Chips 1', category: 'Chips', popularityScore: 90 }),
+      makeProduct({ id: 'c2', name: 'Chips 2', category: 'Chips', popularityScore: 85 }),
+      makeProduct({ id: 'c3', name: 'Chips 3', category: 'Chips', popularityScore: 75 }),
+      makeProduct({ id: 'c4', name: 'Chips 4', category: 'Chips', popularityScore: 65 }),
+      // Namkeen (2 active — fewer than 3)
+      makeProduct({ id: 'n1', name: 'Namkeen 1', category: 'Namkeen', popularityScore: 88 }),
+      makeProduct({ id: 'n2', name: 'Namkeen 2', category: 'Namkeen', popularityScore: 72 }),
+      // Nuts (3 active)
+      makeProduct({ id: 'u1', name: 'Nuts 1', category: 'Nuts', popularityScore: 92 }),
+      makeProduct({ id: 'u2', name: 'Nuts 2', category: 'Nuts', popularityScore: 78 }),
+      makeProduct({ id: 'u3', name: 'Nuts 3', category: 'Nuts', popularityScore: 68 }),
+    ];
+
+    assert.equal(PRODUCT_LINE_MAX_PER_CATEGORY, 3);
+    assert.equal(getCanonicalCategoryKey('  Makhana '), 'makhana');
+    assert.equal(getCanonicalCategoryKey('MAKHANA'), 'makhana');
+    assert.equal(getCanonicalCategoryKey('Roasted Nuts'), 'roasted-nuts');
+
+    // Scenario 1: Zero Best Sellers -> max 3 random eligible per category, no empty line
+    const s1 = selectProductLineItems(baseCatalog, { rng: makeSeededRng(42) });
+    assert.equal(s1.length, 11); // 3 Makhana + 3 Chips + 2 Namkeen + 3 Nuts
+    assert.equal(new Set(s1.map((p) => p.id)).size, s1.length);
+    assert.equal(s1.some((p) => p.id === 'm-inactive' || p.id === 'm-oos'), false);
+    assert.equal(s1.filter((p) => getCanonicalCategoryKey(p.category) === 'makhana').length, 3);
+    assert.equal(s1.filter((p) => getCanonicalCategoryKey(p.category) === 'chips').length, 3);
+    assert.equal(s1.filter((p) => getCanonicalCategoryKey(p.category) === 'namkeen').length, 2);
+    assert.equal(s1.filter((p) => getCanonicalCategoryKey(p.category) === 'nuts').length, 3);
+    assert.equal(s1.some((p) => p.isBestSeller === true), false);
+
+    // Determinism check for identical seed
+    const s1Again = selectProductLineItems(baseCatalog, { rng: makeSeededRng(42) });
+    assert.deepEqual(
+      s1Again.map((p) => p.id),
+      s1.map((p) => p.id)
+    );
+
+    // Scenario 2: One Makhana Best Seller -> replaces one Makhana slot, other categories stay populated
+    const s2Catalog = baseCatalog.map((p) => (p.id === 'm4' ? { ...p, isBestSeller: true } : p));
+    const s2 = selectProductLineItems(s2Catalog, { rng: makeSeededRng(42) });
+    assert.equal(s2.length, 11);
+    assert.equal(s2[0].id, 'm4');
+    assert.equal(s2.filter((p) => getCanonicalCategoryKey(p.category) === 'makhana').length, 3);
+    assert.equal(s2.filter((p) => getCanonicalCategoryKey(p.category) === 'chips').length, 3);
+    assert.equal(s2.filter((p) => getCanonicalCategoryKey(p.category) === 'namkeen').length, 2);
+    assert.equal(s2.filter((p) => getCanonicalCategoryKey(p.category) === 'nuts').length, 3);
+    assert.deepEqual(
+      s2.filter((p) => p.isBestSeller === true).map((p) => p.id),
+      ['m4']
+    );
+
+    // Scenario 3: One Best Seller in multiple categories -> each gets priority in its own category
+    const s3Catalog = baseCatalog.map((p) =>
+      p.id === 'm3' || p.id === 'c4' || p.id === 'n2'
+        ? { ...p, isBestSeller: true }
+        : p
+    );
+    const s3 = selectProductLineItems(s3Catalog, { rng: makeSeededRng(7) });
+    assert.equal(s3.length, 11);
+    assert.deepEqual(
+      s3.slice(0, 3).map((p) => p.id),
+      ['m3', 'c4', 'n2']
+    );
+    assert.deepEqual(
+      s3.filter((p) => p.isBestSeller === true).map((p) => p.id),
+      ['m3', 'c4', 'n2']
+    );
+
+    // Scenario 4: More than 3 Best Sellers in one category -> capped at 3 stably (popularity desc, then id asc)
+    const s4Catalog = baseCatalog.map((p) =>
+      ['m1', 'm2', 'm3', 'm4'].includes(p.id) ? { ...p, isBestSeller: true } : p
+    );
+    const s4 = selectProductLineItems(s4Catalog, { rng: makeSeededRng(99) });
+    const makhanaIds = s4
+      .filter((p) => getCanonicalCategoryKey(p.category) === 'makhana')
+      .map((p) => p.id);
+    assert.deepEqual(makhanaIds, ['m1', 'm2', 'm3']);
+    assert.equal(s4.length, 11);
+
+    // Scenario 5: Duplicate product IDs in input never produce repeated IDs
+    const s5Catalog = [...s3Catalog, { ...s3Catalog[0] }, { ...s3Catalog[6] }];
+    const s5 = selectProductLineItems(s5Catalog, { rng: makeSeededRng(11) });
+    assert.equal(new Set(s5.map((p) => p.id)).size, s5.length);
+
+    // Scenario 6: Empty, ineligible-only, and single-product catalogs handled gracefully
+    assert.deepEqual(selectProductLineItems([]), []);
+    assert.deepEqual(
+      selectProductLineItems([
+        makeProduct({ id: 'off-1', isActive: false, isBestSeller: true }),
+        makeProduct({ id: 'oos-1', inStock: false, isBestSeller: true }),
+      ]),
+      []
+    );
+    const singleOnly = selectProductLineItems([
+      makeProduct({ id: 'solo-1', category: 'Makhana', isBestSeller: true }),
+    ]);
+    assert.deepEqual(
+      singleOnly.map((p) => p.id),
+      ['solo-1']
+    );
+
+    console.log(
+      '[BestSellersTestSequences]',
+      JSON.stringify({
+        scenario1_zeroBestSellers: s1.map((p) => `${p.id}(${p.category.trim().toLowerCase()}${p.isBestSeller ? ':BS' : ''})`),
+        scenario2_oneMakhanaBS: s2.map((p) => `${p.id}(${p.category.trim().toLowerCase()}${p.isBestSeller ? ':BS' : ''})`),
+        scenario3_multiCategoryBS: s3.map((p) => `${p.id}(${p.category.trim().toLowerCase()}${p.isBestSeller ? ':BS' : ''})`),
+        scenario4_fourMakhanaBS_capped3: s4.map((p) => `${p.id}(${p.category.trim().toLowerCase()}${p.isBestSeller ? ':BS' : ''})`),
+        scenario5_dedupedUniqueCount: s5.length,
+        scenario6_singleEligible: singleOnly.map((p) => p.id),
+      })
+    );
   });
 });

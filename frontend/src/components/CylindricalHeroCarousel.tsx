@@ -1,11 +1,13 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import {
-  getBestSellerLineProducts,
-  interleaveProductsByCategory,
+  getCanonicalCategoryKey,
+  isProductAvailable,
   PRODUCT_LINE_CARD_HEIGHT,
   PRODUCT_LINE_CARD_WIDTH,
+  PRODUCT_LINE_MAX_PER_CATEGORY,
   resolveProductLineImage,
+  selectProductLineItems,
 } from '../../../shared/catalogInterleave.ts';
 import canisterChocolateImg from '../assets/images/bj_canister_chocolate_1797265329331.jpg';
 import canisterWafersImg from '../assets/images/bj_canister_wafers_1797265329141.jpg';
@@ -254,11 +256,32 @@ const CanisterCardImage: React.FC<{
 
 const MIN_BELT_SLOTS = 12;
 
+function hashStringToSeed(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function computeRequiredBeltCount(
   uniqueCount: number,
   metrics: StageMetrics
 ): number {
   if (uniqueCount <= 0) return 0;
+  // Never repeat a single eligible product just to fill the carousel
+  if (uniqueCount === 1) return 1;
   const visibleWithBufferPx = metrics.stageWidth / metrics.u + metrics.cardW * 4;
   const minSlots = Math.max(
     MIN_BELT_SLOTS,
@@ -275,6 +298,10 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
   const stageRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const scrollURef = useRef<number>(0);
+  // Generated once per session so random category fallback stays stable across renders & frames
+  const sessionSeedRef = useRef<number>(
+    Math.floor(Math.random() * 0xffffffff) >>> 0
+  );
   const [bandHeightPx, setBandHeightPx] = useState<number>(356);
   const [viewportMetrics, setViewportMetrics] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth || 1440 : 1440,
@@ -284,10 +311,24 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
   const onSelectRef = useRef(onSelectProduct);
   onSelectRef.current = onSelectProduct;
 
-  const uniqueBestSellers = useMemo<Product[]>(
-    () => interleaveProductsByCategory(getBestSellerLineProducts(products)),
-    [products]
-  );
+  const catalogSignature = useMemo(() => {
+    return products
+      .map(
+        (p) =>
+          `${p.id}|${getCanonicalCategoryKey(p.category)}|${p.isActive === false ? 0 : 1}|${isProductAvailable(p) ? 1 : 0}|${p.isBestSeller === true ? 1 : 0}|${p.popularityScore ?? 0}|${(p.productLineImage ?? '').trim()}|${p.image ?? ''}`
+      )
+      .sort()
+      .join(';;');
+  }, [products]);
+
+  const uniqueBestSellers = useMemo<Product[]>(() => {
+    const seed = (sessionSeedRef.current ^ hashStringToSeed(catalogSignature)) >>> 0;
+    return selectProductLineItems(products, {
+      maxPerCategory: PRODUCT_LINE_MAX_PER_CATEGORY,
+      rng: createSeededRng(seed),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogSignature]);
 
   const beltCount = useMemo(() => {
     if (uniqueBestSellers.length === 0) return 0;
@@ -393,8 +434,11 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         const el = cardRefs.current[i];
         if (!el) continue;
 
-        let t = ((i * m.pitch - scrollU) % belt + belt) % belt;
-        if (t > halfBelt) t -= belt;
+        let t = 0;
+        if (cardCount > 1) {
+          t = ((i * m.pitch - scrollU) % belt + belt) % belt;
+          if (t > halfBelt) t -= belt;
+        }
 
         const qCenter = t / m.halfSpan;
         const xU = m.centerX + t * (1 + 0.052 * qCenter * qCenter);
@@ -460,7 +504,11 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         document.documentElement.dataset.celestialMode
       );
 
-      if (!dragging && !themeTransitionActive) {
+      if (cardCount <= 1) {
+        scrollU = 0;
+        velocityU = 0;
+        scrollURef.current = 0;
+      } else if (!dragging && !themeTransitionActive) {
         const targetAuto = prefersReducedMotion
           ? 0
           : hovered
@@ -507,13 +555,15 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         Math.hypot(e.clientX - downX, e.clientY - downY)
       );
 
-      const deltaU = -dxPx / metrics.u;
-      scrollU += deltaU;
-      scrollURef.current = scrollU;
+      if (cardCount > 1) {
+        const deltaU = -dxPx / metrics.u;
+        scrollU += deltaU;
+        scrollURef.current = scrollU;
 
-      const instVelocity = Math.max(-2400, Math.min(2400, deltaU / dt));
-      const alpha = 1 - Math.exp(-18 * dt);
-      velocityU = velocityU * (1 - alpha) + instVelocity * alpha;
+        const instVelocity = Math.max(-2400, Math.min(2400, deltaU / dt));
+        const alpha = 1 - Math.exp(-18 * dt);
+        velocityU = velocityU * (1 - alpha) + instVelocity * alpha;
+      }
 
       lastX = e.clientX;
       lastDragTimeMs = now;
@@ -530,7 +580,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       const clickedIndex = dragMovedPx < 7 ? activeCardIndex : null;
       dragging = false;
       activeCardIndex = null;
-      stage.style.cursor = 'grab';
+      stage.style.cursor = cardCount > 1 ? 'grab' : 'default';
 
       if (clickedIndex !== null) {
         velocityU = 0;
@@ -558,10 +608,11 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       dragMovedPx = 0;
       velocityU = 0;
       lastDragTimeMs = performance.now();
-      stage.style.cursor = 'grabbing';
+      stage.style.cursor = cardCount > 1 ? 'grabbing' : 'default';
     };
 
     const handleWheel = (e: WheelEvent) => {
+      if (cardCount <= 1) return;
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 1) {
         e.preventDefault();
         const impulse = (e.deltaX / metrics.u) * 3.2;
@@ -576,7 +627,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       hovered = false;
     };
 
-    stage.style.cursor = 'grab';
+    stage.style.cursor = cardCount > 1 ? 'grab' : 'default';
     stage.addEventListener('pointerdown', handlePointerDown);
     stage.addEventListener('wheel', handleWheel, { passive: false });
     stage.addEventListener('mouseenter', handleMouseEnter);
@@ -630,10 +681,23 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
               onSelectProduct(card.product);
             }
           }}
-          aria-label={card.isClone ? undefined : `View ${card.product.name}`}
+          aria-label={
+            card.isClone
+              ? undefined
+              : `View ${card.product.name}${card.product.isBestSeller === true ? ' (Best Seller)' : ''}`
+          }
           className="group absolute top-0 left-0 rounded-[16px] bg-[#E4ECDA] dark:bg-[#2E3339] overflow-hidden backface-hidden shadow-[0_14px_30px_-18px_rgba(8,72,45,0.28)] dark:shadow-[0_16px_34px_-16px_rgba(0,0,0,0.68)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] will-change-transform text-left"
         >
           <CanisterCardImage card={card} priorityHigh={index < 6} />
+
+          {card.product.isBestSeller === true && (
+            <span
+              data-best-seller-badge="true"
+              className="pointer-events-none absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-10 inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-[6px] bg-[#08482D]/95 dark:bg-[#0B5E3A]/95 border border-white/30 text-white font-display text-[8.5px] sm:text-[9.5px] font-extrabold uppercase tracking-[0.05em] leading-none shadow-[0_2px_8px_rgba(6,44,28,0.35)]"
+            >
+              BEST SELLER
+            </span>
+          )}
 
           {/* Sleek contrast scrim preserving product line artwork */}
           <div

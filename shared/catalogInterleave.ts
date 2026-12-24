@@ -57,6 +57,141 @@ export function sortProductsInStockFirst<T extends Product>(products: readonly T
 
 export const PRODUCT_LINE_CARD_WIDTH = 176;
 export const PRODUCT_LINE_CARD_HEIGHT = 242;
+export const PRODUCT_LINE_MAX_PER_CATEGORY = 3;
+
+/**
+ * Normalizes a product's category into the same canonical slug key used for
+ * category document IDs (`cat_<slug>` in backend/src/services/categories.ts),
+ * ensuring grouping never depends on raw display-name casing or whitespace.
+ */
+export function getCanonicalCategoryKey(category: string | undefined | null): string {
+  const slug = String(category ?? '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return slug || '__uncategorized__';
+}
+
+function shuffleItems<T>(items: readonly T[], rng: () => number): T[] {
+  const out = items.slice();
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const raw = rng();
+    const bounded = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.9999999) : 0;
+    const j = Math.floor(bounded * (i + 1));
+    const tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
+
+/**
+ * Selects the unique source product sequence for the homepage moving product line
+ * using Best Seller Priority + Automatic Category Fallback:
+ * - Excludes inactive/hidden (`isActive === false`) and unavailable (`!isProductAvailable`) products.
+ * - Deduplicates strictly by `product.id` across the entire catalog.
+ * - Groups products by canonical category ID/slug key.
+ * - Within each category (max `maxPerCategory`, default 3):
+ *   1. Includes manually marked Best Sellers first (stable: popularity desc, then ID asc).
+ *   2. Fills remaining slots with randomly selected eligible non-Best-Seller products
+ *      from the same category.
+ * - Interleaves selections round-robin across categories so adjacent cards stay diverse
+ *   and Best Sellers never crowd out unrelated categories.
+ */
+export function selectProductLineItems<T extends Product>(
+  products: readonly T[],
+  options?: {
+    maxPerCategory?: number;
+    rng?: () => number;
+  }
+): T[] {
+  const maxPerCategory = Math.max(
+    1,
+    Math.floor(options?.maxPerCategory ?? PRODUCT_LINE_MAX_PER_CATEGORY)
+  );
+  const rng = options?.rng ?? Math.random;
+
+  const seenIds = new Set<string>();
+  const bucketsByKey = new Map<
+    string,
+    {
+      key: string;
+      firstSeenIndex: number;
+      bestSellers: T[];
+      regulars: T[];
+    }
+  >();
+
+  products.forEach((product, idx) => {
+    if (!product || typeof product.id !== 'string' || !product.id.trim()) return;
+    if (product.isActive === false) return;
+    if (!isProductAvailable(product)) return;
+    if (seenIds.has(product.id)) return;
+    seenIds.add(product.id);
+
+    const key = getCanonicalCategoryKey(product.category);
+    let bucket = bucketsByKey.get(key);
+    if (!bucket) {
+      bucket = {
+        key,
+        firstSeenIndex: idx,
+        bestSellers: [],
+        regulars: [],
+      };
+      bucketsByKey.set(key, bucket);
+    }
+
+    if (product.isBestSeller === true) {
+      bucket.bestSellers.push(product);
+    } else {
+      bucket.regulars.push(product);
+    }
+  });
+
+  if (bucketsByKey.size === 0) {
+    return [];
+  }
+
+  const orderedBuckets = Array.from(bucketsByKey.values()).sort(
+    (a, b) => a.firstSeenIndex - b.firstSeenIndex
+  );
+
+  const selectedPerBucket: T[][] = orderedBuckets.map((bucket) => {
+    // Stable priority ordering when a category has more Best Sellers than slots
+    const sortedBestSellers = bucket.bestSellers.slice().sort((a, b) => {
+      const aPop = Number.isFinite(a.popularityScore) ? a.popularityScore : 0;
+      const bPop = Number.isFinite(b.popularityScore) ? b.popularityScore : 0;
+      if (bPop !== aPop) return bPop - aPop;
+      return a.id.localeCompare(b.id);
+    });
+
+    const pickedBestSellers = sortedBestSellers.slice(0, maxPerCategory);
+    const remainingSlots = Math.max(0, maxPerCategory - pickedBestSellers.length);
+
+    if (remainingSlots === 0 || bucket.regulars.length === 0) {
+      return pickedBestSellers;
+    }
+
+    const pickedRegulars = shuffleItems(bucket.regulars, rng).slice(0, remainingSlots);
+    return pickedBestSellers.concat(pickedRegulars);
+  });
+
+  // Round-robin interleave across categories so every category gets visibility
+  // and Best Sellers lead each round without clustering together.
+  const result: T[] = [];
+  for (let slot = 0; slot < maxPerCategory; slot += 1) {
+    for (let bIdx = 0; bIdx < selectedPerBucket.length; bIdx += 1) {
+      const item = selectedPerBucket[bIdx][slot];
+      if (item) {
+        result.push(item);
+      }
+    }
+  }
+
+  return result;
+}
 
 /**
  * Returns active, deduplicated Best Seller products for the homepage moving product line.
