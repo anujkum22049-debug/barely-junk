@@ -8,6 +8,7 @@ import {
   getDispatchEmailDelayMs,
   processDueDispatchEmails,
   scheduleDispatchEmail,
+  STALE_PROCESSING_RECOVERY_MS,
   type ScheduledDispatchEmailStore,
 } from '../services/emailNotifications.ts';
 import {
@@ -130,13 +131,14 @@ function createInMemoryScheduledEmailStore(): {
       return count;
     },
     async listDuePending(nowMs, limit) {
+      const staleCutoffIso = new Date(nowMs - STALE_PROCESSING_RECOVERY_MS).toISOString();
       return rows
         .filter(
           (r) =>
             r.type === 'order_dispatched' &&
-            r.status === 'pending' &&
             r.scheduledForMs <= nowMs &&
-            (r.nextRetryAtMs === null || r.nextRetryAtMs <= nowMs)
+            ((r.status === 'pending' && (r.nextRetryAtMs === null || r.nextRetryAtMs <= nowMs)) ||
+              (r.status === 'processing' && r.updatedAt <= staleCutoffIso))
         )
         .sort((a, b) => a.scheduledForMs - b.scheduledForMs)
         .slice(0, limit)
@@ -627,5 +629,113 @@ describe('Automated Customer Email Notification System', () => {
       }),
     });
     assert.equal(unsafe.html.includes('javascript:'), false);
+  });
+
+  it('13. Recovers stale processing jobs after crash/restart without duplicating sent emails and isolates per-job errors', async () => {
+    const { store, rows } = createInMemoryScheduledEmailStore();
+    const claim = createInMemoryClaimStore();
+    const t0 = Date.parse('2026-12-23T08:00:00.000Z');
+    const dueAt = t0 + 90 * 60_000;
+    const order = makeOrder({
+      id: 'BJ-2026-7799',
+      status: 'Dispatched',
+      trackingNumber: 'DLV-REC-1',
+    });
+
+    await scheduleDispatchEmail(store, { order, nowMs: t0 });
+    // Simulate process killed mid-send right after marking job processing
+    await store.updateJob(rows[0].id, {
+      status: 'processing',
+      attempts: 1,
+      updatedAt: new Date(dueAt).toISOString(),
+    });
+
+    const sent: string[] = [];
+    const transport: EmailSendTransport = {
+      async sendMail(m) {
+        sent.push(m.subject);
+      },
+    };
+
+    // Too recent (< 5 min): must NOT reclaim yet
+    const freshSweep = await processDueDispatchEmails({
+      store,
+      lockStore: createAlwaysFreeLockStore(),
+      hydrateOrder: async () => order,
+      getBrandContext: async () => BRAND,
+      claimStore: claim.store,
+      transport,
+      smtpConfigured: true,
+      nowMs: dueAt + 60_000,
+    });
+    assert.equal(freshSweep.checked, 0);
+    assert.equal(sent.length, 0);
+
+    // Stale (>= 5 min): must reclaim and send once
+    const recoveredSweep = await processDueDispatchEmails({
+      store,
+      lockStore: createAlwaysFreeLockStore(),
+      hydrateOrder: async () => order,
+      getBrandContext: async () => BRAND,
+      claimStore: claim.store,
+      transport,
+      smtpConfigured: true,
+      nowMs: dueAt + STALE_PROCESSING_RECOVERY_MS + 1000,
+    });
+    assert.equal(recoveredSweep.checked, 1);
+    assert.equal(recoveredSweep.sent, 1);
+    assert.equal(rows[0].status, 'sent');
+    assert.equal(sent.length, 1);
+
+    // Crash after SMTP claim already existed -> marks sent without duplicate send
+    const { store: dupStore, rows: dupRows } = createInMemoryScheduledEmailStore();
+    await scheduleDispatchEmail(dupStore, { order, nowMs: t0 });
+    await dupStore.updateJob(dupRows[0].id, {
+      status: 'processing',
+      attempts: 1,
+      updatedAt: new Date(dueAt).toISOString(),
+    });
+    const dupSweep = await processDueDispatchEmails({
+      store: dupStore,
+      lockStore: createAlwaysFreeLockStore(),
+      hydrateOrder: async () => order,
+      getBrandContext: async () => BRAND,
+      claimStore: claim.store, // already contains dedupKey from previous send
+      transport,
+      smtpConfigured: true,
+      nowMs: dueAt + STALE_PROCESSING_RECOVERY_MS + 1000,
+    });
+    assert.equal(dupSweep.duplicates, 1);
+    assert.equal(dupRows[0].status, 'sent');
+    assert.equal(sent.length, 1);
+
+    // Per-job error isolation: failing first job must not block second job in same batch
+    const { store: batchStore, rows: batchRows } = createInMemoryScheduledEmailStore();
+    const batchClaim = createInMemoryClaimStore();
+    const goodOrder = makeOrder({ id: 'BJ-2026-7802', status: 'Dispatched' });
+    const badOrder = makeOrder({ id: 'BJ-2026-7801', status: 'Dispatched' });
+    await scheduleDispatchEmail(batchStore, { order: badOrder, nowMs: t0 });
+    await scheduleDispatchEmail(batchStore, { order: goodOrder, nowMs: t0 + 1000 });
+
+    const batchSent: string[] = [];
+    const batchSweep = await processDueDispatchEmails({
+      store: batchStore,
+      lockStore: createAlwaysFreeLockStore(),
+      hydrateOrder: async (id) => {
+        if (id === badOrder.id) throw new Error('Transient Mongo read timeout');
+        return goodOrder;
+      },
+      getBrandContext: async () => BRAND,
+      claimStore: batchClaim.store,
+      transport: { async sendMail(m) { batchSent.push(m.subject); } },
+      smtpConfigured: true,
+      nowMs: dueAt + 5000,
+    });
+    assert.equal(batchSweep.checked, 2);
+    assert.equal(batchSweep.retried, 1);
+    assert.equal(batchSweep.sent, 1);
+    assert.equal(batchRows[0].status, 'pending');
+    assert.equal(batchRows[1].status, 'sent');
+    assert.equal(batchSent.length, 1);
   });
 });

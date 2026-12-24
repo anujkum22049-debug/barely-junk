@@ -55,9 +55,9 @@ describe('Phase 7: Vite PWA compliance, icon assets & unused demo cleanup', () =
     const viteConfig = await fs.readFile(path.join(frontendDir, 'vite.config.ts'), 'utf-8');
     assert.match(viteConfig, /short_name:\s*'Barely Junk'/);
     assert.match(viteConfig, /purpose:\s*'maskable'/);
-    assert.match(viteConfig, /\^\\\/api\\\//);
-    assert.match(viteConfig, /\^\\\/checkout/);
-    assert.match(viteConfig, /\^\\\/admin/);
+    assert.match(viteConfig, /urlPattern:\s*\/\^https\?:\\\/\\\/\[\^\/\]\+\\\/api\\\/\.\*\/i/);
+    assert.match(viteConfig, /\^\\\/\(auth\|checkout\|orders\|admin\|order-success\|cart\|addresses\|account\|reviews\)\(\\\/\|\$\)/);
+    assert.match(viteConfig, /handler:\s*'NetworkOnly'/);
     assert.match(viteConfig, /fallbackURL:\s*'\/offline\.html'/);
     assert.match(viteConfig, /barely-junk-public-catalog/);
 

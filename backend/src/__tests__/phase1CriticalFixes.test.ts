@@ -107,7 +107,14 @@ describe('Phase 1 — Cart Initialization, OTP HTML Escaping & Production Refund
       amountPaise: 15000,
       issueGatewayRefund: async () => ({ refundId: 'bj_rfnd_live_999' }),
     });
-    assert.deepEqual(liveSuccessProd, { ok: true, refundId: 'bj_rfnd_live_999' });
+    assert.deepEqual(liveSuccessProd, {
+      ok: true,
+      refundId: 'bj_rfnd_live_999',
+      cfRefundId: null,
+      gatewayRefundPending: true,
+      gatewayRefundStatus: 'PENDING',
+      arn: null,
+    });
   });
 
   it('refuses order cancellation refund fallback when cashfreePaymentId is missing', async () => {

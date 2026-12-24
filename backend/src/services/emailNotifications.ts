@@ -23,6 +23,7 @@ export const DEFAULT_DISPATCH_EMAIL_DELAY_MINUTES = 90;
 export const MIN_DISPATCH_EMAIL_DELAY_MINUTES = 60;
 export const MAX_DISPATCH_EMAIL_DELAY_MINUTES = 120;
 export const DEFAULT_DISPATCH_EMAIL_MAX_ATTEMPTS = 5;
+export const STALE_PROCESSING_RECOVERY_MS = 5 * 60_000;
 const RETRY_BACKOFF_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
 const DISPATCH_SWEEP_LOCK_KEY = 'email:dispatch_sweep';
 
@@ -119,13 +120,17 @@ export function createMongoScheduledDispatchEmailStore(): ScheduledDispatchEmail
     },
     async listDuePending(nowMs, limit) {
       const cols = await getCols();
+      const staleCutoffIso = new Date(nowMs - STALE_PROCESSING_RECOVERY_MS).toISOString();
       return cols.scheduledEmails
         .find(
           {
             type: 'order_dispatched',
-            status: 'pending',
             scheduledForMs: { $lte: nowMs },
-            $or: [{ nextRetryAtMs: null }, { nextRetryAtMs: { $lte: nowMs } }],
+            $or: [
+              { status: 'pending', nextRetryAtMs: null },
+              { status: 'pending', nextRetryAtMs: { $lte: nowMs } },
+              { status: 'processing', updatedAt: { $lte: staleCutoffIso } },
+            ],
           },
           { projection: { _id: 0 } }
         )
@@ -350,98 +355,133 @@ export async function processDueDispatchEmails(
     const brand = await getBrandContext();
 
     for (const job of dueJobs) {
-      // Re-fetch authoritative order state so cancellations and latest tracking edits always apply
-      const latestOrder = await hydrateOrder(job.orderId);
-      if (
-        !latestOrder ||
-        latestOrder.isTestOrder ||
-        latestOrder.isDemoOrder ||
-        latestOrder.status !== 'Dispatched' ||
-        !latestOrder.customerEmail?.trim()
-      ) {
-        await store.updateJob(job.id, {
-          status: 'cancelled',
-          cancelledAt: nowIso,
-          updatedAt: nowIso,
-          lastError: latestOrder
-            ? `Order status is ${latestOrder.status}; dispatch email suppressed.`
-            : 'Order not found.',
-        });
-        summary.cancelled += 1;
-        continue;
-      }
-
-      const currentFingerprint = buildTrackingFingerprint(latestOrder);
       const nextAttempts = job.attempts + 1;
-      await store.updateJob(job.id, {
-        status: 'processing',
-        attempts: nextAttempts,
-        lastTrackingFingerprint: currentFingerprint,
-        updatedAt: nowIso,
-      });
+      try {
+        if (job.status === 'processing') {
+          logWarn('email.dispatch_stale_processing_recovered', {
+            orderId: job.orderId,
+            revision: job.revision,
+            previousAttempts: job.attempts,
+          });
+        }
 
-      const content = buildOrderDispatchedEmail({
-        order: latestOrder,
-        storeName: brand.storeName,
-        supportEmail: brand.supportEmail,
-        supportPhone: brand.supportPhone,
-        supportHours: brand.supportHours,
-        baseUrl: brand.baseUrl,
-        isTrackingUpdate: job.revision > 1,
-      });
+        // Re-fetch authoritative order state so cancellations and latest tracking edits always apply
+        const latestOrder = await hydrateOrder(job.orderId);
+        if (
+          !latestOrder ||
+          latestOrder.isTestOrder ||
+          latestOrder.isDemoOrder ||
+          latestOrder.status !== 'Dispatched' ||
+          !latestOrder.customerEmail?.trim()
+        ) {
+          await store.updateJob(job.id, {
+            status: 'cancelled',
+            cancelledAt: nowIso,
+            updatedAt: nowIso,
+            lastError: latestOrder
+              ? `Order status is ${latestOrder.status}; dispatch email suppressed.`
+              : 'Order not found.',
+          });
+          summary.cancelled += 1;
+          continue;
+        }
 
-      const outcome = await dispatchIdempotentTransactionalEmail({
-        dedupKey: job.dedupKey,
-        eventName: job.revision > 1 ? 'email.order_dispatched_update' : 'email.order_dispatched',
-        to: latestOrder.customerEmail,
-        content,
-        claimStore: deps.claimStore,
-        transport: deps.transport,
-        smtpConfigured: deps.smtpConfigured,
-      });
-
-      if (outcome.status === 'sent') {
+        const currentFingerprint = buildTrackingFingerprint(latestOrder);
         await store.updateJob(job.id, {
-          status: 'sent',
-          sentAt: nowIso,
-          nextRetryAtMs: null,
-          lastError: null,
+          status: 'processing',
+          attempts: nextAttempts,
           lastTrackingFingerprint: currentFingerprint,
           updatedAt: nowIso,
         });
-        summary.sent += 1;
-      } else if (outcome.status === 'duplicate') {
-        await store.updateJob(job.id, {
-          status: 'sent',
-          sentAt: nowIso,
-          nextRetryAtMs: null,
-          lastError: null,
-          lastTrackingFingerprint: currentFingerprint,
-          updatedAt: nowIso,
+
+        const content = buildOrderDispatchedEmail({
+          order: latestOrder,
+          storeName: brand.storeName,
+          supportEmail: brand.supportEmail,
+          supportPhone: brand.supportPhone,
+          supportHours: brand.supportHours,
+          baseUrl: brand.baseUrl,
+          isTrackingUpdate: job.revision > 1,
         });
-        summary.duplicates += 1;
-      } else if (outcome.status === 'skipped-no-recipient') {
-        await store.updateJob(job.id, {
-          status: 'cancelled',
-          cancelledAt: nowIso,
-          lastError: 'Missing customer email address.',
-          updatedAt: nowIso,
+
+        const outcome = await dispatchIdempotentTransactionalEmail({
+          dedupKey: job.dedupKey,
+          eventName: job.revision > 1 ? 'email.order_dispatched_update' : 'email.order_dispatched',
+          to: latestOrder.customerEmail,
+          content,
+          claimStore: deps.claimStore,
+          transport: deps.transport,
+          smtpConfigured: deps.smtpConfigured,
         });
-        summary.cancelled += 1;
-      } else {
-        // 'failed' or 'skipped-no-smtp' — keep pending with bounded retry backoff
-        const shouldExhaust = nextAttempts >= job.maxAttempts && outcome.status === 'failed';
+
+        if (outcome.status === 'sent') {
+          await store.updateJob(job.id, {
+            status: 'sent',
+            sentAt: nowIso,
+            nextRetryAtMs: null,
+            lastError: null,
+            lastTrackingFingerprint: currentFingerprint,
+            updatedAt: nowIso,
+          });
+          summary.sent += 1;
+        } else if (outcome.status === 'duplicate') {
+          await store.updateJob(job.id, {
+            status: 'sent',
+            sentAt: nowIso,
+            nextRetryAtMs: null,
+            lastError: null,
+            lastTrackingFingerprint: currentFingerprint,
+            updatedAt: nowIso,
+          });
+          summary.duplicates += 1;
+        } else if (outcome.status === 'skipped-no-recipient') {
+          await store.updateJob(job.id, {
+            status: 'cancelled',
+            cancelledAt: nowIso,
+            lastError: 'Missing customer email address.',
+            updatedAt: nowIso,
+          });
+          summary.cancelled += 1;
+        } else {
+          // 'failed' or 'skipped-no-smtp' — keep pending with bounded retry backoff
+          const shouldExhaust = nextAttempts >= job.maxAttempts && outcome.status === 'failed';
+          const backoffDelay =
+            RETRY_BACKOFF_MS[Math.min(nextAttempts - 1, RETRY_BACKOFF_MS.length - 1)];
+          await store.updateJob(job.id, {
+            status: shouldExhaust ? 'failed' : 'pending',
+            nextRetryAtMs: shouldExhaust ? null : nowMs + backoffDelay,
+            lastError:
+              outcome.status === 'skipped-no-smtp'
+                ? 'SMTP provider is not configured.'
+                : 'Temporary email delivery failure; scheduled for retry.',
+            updatedAt: nowIso,
+          });
+          if (shouldExhaust) {
+            summary.failed += 1;
+            logWarn('email.dispatch_exhausted_retries', {
+              orderId: job.orderId,
+              revision: job.revision,
+              attempts: nextAttempts,
+            });
+          } else {
+            summary.retried += 1;
+          }
+        }
+      } catch (err) {
+        const shouldExhaust = nextAttempts >= job.maxAttempts;
         const backoffDelay =
           RETRY_BACKOFF_MS[Math.min(nextAttempts - 1, RETRY_BACKOFF_MS.length - 1)];
-        await store.updateJob(job.id, {
-          status: shouldExhaust ? 'failed' : 'pending',
-          nextRetryAtMs: shouldExhaust ? null : nowMs + backoffDelay,
-          lastError:
-            outcome.status === 'skipped-no-smtp'
-              ? 'SMTP provider is not configured.'
-              : 'Temporary email delivery failure; scheduled for retry.',
-          updatedAt: nowIso,
-        });
+        const errMessage =
+          err instanceof Error ? err.message.slice(0, 200) : 'Unexpected dispatch email error.';
+        await store
+          .updateJob(job.id, {
+            status: shouldExhaust ? 'failed' : 'pending',
+            attempts: nextAttempts,
+            nextRetryAtMs: shouldExhaust ? null : nowMs + backoffDelay,
+            lastError: errMessage,
+            updatedAt: nowIso,
+          })
+          .catch(() => undefined);
         if (shouldExhaust) {
           summary.failed += 1;
           logWarn('email.dispatch_exhausted_retries', {
@@ -451,6 +491,11 @@ export async function processDueDispatchEmails(
           });
         } else {
           summary.retried += 1;
+          logWarn('email.dispatch_job_error_retried', {
+            orderId: job.orderId,
+            revision: job.revision,
+            attempts: nextAttempts,
+          });
         }
       }
     }
