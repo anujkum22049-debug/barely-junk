@@ -126,8 +126,15 @@ export const HomePage: React.FC = () => {
   }, [navigate]);
 
   const handleBestSellerSelect = useCallback(
-    (product: { id: string }) => {
-      navigate('product', { productId: product.id });
+    (product: { id: string; category?: string; isBestSeller?: boolean }) => {
+      if (product.isBestSeller === true) {
+        navigate('product', { productId: product.id });
+        return;
+      }
+      navigate('shop', {
+        category: product.category && product.category.trim() ? product.category : 'All',
+        search: '',
+      });
     },
     [navigate]
   );

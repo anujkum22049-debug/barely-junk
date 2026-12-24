@@ -19,6 +19,7 @@ export interface CylindricalSnackCard {
   id: string;
   product: Product;
   name: string;
+  subtitle?: string;
   category: string;
   image: string;
   inStock: boolean;
@@ -59,35 +60,64 @@ function matchCanisterKeyword(text: string): string | null {
   return null;
 }
 
+function resolveBestSellerSubtitle(
+  categoryLabel: string,
+  product: Product
+): string | undefined {
+  const categoryLower = categoryLabel.toLowerCase();
+  const candidates = [product.subcategory, product.shortName, product.name];
+
+  for (const raw of candidates) {
+    const cleaned = (raw ?? '').trim();
+    if (!cleaned) continue;
+    const cleanedLower = cleaned.toLowerCase();
+    if (cleanedLower === categoryLower) continue;
+
+    if (categoryLabel && cleanedLower.startsWith(`${categoryLower} `)) {
+      const stripped = cleaned.slice(categoryLabel.length).trim();
+      if (stripped) return stripped;
+      continue;
+    }
+
+    return cleaned;
+  }
+
+  return undefined;
+}
+
 function resolveCarouselCardPresentation(product: Product): {
   image: string;
   label: string;
+  subtitle?: string;
 } {
   const hasCustomLineImage =
     typeof product.productLineImage === 'string' &&
     product.productLineImage.trim().length > 0;
 
-  if (hasCustomLineImage) {
-    return {
-      image: resolveProductLineImage(product),
-      label: product.shortName || product.name,
-    };
-  }
+  const originalCanister = hasCustomLineImage
+    ? null
+    : matchCanisterKeyword(product.category || '') ||
+      matchCanisterKeyword(product.name || '');
 
-  const originalCanister =
-    matchCanisterKeyword(product.category || '') ||
-    matchCanisterKeyword(product.name || '');
+  const image = hasCustomLineImage
+    ? resolveProductLineImage(product)
+    : originalCanister || resolveProductLineImage(product);
 
-  if (originalCanister) {
+  const categoryLabel = product.category?.trim() || '';
+
+  if (product.isBestSeller === true) {
+    const label = categoryLabel || product.shortName?.trim() || product.name;
+    const subtitle = resolveBestSellerSubtitle(label, product);
     return {
-      image: originalCanister,
-      label: product.category?.trim() || product.shortName || product.name,
+      image,
+      label,
+      subtitle,
     };
   }
 
   return {
-    image: resolveProductLineImage(product),
-    label: product.category?.trim() || product.shortName || product.name,
+    image,
+    label: categoryLabel || product.shortName || product.name,
   };
 }
 
@@ -315,7 +345,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
     return products
       .map(
         (p) =>
-          `${p.id}|${getCanonicalCategoryKey(p.category)}|${p.isActive === false ? 0 : 1}|${isProductAvailable(p) ? 1 : 0}|${p.isBestSeller === true ? 1 : 0}|${p.popularityScore ?? 0}|${(p.productLineImage ?? '').trim()}|${p.image ?? ''}`
+          `${p.id}|${getCanonicalCategoryKey(p.category)}|${(p.subcategory ?? '').trim()}|${(p.shortName ?? '').trim()}|${p.isActive === false ? 0 : 1}|${isProductAvailable(p) ? 1 : 0}|${p.isBestSeller === true ? 1 : 0}|${p.popularityScore ?? 0}|${(p.productLineImage ?? '').trim()}|${p.image ?? ''}`
       )
       .sort()
       .join(';;');
@@ -345,6 +375,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         id: product.id,
         product,
         name: presentation.label,
+        subtitle: presentation.subtitle,
         category: product.category,
         image: presentation.image,
         inStock: product.inStock !== false,
@@ -693,7 +724,9 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
           aria-label={
             card.isClone
               ? undefined
-              : `View ${card.product.name}${card.product.isBestSeller === true ? ' (Best Seller)' : ''}`
+              : card.product.isBestSeller === true
+                ? `View ${card.product.name} (Best Seller)`
+                : `Browse ${card.category || card.name} category`
           }
           style={{
             width: initialCardWidthPx,
@@ -715,13 +748,30 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
           {/* Sleek contrast scrim preserving product line artwork */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[34%] sm:h-[30%] bg-gradient-to-t from-[#062C1C]/88 via-[#08482D]/36 to-transparent"
+            className={`pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#062C1C]/90 via-[#08482D]/40 to-transparent ${
+              card.subtitle ? 'h-[40%] sm:h-[36%]' : 'h-[34%] sm:h-[30%]'
+            }`}
           />
 
-          <div className="pointer-events-none absolute inset-x-2 bottom-2 sm:inset-x-3 sm:bottom-3 flex items-center justify-between gap-1 sm:gap-2">
-            <p className="font-display text-[11px] sm:text-[14px] font-bold tracking-tight text-white leading-tight truncate">
-              {card.name}
-            </p>
+          <div
+            className={`pointer-events-none absolute inset-x-2 bottom-2 sm:inset-x-3 sm:bottom-3 flex justify-between gap-1 sm:gap-2 ${
+              card.subtitle ? 'items-end' : 'items-center'
+            }`}
+          >
+            {card.subtitle ? (
+              <div className="min-w-0 leading-[1.08]" data-best-seller-label="true">
+                <p className="font-display text-[11px] sm:text-[13px] font-bold tracking-tight text-white truncate">
+                  {card.name}
+                </p>
+                <p className="font-display text-[9.5px] sm:text-[11px] font-semibold tracking-tight text-[#C7F2CE] truncate mt-0.5">
+                  {card.subtitle}
+                </p>
+              </div>
+            ) : (
+              <p className="font-display text-[11px] sm:text-[14px] font-bold tracking-tight text-white leading-tight truncate">
+                {card.name}
+              </p>
+            )}
             <span
               aria-hidden="true"
               className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white/24 backdrop-blur-md border border-white/35 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"

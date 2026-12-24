@@ -245,6 +245,8 @@ describe('Best Sellers Feature', () => {
     assert.match(carouselSrc, /\[beltKey, cards\.length, uniqueBestSellers\.length\]/);
     assert.match(carouselSrc, /width: initialCardWidthPx/);
     assert.match(carouselSrc, /height: initialCardHeightPx/);
+    assert.match(carouselSrc, /function resolveBestSellerSubtitle/);
+    assert.match(carouselSrc, /data-best-seller-label="true"/);
 
     const homePageSrc = await fs.readFile(
       path.resolve(process.cwd(), 'frontend/src/pages/HomePage.tsx'),
@@ -253,6 +255,8 @@ describe('Best Sellers Feature', () => {
     assert.match(homePageSrc, /className="font-brush"/);
     assert.match(homePageSrc, /fontSize="26"/);
     assert.match(homePageSrc, /M -35,80 Q 300,24 635,80/);
+    assert.match(homePageSrc, /if \(product\.isBestSeller === true\)/);
+    assert.match(homePageSrc, /navigate\('shop',/);
   });
 
   it('implements Best Seller Priority + Automatic Category Fallback across all 6 selection scenarios', () => {
