@@ -421,19 +421,32 @@ describe('Official Production Launch Hardening & Deployment Config', () => {
       'utf-8'
     );
     assert.match(ecosystemText, /NODE_ENV:\s*'production'/);
+    assert.match(ecosystemText, /PORT:\s*3000/);
     assert.match(ecosystemText, /SERVE_FRONTEND:\s*'true'/);
+    assert.match(ecosystemText, /exec_mode:\s*'cluster'/);
+    assert.match(ecosystemText, /wait_ready:\s*true/);
     assert.match(ecosystemText, /dist-server\/server\.mjs/);
 
     const nginxText = await fs.readFile(
       path.join(WORKSPACE_ROOT, 'deploy', 'ec2', 'nginx.conf'),
       'utf-8'
     );
+    assert.match(nginxText, /server\s+127\.0\.0\.1:3000\s+max_fails=0;/);
+    assert.match(nginxText, /keepalive_timeout\s+60s;/);
     assert.match(nginxText, /server_name\s+www\.barelyjunk\.tech;/);
     assert.match(nginxText, /return\s+301\s+https:\/\/barelyjunk\.tech\$request_uri;/);
     assert.match(nginxText, /server_tokens\s+off;/);
     assert.equal(/add_header\s+X-Content-Type-Options/i.test(nginxText), false);
     assert.equal(/add_header\s+Referrer-Policy/i.test(nginxText), false);
     assert.equal(/add_header\s+Cache-Control/i.test(nginxText), false);
+
+    const serverText = await fs.readFile(
+      path.join(WORKSPACE_ROOT, 'backend', 'server.ts'),
+      'utf-8'
+    );
+    assert.match(serverText, /process\.send\('ready'\)/);
+    assert.match(serverText, /server\.keepAliveTimeout\s*=\s*65_000/);
+    assert.match(serverText, /server\.headersTimeout\s*=\s*66_000/);
 
     const sitemapStatic = await fs.readFile(
       path.join(WORKSPACE_ROOT, 'frontend', 'public', 'sitemap.xml'),

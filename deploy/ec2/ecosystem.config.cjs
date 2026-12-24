@@ -19,7 +19,8 @@ module.exports = {
       cwd: USE_BACKEND_DIR ? path.join(REPO_ROOT, 'backend') : REPO_ROOT,
       script: 'dist-server/server.mjs',
       instances: 1,
-      exec_mode: 'fork',
+      exec_mode: 'cluster',
+      wait_ready: true,
       autorestart: true,
       watch: false,
       node_args: '--max-old-space-size=512',
@@ -31,7 +32,7 @@ module.exports = {
       merge_logs: true,
       time: true,
       kill_timeout: 10000,
-      listen_timeout: 10000,
+      listen_timeout: 20000,
     },
   ],
 };

@@ -1048,7 +1048,15 @@ export async function startServer() {
       dbConfigured,
       serveFrontend: isProd ? process.env.SERVE_FRONTEND !== 'false' : true,
     });
+    // Notify PM2 (wait_ready: true) only after port 3000 is bound and ready to accept traffic
+    if (typeof process.send === 'function') {
+      process.send('ready');
+    }
   });
+  // Keep Node idle timeouts strictly above Nginx upstream keepalive_timeout (60s)
+  // so Nginx closes pooled sockets first instead of hitting closed connections (502).
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   const shutdown = () => {
     if (expiryTimer) {
@@ -1073,6 +1081,8 @@ export async function startServer() {
         .then(() => closeDatabasePool())
         .finally(() => process.exit(0));
     });
+    // Release idle Nginx keepalive connections immediately so graceful reload finishes promptly
+    server.closeIdleConnections?.();
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
