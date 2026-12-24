@@ -360,6 +360,14 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
     });
   }, [uniqueBestSellers, beltCount]);
 
+  const beltKey = useMemo(() => cards.map((c) => c.key).join('|'), [cards]);
+  const initialCardMetrics = useMemo(
+    () => computeMetrics(viewportMetrics.width, viewportMetrics.height),
+    [viewportMetrics.width, viewportMetrics.height]
+  );
+  const initialCardWidthPx = `${(initialCardMetrics.cardW * initialCardMetrics.u).toFixed(2)}px`;
+  const initialCardHeightPx = `${(initialCardMetrics.cardH * initialCardMetrics.u).toFixed(2)}px`;
+
   const cardsRef = useRef<CylindricalSnackCard[]>(cards);
   cardsRef.current = cards;
 
@@ -649,7 +657,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       window.removeEventListener('pointerup', handlePointerEnd);
       window.removeEventListener('pointercancel', handlePointerEnd);
     };
-  }, [cards.length, uniqueBestSellers.length]);
+  }, [beltKey, cards.length, uniqueBestSellers.length]);
 
   if (cards.length === 0) {
     return null;
@@ -686,6 +694,10 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
               ? undefined
               : `View ${card.product.name}${card.product.isBestSeller === true ? ' (Best Seller)' : ''}`
           }
+          style={{
+            width: initialCardWidthPx,
+            height: initialCardHeightPx,
+          }}
           className="group absolute top-0 left-0 rounded-[16px] bg-[#E4ECDA] dark:bg-[#2E3339] overflow-hidden backface-hidden shadow-[0_14px_30px_-18px_rgba(8,72,45,0.28)] dark:shadow-[0_16px_34px_-16px_rgba(0,0,0,0.68)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] will-change-transform text-left"
         >
           <CanisterCardImage card={card} priorityHigh={index < 6} />

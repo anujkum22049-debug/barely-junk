@@ -240,12 +240,18 @@ describe('Best Sellers Feature', () => {
     assert.equal(carouselSrc.includes('shouldWrapLoop'), false);
     assert.equal(carouselSrc.includes('halfGroupU'), false);
 
+    assert.match(carouselSrc, /const beltKey = useMemo/);
+    assert.match(carouselSrc, /\[beltKey, cards\.length, uniqueBestSellers\.length\]/);
+    assert.match(carouselSrc, /width: initialCardWidthPx/);
+    assert.match(carouselSrc, /height: initialCardHeightPx/);
+
     const homePageSrc = await fs.readFile(
       path.resolve(process.cwd(), 'frontend/src/pages/HomePage.tsx'),
       'utf-8'
     );
-    assert.match(homePageSrc, /className="font-note"/);
-    assert.equal(homePageSrc.includes('className="font-brush"'), false);
+    assert.match(homePageSrc, /className="font-brush"/);
+    assert.match(homePageSrc, /fontSize="26"/);
+    assert.match(homePageSrc, /M -35,80 Q 300,24 635,80/);
   });
 
   it('implements Best Seller Priority + Automatic Category Fallback across all 6 selection scenarios', () => {

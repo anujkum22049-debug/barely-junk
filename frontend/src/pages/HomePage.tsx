@@ -163,13 +163,13 @@ export const HomePage: React.FC = () => {
                 aria-label="Your cravings won't wait. Why should you?"
               >
                 <defs>
-                  <path id="bj-craving-arc" d="M 32,70 Q 300,34 568,70" />
+                  <path id="bj-craving-arc" d="M -35,80 Q 300,24 635,80" />
                   <linearGradient id="bj-craving-emerald" x1="0%" y1="0%" x2="100%" y2="0%">
                     <stop offset="0%" stopColor={isDark ? '#7CC46F' : '#08482D'} />
                     <stop offset="55%" stopColor={isDark ? '#A6E099' : '#15803D'} />
                     <stop offset="100%" stopColor={isDark ? '#65B87A' : '#0A5C38'} />
                   </linearGradient>
-                  <filter id="bj-paint-brush" x="-6%" y="-20%" width="112%" height="140%">
+                  <filter id="bj-paint-brush" x="-15%" y="-20%" width="130%" height="140%">
                     <feTurbulence
                       type="fractalNoise"
                       baseFrequency="0.16 0.24"
@@ -226,10 +226,9 @@ export const HomePage: React.FC = () => {
                 </g>
 
                 <text
-                  className="font-note"
-                  fontSize="30"
-                  fontWeight="600"
-                  letterSpacing="0.15"
+                  className="font-brush"
+                  fontSize="26"
+                  letterSpacing="0.35"
                   filter="url(#bj-paint-brush)"
                   paintOrder="stroke"
                   stroke={isDark ? '#1B1E21' : '#F5F8EF'}
