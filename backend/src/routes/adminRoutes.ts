@@ -4407,6 +4407,15 @@ export const createAdminProductSchema = z.object({
       message: 'Product image must be an uploaded image, built-in key, /assets path, or https URL.',
     })
     .default('brand-makhana-bowl'),
+  productLineImage: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((val) => val.length === 0 || isSafeProductImageValue(val), {
+      message: 'Product line image must be an uploaded image, built-in key, /assets path, or https URL.',
+    })
+    .nullable()
+    .optional(),
   gallery: z
     .array(
       z
@@ -4500,6 +4509,9 @@ router.post('/products', async (req: AuthRequest, res, next) => {
         fullDescription: data.fullDescription,
         ingredients: data.ingredients,
         imageKey,
+        ...(data.productLineImage !== undefined
+          ? { productLineImage: data.productLineImage?.trim() || null }
+          : {}),
         galleryKeysJson: JSON.stringify(galleryKeys),
         defaultSize: resolvedDefaultSize,
         isBestSeller: data.isBestSeller,
@@ -4602,6 +4614,15 @@ export const patchProductSchema = z.object({
     .refine(isSafeProductImageValue, {
       message: 'Product image must be an uploaded image, built-in key, /assets path, or https URL.',
     })
+    .optional(),
+  productLineImage: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((val) => val.length === 0 || isSafeProductImageValue(val), {
+      message: 'Product line image must be an uploaded image, built-in key, /assets path, or https URL.',
+    })
+    .nullable()
     .optional(),
   gallery: z
     .array(
@@ -4818,6 +4839,9 @@ router.patch('/products/:id', async (req: AuthRequest, res, next) => {
               : {}),
             ...(data.ingredients !== undefined ? { ingredients: data.ingredients } : {}),
             ...(data.image !== undefined ? { imageKey: data.image } : {}),
+            ...(data.productLineImage !== undefined
+              ? { productLineImage: data.productLineImage?.trim() || null }
+              : {}),
             ...(data.gallery !== undefined
               ? { galleryKeysJson: JSON.stringify(data.gallery) }
               : {}),

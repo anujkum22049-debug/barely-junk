@@ -31,9 +31,14 @@ export function resolveCatalogImage(imageOrKey: string, fallbackProductId?: stri
 }
 
 export function hydrateBackendProduct(raw: Product): Product {
+  const rawLineImage =
+    typeof raw.productLineImage === 'string' ? raw.productLineImage.trim() : '';
   return {
     ...raw,
     image: resolveCatalogImage(raw.image, raw.id),
+    productLineImage: rawLineImage
+      ? resolveCatalogImage(rawLineImage, raw.id)
+      : undefined,
     gallery: raw.gallery.map((g) => resolveCatalogImage(g, raw.id)),
   };
 }
@@ -152,7 +157,9 @@ export function getPackPricing(
 }
 
 export {
+  getBestSellerLineProducts,
   interleaveProductsByCategory,
+  resolveProductLineImage,
   sortProductsInStockFirst,
 } from '../../../shared/catalogInterleave.ts';
 

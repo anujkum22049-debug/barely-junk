@@ -117,13 +117,20 @@ const InteractiveBrushWordmark: React.FC<InteractiveWordmarkProps> = ({
 };
 
 export const HomePage: React.FC = () => {
-  const { navigate } = useStore();
+  const { products, navigate } = useStore();
   const { isDark } = useTheme();
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const handleHeroCardSelect = useCallback(() => {
     navigate('shop', { category: 'All', search: '' });
   }, [navigate]);
+
+  const handleBestSellerSelect = useCallback(
+    (product: { id: string }) => {
+      navigate('product', { productId: product.id });
+    },
+    [navigate]
+  );
 
   return (
     <div className="bg-transparent">
@@ -219,9 +226,10 @@ export const HomePage: React.FC = () => {
                 </g>
 
                 <text
-                  className="font-brush"
-                  fontSize="26"
-                  letterSpacing="0.35"
+                  className="font-note"
+                  fontSize="30"
+                  fontWeight="600"
+                  letterSpacing="0.15"
                   filter="url(#bj-paint-brush)"
                   paintOrder="stroke"
                   stroke={isDark ? '#1B1E21' : '#F5F8EF'}
@@ -344,9 +352,12 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        {/* 5. Full-Width Curved Cylindrical Carousel */}
+        {/* 5. Full-Width Curved Best Sellers Product Line */}
         <div className="mt-0">
-          <CylindricalHeroCarousel onSelectCard={handleHeroCardSelect} />
+          <CylindricalHeroCarousel
+            products={products}
+            onSelectProduct={handleBestSellerSelect}
+          />
         </div>
       </section>
 

@@ -56,6 +56,12 @@ function sanitizeCachedProduct(raw: unknown): Product | null {
     ? candidate.gallery.map((g) => sanitizeSafeImageValue(String(g ?? ''), safeImage))
     : [safeImage];
 
+  const rawProductLineImage =
+    typeof candidate.productLineImage === 'string' ? candidate.productLineImage.trim() : '';
+  const safeProductLineImage = rawProductLineImage
+    ? sanitizeSafeImageValue(rawProductLineImage, '')
+    : '';
+
   return {
     id: candidate.id,
     slug: candidate.slug || candidate.id,
@@ -69,6 +75,7 @@ function sanitizeCachedProduct(raw: unknown): Product | null {
     fullDescription: typeof candidate.fullDescription === 'string' ? candidate.fullDescription : '',
     ingredients: typeof candidate.ingredients === 'string' ? candidate.ingredients : '',
     image: safeImage,
+    ...(safeProductLineImage ? { productLineImage: safeProductLineImage } : {}),
     gallery: safeGallery,
     prices: candidate.prices,
     availableSizes: candidate.availableSizes,

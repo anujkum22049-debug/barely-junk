@@ -23,11 +23,13 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Star,
   Trash2,
   Users,
   X,
   XCircle,
 } from 'lucide-react';
+import { AdminBestSellersTab } from '../components/AdminBestSellersTab';
 import { AdminInventoryTab } from '../components/AdminInventoryTab';
 import { AdminProductsTab } from '../components/AdminProductsTab';
 import { AdminSystemHealthTab } from '../components/AdminSystemHealthTab';
@@ -97,6 +99,7 @@ type AdminTab =
   | 'overview'
   | 'orders'
   | 'inventory'
+  | 'best-sellers'
   | 'products'
   | 'customers'
   | 'refunds'
@@ -110,6 +113,7 @@ const ADMIN_NAV_ITEMS: { id: AdminTab; label: string; icon: React.ReactNode }[] 
   { id: 'orders', label: 'Orders', icon: <Package className="w-4 h-4" /> },
   { id: 'products', label: 'Products', icon: <ShoppingBag className="w-4 h-4" /> },
   { id: 'inventory', label: 'Inventory', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'best-sellers', label: 'Best Sellers', icon: <Star className="w-4 h-4" /> },
   { id: 'customers', label: 'Customers', icon: <Users className="w-4 h-4" /> },
   { id: 'refunds', label: 'Refunds', icon: <RotateCcw className="w-4 h-4" /> },
   { id: 'reviews', label: 'Rating Moderation', icon: <MessageSquare className="w-4 h-4" /> },
@@ -2694,6 +2698,20 @@ export const AdminPage: React.FC = () => {
                   refreshInventoryAndOverview();
                   refreshAuditTrail();
                 }}
+                showToast={showToast}
+              />
+            )}
+
+            {/* BEST SELLERS MANAGEMENT MODULE */}
+            {activeTab === 'best-sellers' && (
+              <AdminBestSellersTab
+                products={products}
+                onProductsChange={setProducts}
+                onCatalogMutated={() => {
+                  void refreshCatalog({ forceDbCheck: true });
+                  refreshAuditTrail();
+                }}
+                onReauthRequired={openStepUpModalIfRequired}
                 showToast={showToast}
               />
             )}

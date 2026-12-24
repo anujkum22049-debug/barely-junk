@@ -1,69 +1,97 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
+import {
+  getBestSellerLineProducts,
+  interleaveProductsByCategory,
+  PRODUCT_LINE_CARD_HEIGHT,
+  PRODUCT_LINE_CARD_WIDTH,
+  resolveProductLineImage,
+} from '../../../shared/catalogInterleave.ts';
+import canisterChocolateImg from '../assets/images/bj_canister_chocolate_1797265329331.jpg';
+import canisterWafersImg from '../assets/images/bj_canister_wafers_1797265329141.jpg';
 import { HERO_CANISTER_IMAGES } from '../data/products';
+import type { Product } from '../types';
 
 export interface CylindricalSnackCard {
+  key: string;
   id: string;
-  slotKey: string;
+  product: Product;
+  name: string;
   category: string;
-  flavor: string;
   image: string;
-  fallbackSearch: string;
+  inStock: boolean;
+  isClone: boolean;
 }
 
-const CANISTER_CATALOG: Omit<CylindricalSnackCard, 'slotKey'>[] = [
-  {
-    id: 'makhana-tangy-masala',
-    category: 'Makhana',
-    flavor: 'Tangy Masala',
-    image: HERO_CANISTER_IMAGES.makhana,
-    fallbackSearch: 'Tangy Masala',
-  },
-  {
-    id: 'chips-classic-salted',
-    category: 'Chips',
-    flavor: 'Classic Salted',
-    image: HERO_CANISTER_IMAGES.chips,
-    fallbackSearch: 'Potato Chips',
-  },
-  {
-    id: 'cookies-choco-chip',
-    category: 'Cookies',
-    flavor: 'Choco Chip',
-    image: HERO_CANISTER_IMAGES.cookies,
-    fallbackSearch: 'Cookies',
-  },
-  {
-    id: 'nuts-almond-cashew',
-    category: 'Nuts',
-    flavor: 'Almond & Cashew',
-    image: HERO_CANISTER_IMAGES.nuts,
-    fallbackSearch: 'Nuts',
-  },
-  {
-    id: 'popcorns-sea-salt',
-    category: 'Popcorns',
-    flavor: 'Himalayan Sea Salt',
-    image: HERO_CANISTER_IMAGES.popcorns,
-    fallbackSearch: 'Popcorn',
-  },
-  {
-    id: 'namkeen-chatpata-mix',
-    category: 'Namkeen',
-    flavor: 'Chatpata Mix',
-    image: HERO_CANISTER_IMAGES.namkeen,
-    fallbackSearch: 'Namkeen',
-  },
-];
+function matchCanisterKeyword(text: string): string | null {
+  const normalized = text.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized.includes('makhana') || normalized.includes('fox nut')) {
+    return HERO_CANISTER_IMAGES.makhana;
+  }
+  if (normalized.includes('namkeen') || normalized.includes('mixture') || normalized.includes('sev')) {
+    return HERO_CANISTER_IMAGES.namkeen;
+  }
+  if (normalized.includes('chip') || normalized.includes('potato')) {
+    return HERO_CANISTER_IMAGES.chips;
+  }
+  if (normalized.includes('cookie') || normalized.includes('biscuit')) {
+    return HERO_CANISTER_IMAGES.cookies;
+  }
+  if (
+    normalized.includes('nut') ||
+    normalized.includes('almond') ||
+    normalized.includes('cashew')
+  ) {
+    return HERO_CANISTER_IMAGES.nuts;
+  }
+  if (normalized.includes('popcorn')) {
+    return HERO_CANISTER_IMAGES.popcorns;
+  }
+  if (normalized.includes('chocolat') || normalized.includes('cocoa') || normalized.includes('cacao')) {
+    return canisterChocolateImg;
+  }
+  if (normalized.includes('wafer')) {
+    return canisterWafersImg;
+  }
+  return null;
+}
 
-// 12-slot seamless cylindrical loop with 6-card separation so identical flavors never neighbor
-export const CYLINDRICAL_SNACK_CARDS: CylindricalSnackCard[] = [
-  ...CANISTER_CATALOG.map((item) => ({ ...item, slotKey: `${item.id}-a` })),
-  ...CANISTER_CATALOG.map((item) => ({ ...item, slotKey: `${item.id}-b` })),
-];
+function resolveCarouselCardPresentation(product: Product): {
+  image: string;
+  label: string;
+} {
+  const hasCustomLineImage =
+    typeof product.productLineImage === 'string' &&
+    product.productLineImage.trim().length > 0;
+
+  if (hasCustomLineImage) {
+    return {
+      image: resolveProductLineImage(product),
+      label: product.shortName || product.name,
+    };
+  }
+
+  const originalCanister =
+    matchCanisterKeyword(product.category || '') ||
+    matchCanisterKeyword(product.name || '');
+
+  if (originalCanister) {
+    return {
+      image: originalCanister,
+      label: product.category?.trim() || product.shortName || product.name,
+    };
+  }
+
+  return {
+    image: resolveProductLineImage(product),
+    label: product.category?.trim() || product.shortName || product.name,
+  };
+}
 
 interface CylindricalHeroCarouselProps {
-  onSelectCard: (card: CylindricalSnackCard) => void;
+  products: Product[];
+  onSelectProduct: (product: Product) => void;
 }
 
 interface StageMetrics {
@@ -108,8 +136,8 @@ function computeMetrics(widthPx: number, heightPx: number): StageMetrics {
   }
 
   const u = Math.max(0.68, Math.min(widthPx / 1440, heightPx / 880, 1.08));
-  const cardW = 176;
-  const cardH = 242;
+  const cardW = PRODUCT_LINE_CARD_WIDTH;
+  const cardH = PRODUCT_LINE_CARD_HEIGHT;
   const baseTopPx = 98 * u;
   const bandH = Math.round((98 + cardH + 24) * u);
   return {
@@ -178,9 +206,9 @@ const CanisterCardImage: React.FC<{
     return (
       <div className="w-full h-full bg-gradient-to-br from-[#DAE7C7] to-[#B7CFA1] dark:from-[#30353C] dark:to-[#294434] flex flex-col items-center justify-center p-4 text-center">
         <span className="font-display text-sm sm:text-base font-bold text-[#08482D] dark:text-[#8FE09F]">
-          {card.category}
+          {card.name}
         </span>
-        <span className="mt-1 text-xs text-[#08482D]/80 dark:text-[#B8C0C8]">{card.flavor}</span>
+        <span className="mt-1 text-xs text-[#08482D]/80 dark:text-[#B8C0C8]">{card.category}</span>
       </div>
     );
   }
@@ -201,9 +229,9 @@ const CanisterCardImage: React.FC<{
       <img
         ref={imgRef}
         src={effectiveSrc}
-        alt={`Barely Junk ${card.category} cylindrical canister — ${card.flavor}`}
-        width={540}
-        height={723}
+        alt={`Barely Junk ${card.name}`}
+        width={PRODUCT_LINE_CARD_WIDTH * 3}
+        height={PRODUCT_LINE_CARD_HEIGHT * 3}
         draggable={false}
         referrerPolicy="no-referrer"
         loading="eager"
@@ -224,39 +252,100 @@ const CanisterCardImage: React.FC<{
   );
 };
 
+const MIN_BELT_SLOTS = 12;
+
+function computeRequiredBeltCount(
+  uniqueCount: number,
+  metrics: StageMetrics
+): number {
+  if (uniqueCount <= 0) return 0;
+  const visibleWithBufferPx = metrics.stageWidth / metrics.u + metrics.cardW * 4;
+  const minSlots = Math.max(
+    MIN_BELT_SLOTS,
+    Math.ceil(visibleWithBufferPx / metrics.pitch)
+  );
+  const cycles = Math.max(1, Math.ceil(minSlots / uniqueCount));
+  return uniqueCount * cycles;
+}
+
 export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = ({
-  onSelectCard,
+  products,
+  onSelectProduct,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const scrollURef = useRef<number>(0);
   const [bandHeightPx, setBandHeightPx] = useState<number>(356);
+  const [viewportMetrics, setViewportMetrics] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth || 1440 : 1440,
+    height: typeof window !== 'undefined' ? window.innerHeight || 900 : 900,
+  }));
 
-  const onSelectRef = useRef(onSelectCard);
-  onSelectRef.current = onSelectCard;
+  const onSelectRef = useRef(onSelectProduct);
+  onSelectRef.current = onSelectProduct;
+
+  const uniqueBestSellers = useMemo<Product[]>(
+    () => interleaveProductsByCategory(getBestSellerLineProducts(products)),
+    [products]
+  );
+
+  const beltCount = useMemo(() => {
+    if (uniqueBestSellers.length === 0) return 0;
+    const metrics = computeMetrics(viewportMetrics.width, viewportMetrics.height);
+    return computeRequiredBeltCount(uniqueBestSellers.length, metrics);
+  }, [uniqueBestSellers.length, viewportMetrics.width, viewportMetrics.height]);
+
+  const cards = useMemo<CylindricalSnackCard[]>(() => {
+    if (uniqueBestSellers.length === 0 || beltCount === 0) return [];
+    const baseItems = uniqueBestSellers.map((product) => {
+      const presentation = resolveCarouselCardPresentation(product);
+      return {
+        id: product.id,
+        product,
+        name: presentation.label,
+        category: product.category,
+        image: presentation.image,
+        inStock: product.inStock !== false,
+      };
+    });
+
+    return Array.from({ length: beltCount }, (_, slotIndex) => {
+      const base = baseItems[slotIndex % baseItems.length];
+      return {
+        ...base,
+        key: `${base.id}-${slotIndex}`,
+        isClone: slotIndex >= baseItems.length,
+      };
+    });
+  }, [uniqueBestSellers, beltCount]);
+
+  const cardsRef = useRef<CylindricalSnackCard[]>(cards);
+  cardsRef.current = cards;
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    // Pre-warm unique canister assets once so all 12 carousel slots render from cache immediately
-    const preloaded = CANISTER_CATALOG.map((item) => {
+    if (typeof window === 'undefined' || uniqueBestSellers.length === 0) return;
+    const preloaded = uniqueBestSellers.map((product) => {
       const img = new window.Image();
       img.decoding = 'async';
-      img.src = item.image;
+      img.src = resolveCarouselCardPresentation(product).image;
       return img;
     });
     return () => {
       preloaded.length = 0;
     };
-  }, []);
+  }, [uniqueBestSellers]);
 
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage) return;
+    const cardCount = cards.length;
+    if (!stage || cardCount === 0) return;
+
+    cardRefs.current.length = cardCount;
 
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const cardCount = CYLINDRICAL_SNACK_CARDS.length;
     const prevOpacity = new Array<number>(cardCount).fill(-1);
     const prevZ = new Array<number>(cardCount).fill(-1);
 
@@ -264,7 +353,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       stage.clientWidth || window.innerWidth || 1280,
       window.innerHeight || 900
     );
-    let scrollU = 0;
+    let scrollU = scrollURef.current;
     let velocityU = 0;
     let currentAutoSpeed = prefersReducedMotion ? 0 : metrics.autoSpeed;
     let hovered = false;
@@ -311,12 +400,12 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         const xU = m.centerX + t * (1 + 0.052 * qCenter * qCenter);
         const q = (xU - m.centerX) / m.halfSpan;
         const absQ = Math.abs(q);
-        // Smooth continuous arc past |q| = 1 so ultrawide outer cards keep curving instead of flattening
         const d = absQ <= 1 ? absQ : 1 + Math.tanh((absQ - 1) * 1.15) * 0.42;
         const d2 = d * d;
 
         const leftPx = (xU - halfCardWU) * m.u + centerOffsetPx;
-        const offscreen = leftPx + cardWPx * 1.45 < -110 || leftPx - cardWPx * 0.45 > m.stageWidth + 110;
+        const offscreen =
+          leftPx + cardWPx * 1.45 < -110 || leftPx - cardWPx * 0.45 > m.stageWidth + 110;
 
         if (offscreen) {
           if (prevOpacity[i] !== 0) {
@@ -331,7 +420,6 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         const rotateY = -Math.max(-1.28, Math.min(1.28, q)) * m.maxRotateY;
         const scale = 1 + m.scaleBoost * d2;
 
-        // Pure compositor transform — zero layout reflow or SVG clipPath re-rasterization
         el.style.transform = `translate3d(${leftPx.toFixed(2)}px, ${topPx.toFixed(2)}px, 0) perspective(1100px) rotateY(${rotateY.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
 
         if (prevOpacity[i] !== 1) {
@@ -354,6 +442,12 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       metrics = computeMetrics(nextW, nextH);
       applyStaticCardSizes();
       layoutCards();
+
+      // Only notify React when required seamless belt slot count actually changes (prevents jitter on resize)
+      const needed = computeRequiredBeltCount(uniqueBestSellers.length, metrics);
+      if (needed !== cardCount) {
+        setViewportMetrics({ width: nextW, height: nextH });
+      }
     };
 
     syncMetrics();
@@ -373,7 +467,6 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
             ? metrics.autoSpeed * 0.28
             : metrics.autoSpeed;
 
-        // Ease auto-drift smoothly instead of snapping after momentum release
         currentAutoSpeed +=
           (targetAuto - currentAutoSpeed) * (1 - Math.exp(-3.4 * dt));
 
@@ -385,6 +478,8 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         } else {
           velocityU = 0;
         }
+
+        scrollURef.current = scrollU;
       }
 
       if (!themeTransitionActive) {
@@ -414,8 +509,8 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
 
       const deltaU = -dxPx / metrics.u;
       scrollU += deltaU;
+      scrollURef.current = scrollU;
 
-      // Exponentially smoothed release velocity clamped against pointer jitter spikes
       const instVelocity = Math.max(-2400, Math.min(2400, deltaU / dt));
       const alpha = 1 - Math.exp(-18 * dt);
       velocityU = velocityU * (1 - alpha) + instVelocity * alpha;
@@ -439,9 +534,9 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
 
       if (clickedIndex !== null) {
         velocityU = 0;
-        const card = CYLINDRICAL_SNACK_CARDS[clickedIndex];
+        const card = cardsRef.current[clickedIndex];
         if (card) {
-          onSelectRef.current(card);
+          onSelectRef.current(card.product);
         }
       }
     };
@@ -467,7 +562,6 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
     };
 
     const handleWheel = (e: WheelEvent) => {
-      // Smoothly respond to horizontal trackpad/wheel swipes without blocking vertical page scroll
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 1) {
         e.preventDefault();
         const impulse = (e.deltaX / metrics.u) * 3.2;
@@ -492,6 +586,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
     window.addEventListener('pointercancel', handlePointerEnd);
 
     return () => {
+      scrollURef.current = scrollU;
       cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', syncMetrics);
@@ -503,7 +598,11 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
       window.removeEventListener('pointerup', handlePointerEnd);
       window.removeEventListener('pointercancel', handlePointerEnd);
     };
-  }, []);
+  }, [cards.length, uniqueBestSellers.length]);
+
+  if (cards.length === 0) {
+    return null;
+  }
 
   return (
     <div
@@ -513,28 +612,30 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
         touchAction: 'pan-y',
       }}
       className="isolate relative z-0 w-full overflow-x-clip overflow-y-visible select-none"
-      aria-label="Barely Junk cylindrical snack canister showcase carousel"
+      aria-label="Barely Junk best sellers product showcase carousel"
     >
-      {CYLINDRICAL_SNACK_CARDS.map((card, index) => (
+      {cards.map((card, index) => (
         <button
-          key={card.slotKey}
+          key={card.key}
           ref={(el) => {
             cardRefs.current[index] = el;
           }}
           type="button"
+          tabIndex={card.isClone ? -1 : 0}
+          aria-hidden={card.isClone ? true : undefined}
           data-carousel-index={index}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              onSelectCard(card);
+              onSelectProduct(card.product);
             }
           }}
-          aria-label={`Shop ${card.category} snacks`}
+          aria-label={card.isClone ? undefined : `View ${card.product.name}`}
           className="group absolute top-0 left-0 rounded-[16px] bg-[#E4ECDA] dark:bg-[#2E3339] overflow-hidden backface-hidden shadow-[0_14px_30px_-18px_rgba(8,72,45,0.28)] dark:shadow-[0_16px_34px_-16px_rgba(0,0,0,0.68)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] will-change-transform text-left"
         >
           <CanisterCardImage card={card} priorityHigh={index < 6} />
 
-          {/* Sleek contrast scrim preserving canister artwork */}
+          {/* Sleek contrast scrim preserving product line artwork */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 bottom-0 h-[34%] sm:h-[30%] bg-gradient-to-t from-[#062C1C]/88 via-[#08482D]/36 to-transparent"
@@ -542,7 +643,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
 
           <div className="pointer-events-none absolute inset-x-2 bottom-2 sm:inset-x-3 sm:bottom-3 flex items-center justify-between gap-1 sm:gap-2">
             <p className="font-display text-[11px] sm:text-[14px] font-bold tracking-tight text-white leading-tight truncate">
-              {card.category}
+              {card.name}
             </p>
             <span
               aria-hidden="true"

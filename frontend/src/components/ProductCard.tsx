@@ -92,10 +92,19 @@ export const ProductCard: React.FC<ProductCardProps> = memo(({
             className="w-full h-full object-contain object-center transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
           />
 
-          {!inStock && (
-            <span className="absolute top-2.5 right-2.5 z-10 px-2.5 py-0.5 rounded-full bg-white/95 dark:bg-[#262A2F]/95 border border-[#D6E1C8] dark:border-[#454C56] text-[#101410] dark:text-[#F4F6F4] text-[11px] font-medium">
-              Out of Stock
-            </span>
+          {(product.isBestSeller === true || !inStock) && (
+            <div className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-10 flex flex-col items-end gap-1 pointer-events-none">
+              {product.isBestSeller === true && (
+                <span className="px-2 py-0.5 rounded-full bg-[#F2F7EB]/95 dark:bg-[#1E3126]/95 border border-[#CFE0B9] dark:border-[#3A5A46] text-[#08482D] dark:text-[#8FE09F] text-[10px] sm:text-[10.5px] font-semibold tracking-[0.01em] leading-tight">
+                  Best Seller
+                </span>
+              )}
+              {!inStock && (
+                <span className="px-2 py-0.5 rounded-full bg-white/95 dark:bg-[#262A2F]/95 border border-[#D6E1C8] dark:border-[#454C56] text-[#101410] dark:text-[#F4F6F4] text-[10px] sm:text-[10.5px] font-medium leading-tight">
+                  Out of Stock
+                </span>
+              )}
+            </div>
           )}
         </div>
 

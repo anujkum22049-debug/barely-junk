@@ -254,6 +254,7 @@ export function updateAdminProduct(
     fullDescription?: string;
     ingredients?: string;
     image?: string;
+    productLineImage?: string | null;
     gallery?: string[];
     defaultSize?: PackSize;
     isBestSeller?: boolean;

@@ -41,6 +41,7 @@ export interface Product {
   fullDescription: string;
   ingredients: string;
   image: string;
+  productLineImage?: string;
   gallery: string[];
   prices: Record<PackSize, { price: number; mrp: number }>;
   availableSizes: PackSize[];

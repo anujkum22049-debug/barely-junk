@@ -100,6 +100,7 @@ export function serializeProduct(
     fullDescription: string;
     ingredients: string;
     imageKey: string;
+    productLineImage?: string | null;
     galleryKeysJson: string;
     defaultSize: string;
     isBestSeller: boolean;
@@ -180,6 +181,9 @@ export function serializeProduct(
     fullDescription: productRow.fullDescription,
     ingredients: productRow.ingredients,
     image: productRow.imageKey,
+    ...(typeof productRow.productLineImage === 'string' && productRow.productLineImage.trim()
+      ? { productLineImage: productRow.productLineImage.trim() }
+      : {}),
     gallery: safeParseJson<string[]>(productRow.galleryKeysJson, [productRow.imageKey]),
     prices,
     availableSizes,

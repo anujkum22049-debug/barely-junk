@@ -97,6 +97,7 @@ export interface ProductDoc {
   fullDescription: string;
   ingredients: string;
   imageKey: string;
+  productLineImage?: string | null;
   galleryKeysJson: string;
   defaultSize: string;
   isBestSeller: boolean;

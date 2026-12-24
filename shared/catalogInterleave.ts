@@ -55,6 +55,41 @@ export function sortProductsInStockFirst<T extends Product>(products: readonly T
     : inStock.concat(outOfStock);
 }
 
+export const PRODUCT_LINE_CARD_WIDTH = 176;
+export const PRODUCT_LINE_CARD_HEIGHT = 242;
+
+/**
+ * Returns active, deduplicated Best Seller products for the homepage moving product line.
+ * - Filters strictly to `isActive !== false` and `isBestSeller === true`.
+ * - Deduplicates by product `id` so the same product never appears twice.
+ * - Applies stable in-stock-first sorting while preserving relative order inside each group.
+ */
+export function getBestSellerLineProducts<T extends Product>(products: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const eligible: T[] = [];
+
+  for (const product of products) {
+    if (product.isActive === false) continue;
+    if (product.isBestSeller !== true) continue;
+    if (seen.has(product.id)) continue;
+    seen.add(product.id);
+    eligible.push(product);
+  }
+
+  return sortProductsInStockFirst(eligible);
+}
+
+/**
+ * Returns the dedicated Product Line image if configured, falling back to the original product image.
+ */
+export function resolveProductLineImage(
+  product: Pick<Product, 'image' | 'productLineImage'>
+): string {
+  const special =
+    typeof product.productLineImage === 'string' ? product.productLineImage.trim() : '';
+  return special || product.image;
+}
+
 function interleaveCategoryGroup<T extends Product>(products: T[]): T[] {
   if (products.length <= 1) {
     return products.slice();
