@@ -240,6 +240,7 @@ describe('Best Sellers Feature', () => {
     assert.equal(carouselSrc.includes('shouldWrapLoop'), false);
     assert.equal(carouselSrc.includes('halfGroupU'), false);
 
+    assert.match(carouselSrc, /fallbackToActiveWhenNoInStock: true/);
     assert.match(carouselSrc, /const beltKey = useMemo/);
     assert.match(carouselSrc, /\[beltKey, cards\.length, uniqueBestSellers\.length\]/);
     assert.match(carouselSrc, /width: initialCardWidthPx/);
@@ -357,7 +358,7 @@ describe('Best Sellers Feature', () => {
     const s5 = selectProductLineItems(s5Catalog, { rng: makeSeededRng(11) });
     assert.equal(new Set(s5.map((p) => p.id)).size, s5.length);
 
-    // Scenario 6: Empty, ineligible-only, and single-product catalogs handled gracefully
+    // Scenario 6: Empty, ineligible-only, all-out-of-stock active fallback, and single-product catalogs
     assert.deepEqual(selectProductLineItems([]), []);
     assert.deepEqual(
       selectProductLineItems([
@@ -366,6 +367,23 @@ describe('Best Sellers Feature', () => {
       ]),
       []
     );
+    const activeFallback = selectProductLineItems(
+      [
+        makeProduct({ id: 'off-1', category: 'Makhana', isActive: false, inStock: false }),
+        makeProduct({ id: 'm-oos-1', category: 'Makhana', inStock: false }),
+        makeProduct({ id: 'm-oos-2', category: 'Makhana', inStock: false }),
+        makeProduct({ id: 'm-oos-3', category: 'Makhana', inStock: false }),
+        makeProduct({ id: 'm-oos-4', category: 'Makhana', inStock: false }),
+        makeProduct({ id: 'c-oos-1', category: 'Chips', inStock: false, isBestSeller: true }),
+        makeProduct({ id: 'c-oos-2', category: 'Chips', inStock: false }),
+      ],
+      { rng: makeSeededRng(17), fallbackToActiveWhenNoInStock: true }
+    );
+    assert.equal(activeFallback.length, 5); // 3 Makhana + 2 Chips, inactive excluded
+    assert.equal(activeFallback.some((p) => p.id === 'off-1'), false);
+    assert.equal(activeFallback.filter((p) => getCanonicalCategoryKey(p.category) === 'makhana').length, 3);
+    assert.equal(activeFallback.filter((p) => getCanonicalCategoryKey(p.category) === 'chips').length, 2);
+    assert.equal(activeFallback[1].id, 'c-oos-1'); // Best Seller still leads its category
     const singleOnly = selectProductLineItems([
       makeProduct({ id: 'solo-1', category: 'Makhana', isBestSeller: true }),
     ]);

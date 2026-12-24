@@ -326,6 +326,7 @@ export const CylindricalHeroCarousel: React.FC<CylindricalHeroCarouselProps> = (
     return selectProductLineItems(products, {
       maxPerCategory: PRODUCT_LINE_MAX_PER_CATEGORY,
       rng: createSeededRng(seed),
+      fallbackToActiveWhenNoInStock: true,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogSignature]);

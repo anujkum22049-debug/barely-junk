@@ -105,6 +105,7 @@ export function selectProductLineItems<T extends Product>(
   options?: {
     maxPerCategory?: number;
     rng?: () => number;
+    fallbackToActiveWhenNoInStock?: boolean;
   }
 ): T[] {
   const maxPerCategory = Math.max(
@@ -112,8 +113,34 @@ export function selectProductLineItems<T extends Product>(
     Math.floor(options?.maxPerCategory ?? PRODUCT_LINE_MAX_PER_CATEGORY)
   );
   const rng = options?.rng ?? Math.random;
+  const fallbackToActiveWhenNoInStock = options?.fallbackToActiveWhenNoInStock === true;
 
   const seenIds = new Set<string>();
+  const activeUnique: T[] = [];
+  const inStockUnique: T[] = [];
+
+  for (const product of products) {
+    if (!product || typeof product.id !== 'string' || !product.id.trim()) continue;
+    if (product.isActive === false) continue;
+    if (seenIds.has(product.id)) continue;
+    seenIds.add(product.id);
+    activeUnique.push(product);
+    if (isProductAvailable(product)) {
+      inStockUnique.push(product);
+    }
+  }
+
+  const eligiblePool =
+    inStockUnique.length > 0
+      ? inStockUnique
+      : fallbackToActiveWhenNoInStock
+        ? activeUnique
+        : [];
+
+  if (eligiblePool.length === 0) {
+    return [];
+  }
+
   const bucketsByKey = new Map<
     string,
     {
@@ -124,13 +151,7 @@ export function selectProductLineItems<T extends Product>(
     }
   >();
 
-  products.forEach((product, idx) => {
-    if (!product || typeof product.id !== 'string' || !product.id.trim()) return;
-    if (product.isActive === false) return;
-    if (!isProductAvailable(product)) return;
-    if (seenIds.has(product.id)) return;
-    seenIds.add(product.id);
-
+  eligiblePool.forEach((product, idx) => {
     const key = getCanonicalCategoryKey(product.category);
     let bucket = bucketsByKey.get(key);
     if (!bucket) {
