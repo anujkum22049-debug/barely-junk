@@ -376,18 +376,18 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-            className="w-full max-w-3xl bg-white rounded-2xl border border-[#EAE5D9] shadow-2xl overflow-hidden my-auto"
+            className="w-full max-w-3xl bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] shadow-2xl overflow-hidden my-auto"
           >
             {/* Header */}
-            <div className="px-5 py-4 border-b border-[#EAE6DC] flex items-center justify-between gap-4">
+            <div className="px-5 py-4 border-b border-[#EAE6DC] dark:border-[#353A41] flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <h2
                   id="product-line-image-editor-title"
-                  className="font-display text-base sm:text-lg font-bold text-[#1D3F1E] truncate"
+                  className="font-display text-base sm:text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4] truncate"
                 >
                   Edit Product Line Image
                 </h2>
-                <p className="text-xs text-neutral-600 truncate mt-0.5">
+                <p className="text-xs text-neutral-600 dark:text-[#B8C0C8] truncate mt-0.5">
                   {product.name} · Shown only in the homepage moving product line ({PRODUCT_LINE_CARD_WIDTH}×{PRODUCT_LINE_CARD_HEIGHT} ratio)
                 </p>
               </div>
@@ -396,7 +396,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                 disabled={saving}
                 onClick={onCancel}
                 aria-label="Close image editor"
-                className="w-9 h-9 rounded-xl border border-[#EAE5D9] text-neutral-600 hover:text-[#1D3F1E] hover:bg-[#FBF9F4] flex items-center justify-center cursor-pointer disabled:opacity-50 shrink-0"
+                className="w-9 h-9 rounded-xl border border-[#EAE5D9] dark:border-[#353A41] text-neutral-600 dark:text-[#B8C0C8] hover:text-[#1D3F1E] dark:hover:text-[#F4F6F4] hover:bg-[#FBF9F4] dark:hover:bg-[#2D3238] flex items-center justify-center cursor-pointer disabled:opacity-50 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -418,7 +418,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                     type="button"
                     disabled={saving}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#255226] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1D3F1E] dark:bg-[#2E8B57] hover:bg-[#255226] dark:hover:bg-[#287B4C] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>{hasNewFile ? 'Choose Another Image' : 'Upload Special Image'}</span>
@@ -428,7 +428,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                     type="button"
                     disabled={saving || !loadedImage}
                     onClick={handleResetTransform}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F3EFE4] text-xs font-semibold text-[#1D3F1E] cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#EAE5D9] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#212529] hover:bg-[#F3EFE4] dark:hover:bg-[#31363D] text-xs font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Reset</span>
@@ -436,7 +436,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                 </div>
 
                 <div
-                  className="relative rounded-2xl overflow-hidden border border-[#D8E3CA] bg-[#E4ECDA] shadow-xs select-none"
+                  className="relative rounded-2xl overflow-hidden border border-[#D8E3CA] dark:border-[#3A5A46] bg-[#E4ECDA] dark:bg-[#2C3530] shadow-xs select-none"
                   style={{ width: `${STAGE_WIDTH}px`, height: `${STAGE_HEIGHT}px`, maxWidth: '100%' }}
                 >
                   <canvas
@@ -464,15 +464,15 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                   </div>
 
                   {loadingImage && (
-                    <div className="absolute inset-0 bg-white/75 flex flex-col items-center justify-center gap-2 text-xs text-neutral-700 font-medium">
-                      <Loader2 className="w-5 h-5 animate-spin text-[#1D3F1E]" />
+                    <div className="absolute inset-0 bg-white/75 dark:bg-[#262A2F]/80 flex flex-col items-center justify-center gap-2 text-xs text-neutral-700 dark:text-[#D5DCE2] font-medium">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#1D3F1E] dark:text-[#F4F6F4]" />
                       <span>Loading image…</span>
                     </div>
                   )}
                 </div>
 
-                <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-neutral-600">
-                  <Move className="w-3.5 h-3.5 text-neutral-500" />
+                <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-neutral-600 dark:text-[#B8C0C8]">
+                  <Move className="w-3.5 h-3.5 text-neutral-500 dark:text-[#9AA3AD]" />
                   <span>Drag inside the frame to reposition</span>
                 </p>
 
@@ -483,7 +483,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                     disabled={saving || !loadedImage || zoom <= MIN_ZOOM}
                     onClick={() => handleZoomChange(zoom - 0.15)}
                     aria-label="Zoom out"
-                    className="w-9 h-9 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F3EFE4] flex items-center justify-center text-[#1D3F1E] cursor-pointer disabled:opacity-40 shrink-0"
+                    className="w-9 h-9 rounded-lg border border-[#EAE5D9] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#212529] hover:bg-[#F3EFE4] dark:hover:bg-[#31363D] flex items-center justify-center text-[#1D3F1E] dark:text-[#F4F6F4] cursor-pointer disabled:opacity-40 shrink-0"
                   >
                     <ZoomOut className="w-4 h-4" />
                   </button>
@@ -503,11 +503,11 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                     disabled={saving || !loadedImage || zoom >= MAX_ZOOM}
                     onClick={() => handleZoomChange(zoom + 0.15)}
                     aria-label="Zoom in"
-                    className="w-9 h-9 rounded-lg border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#F3EFE4] flex items-center justify-center text-[#1D3F1E] cursor-pointer disabled:opacity-40 shrink-0"
+                    className="w-9 h-9 rounded-lg border border-[#EAE5D9] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#212529] hover:bg-[#F3EFE4] dark:hover:bg-[#31363D] flex items-center justify-center text-[#1D3F1E] dark:text-[#F4F6F4] cursor-pointer disabled:opacity-40 shrink-0"
                   >
                     <ZoomIn className="w-4 h-4" />
                   </button>
-                  <span className="w-11 text-right text-xs font-semibold text-neutral-700 tabular-nums shrink-0">
+                  <span className="w-11 text-right text-xs font-semibold text-neutral-700 dark:text-[#D5DCE2] tabular-nums shrink-0">
                     {zoom.toFixed(1)}×
                   </span>
                 </div>
@@ -515,7 +515,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                 {imageError && (
                   <div
                     role="alert"
-                    className="mt-3 w-full p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800"
+                    className="mt-3 w-full p-3 rounded-xl bg-red-50 dark:bg-red-950/45 border border-red-200 dark:border-red-900/60 text-xs text-red-800 dark:text-red-300"
                   >
                     {imageError}
                   </div>
@@ -524,12 +524,12 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
 
               {/* Right: Exact Moving Product Line Card Preview */}
               <div className="md:col-span-5 flex flex-col items-center md:border-l md:border-[#EAE6DC] md:pl-6">
-                <p className="text-xs font-semibold uppercase tracking-[0.06em] text-neutral-500 mb-3 self-start md:self-center">
+                <p className="text-xs font-semibold uppercase tracking-[0.06em] text-neutral-500 dark:text-[#9AA3AD] mb-3 self-start md:self-center">
                   Moving Line Preview
                 </p>
 
                 <div
-                  className="relative rounded-[16px] bg-[#E4ECDA] overflow-hidden shadow-[0_16px_34px_-16px_rgba(8,72,45,0.34)]"
+                  className="relative rounded-[16px] bg-[#E4ECDA] dark:bg-[#2C3530] overflow-hidden shadow-[0_16px_34px_-16px_rgba(8,72,45,0.34)]"
                   style={{ width: `${PRODUCT_LINE_CARD_WIDTH}px`, height: `${PRODUCT_LINE_CARD_HEIGHT}px` }}
                 >
                   <canvas
@@ -555,7 +555,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                   </div>
                 </div>
 
-                <p className="mt-4 text-xs text-neutral-600 text-center leading-relaxed max-w-[240px]">
+                <p className="mt-4 text-xs text-neutral-600 dark:text-[#B8C0C8] text-center leading-relaxed max-w-[240px]">
                   Your original product image on the Shop, Categories, and Product Detail pages will not be changed.
                 </p>
 
@@ -564,7 +564,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                     type="button"
                     disabled={saving}
                     onClick={() => void onRemoveSpecialImage()}
-                    className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 cursor-pointer disabled:opacity-50"
+                    className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/45 hover:bg-red-100 dark:hover:bg-red-950/80 text-xs font-semibold text-red-700 dark:text-red-300 cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Use Original Image</span>
@@ -574,12 +574,12 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
             </div>
 
             {/* Footer */}
-            <div className="px-5 py-4 border-t border-[#EAE6DC] bg-[#FBF9F4] flex flex-wrap items-center justify-end gap-2.5">
+            <div className="px-5 py-4 border-t border-[#EAE6DC] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#212529] flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
                 disabled={saving}
                 onClick={onCancel}
-                className="px-4 py-2 rounded-xl border border-[#EAE5D9] bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-700 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-xl border border-[#EAE5D9] dark:border-[#353A41] bg-white dark:bg-[#262A2F] hover:bg-neutral-50 dark:hover:bg-[#31363D] text-xs font-semibold text-neutral-700 dark:text-[#D5DCE2] cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -587,7 +587,7 @@ export const ProductLineImageEditorModal: React.FC<ProductLineImageEditorModalPr
                 type="button"
                 disabled={saving || !loadedImage || loadingImage}
                 onClick={() => void handleSave()}
-                className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#255226] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#1D3F1E] dark:bg-[#2E8B57] hover:bg-[#255226] dark:hover:bg-[#287B4C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{saving ? 'Saving…' : 'Save Image'}</span>

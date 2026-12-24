@@ -132,20 +132,20 @@ export const AdminBestSellersTab: React.FC<AdminBestSellersTabProps> = ({
   }, [editingProduct, onProductsChange, onCatalogMutated, onReauthRequired, showToast]);
 
   return (
-    <div className="bg-white rounded-2xl border border-[#EAE5D9] overflow-hidden">
-      <div className="px-5 py-4 border-b border-[#EAE6DC]">
-        <h2 className="font-display text-lg font-bold text-[#1D3F1E]">Best Sellers</h2>
-        <p className="text-xs text-neutral-600 mt-1">
+    <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] overflow-hidden">
+      <div className="px-5 py-4 border-b border-[#EAE6DC] dark:border-[#353A41]">
+        <h2 className="font-display text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">Best Sellers</h2>
+        <p className="text-xs text-neutral-600 dark:text-[#B8C0C8] mt-1">
           Choose which products appear in the homepage moving product line and carry the Best Seller badge.
         </p>
       </div>
 
       {products.length === 0 ? (
-        <div className="p-8 text-center text-sm text-neutral-500">
+        <div className="p-8 text-center text-sm text-neutral-500 dark:text-[#9AA3AD]">
           No products found in the catalog.
         </div>
       ) : (
-        <div className="divide-y divide-[#EAE6DC]">
+        <div className="divide-y divide-[#EAE6DC] dark:divide-[#353A41]">
           {products.map((product) => {
             const isBusy = busyProductId === product.id;
             const hasCustomLineImage = Boolean(product.productLineImage?.trim());
@@ -157,7 +157,7 @@ export const AdminBestSellersTab: React.FC<AdminBestSellersTabProps> = ({
               >
                 {/* Product thumbnail + name + unboxed category/subcategory */}
                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div className="w-12 h-12 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] overflow-hidden shrink-0 flex items-center justify-center">
+                  <div className="w-12 h-12 rounded-xl border border-[#EAE5D9] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#212529] overflow-hidden shrink-0 flex items-center justify-center">
                     <ProductImage
                       src={product.image}
                       alt={product.name}
@@ -167,10 +167,10 @@ export const AdminBestSellersTab: React.FC<AdminBestSellersTabProps> = ({
                     />
                   </div>
                   <div className="min-w-0">
-                    <p className="font-display text-sm font-bold text-[#1D3F1E] truncate">
+                    <p className="font-display text-sm font-bold text-[#1D3F1E] dark:text-[#F4F6F4] truncate">
                       {product.name}
                     </p>
-                    <p className="text-xs text-neutral-600 truncate mt-0.5">
+                    <p className="text-xs text-neutral-600 dark:text-[#B8C0C8] truncate mt-0.5">
                       <span>{product.category}</span>
                       {product.subcategory?.trim() && (
                         <>
@@ -181,13 +181,13 @@ export const AdminBestSellersTab: React.FC<AdminBestSellersTabProps> = ({
                       {hasCustomLineImage && (
                         <>
                           <span aria-hidden="true"> · </span>
-                          <span className="text-[#3a6b35] font-medium">Custom line image</span>
+                          <span className="text-[#3a6b35] dark:text-[#8FE09F] font-medium">Custom line image</span>
                         </>
                       )}
                       {product.isActive === false && (
                         <>
                           <span aria-hidden="true"> · </span>
-                          <span className="text-neutral-500">Inactive</span>
+                          <span className="text-neutral-500 dark:text-[#9AA3AD]">Inactive</span>
                         </>
                       )}
                     </p>
@@ -199,7 +199,7 @@ export const AdminBestSellersTab: React.FC<AdminBestSellersTabProps> = ({
                   <div
                     role="group"
                     aria-label={`Best Seller status for ${product.name}`}
-                    className="inline-flex items-center p-1 rounded-xl bg-[#F4F2EC] border border-[#EAE5D9]"
+                    className="inline-flex items-center p-1 rounded-xl bg-[#F4F2EC] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41]"
                   >
                     <button
                       type="button"
@@ -208,8 +208,8 @@ export const AdminBestSellersTab: React.FC<AdminBestSellersTabProps> = ({
                       onClick={() => void handleToggleBestSeller(product, true)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 min-w-[46px] ${
                         product.isBestSeller
-                          ? 'bg-[#1D3F1E] text-white shadow-xs'
-                          : 'text-neutral-600 hover:text-[#1D3F1E]'
+                          ? 'bg-[#1D3F1E] dark:bg-[#2E8B57] text-white shadow-xs'
+                          : 'text-neutral-600 dark:text-[#B8C0C8] hover:text-[#1D3F1E] dark:hover:text-[#F4F6F4]'
                       }`}
                     >
                       Yes
@@ -221,22 +221,22 @@ export const AdminBestSellersTab: React.FC<AdminBestSellersTabProps> = ({
                       onClick={() => void handleToggleBestSeller(product, false)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 min-w-[46px] ${
                         !product.isBestSeller
-                          ? 'bg-white text-[#1D3F1E] shadow-xs'
-                          : 'text-neutral-600 hover:text-[#1D3F1E]'
+                          ? 'bg-white dark:bg-[#262A2F] text-[#1D3F1E] dark:text-[#F4F6F4] shadow-xs'
+                          : 'text-neutral-600 dark:text-[#B8C0C8] hover:text-[#1D3F1E] dark:hover:text-[#F4F6F4]'
                       }`}
                     >
                       No
                     </button>
                   </div>
 
-                  {isBusy && <Loader2 className="w-4 h-4 animate-spin text-[#1D3F1E] shrink-0" />}
+                  {isBusy && <Loader2 className="w-4 h-4 animate-spin text-[#1D3F1E] dark:text-[#F4F6F4] shrink-0" />}
 
                   <button
                     type="button"
                     onClick={() => setEditingProductId(product.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:bg-[#EFECE2] text-xs font-semibold text-[#1D3F1E] transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#EAE5D9] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#212529] hover:bg-[#EFECE2] dark:hover:bg-[#31363D] text-xs font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <ImageIcon className="w-3.5 h-3.5 text-[#3a6b35] shrink-0" />
+                    <ImageIcon className="w-3.5 h-3.5 text-[#3a6b35] dark:text-[#8FE09F] shrink-0" />
                     <span>Edit Product Line Image</span>
                   </button>
                 </div>

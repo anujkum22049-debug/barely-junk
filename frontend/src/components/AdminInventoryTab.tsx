@@ -372,12 +372,12 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
     <div className="space-y-4">
       {/* Page Title + Compact Search / Stock History Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-lg font-bold text-[#1D3F1E]">Inventory</h2>
+        <h2 className="font-display text-lg font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">Inventory</h2>
 
         <div className="flex flex-wrap items-center gap-2">
           {subTab === 'stock' && (
             <div className="relative w-48 sm:w-56">
-              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-neutral-400 dark:text-[#7E8791] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 role="searchbox"
@@ -391,14 +391,14 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                   }
                 }}
                 placeholder="Search item..."
-                className="w-full pl-8 pr-8 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
+                className="w-full pl-8 pr-8 py-1.5 text-xs bg-white dark:bg-[#262A2F] border border-[#EAE5D9] dark:border-[#353A41] rounded-xl focus:outline-none focus:border-[#3a6b35] dark:focus:border-[#6DD184]"
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch('')}
                   aria-label="Clear inventory search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-neutral-400 hover:text-[#1D3F1E] cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-neutral-400 dark:text-[#7E8791] hover:text-[#1D3F1E] dark:hover:text-[#F4F6F4] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -411,8 +411,8 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
             onClick={() => setSubTab(subTab === 'stock' ? 'history' : 'stock')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
               subTab === 'history'
-                ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
-                : 'bg-white border-[#EAE5D9] text-[#1D3F1E] hover:border-[#3a6b35]'
+                ? 'bg-[#1D3F1E] dark:bg-[#2E8B57] border-[#1D3F1E] dark:border-[#2E8B57] text-white'
+                : 'bg-white dark:bg-[#262A2F] border-[#EAE5D9] dark:border-[#353A41] text-[#1D3F1E] dark:text-[#F4F6F4] hover:border-[#3a6b35] dark:hover:border-[#6DD184]'
             }`}
           >
             {subTab === 'history' ? (
@@ -440,17 +440,17 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
             setSubTab('stock');
             setFilter('All');
           }}
-          className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
+          className={`text-left bg-white dark:bg-[#262A2F] rounded-2xl border p-4 transition-colors cursor-pointer ${
             subTab === 'stock' && filter === 'All'
-              ? 'border-[#3a6b35] ring-1 ring-[#3a6b35]/25'
-              : 'border-[#EAE5D9] hover:border-[#3a6b35]'
+              ? 'border-[#3a6b35] dark:border-[#6DD184] ring-1 ring-[#3a6b35]/25 dark:ring-[#6DD184]/30'
+              : 'border-[#EAE5D9] dark:border-[#353A41] hover:border-[#3a6b35] dark:hover:border-[#6DD184]'
           }`}
         >
-          <p className="text-xs font-semibold text-neutral-600">Total Items</p>
-          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#1D3F1E] tabular-nums">
+          <p className="text-xs font-semibold text-neutral-600 dark:text-[#B8C0C8]">Total Items</p>
+          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#1D3F1E] dark:text-[#F4F6F4] tabular-nums">
             {overviewStats.totalItems}
           </p>
-          <p className="mt-1 text-[11px] text-neutral-500 tabular-nums">
+          <p className="mt-1 text-[11px] text-neutral-500 dark:text-[#9AA3AD] tabular-nums">
             Category {overviewStats.categoryCount} · Subcat {overviewStats.subcategoryCount}
           </p>
         </button>
@@ -461,17 +461,17 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
             setSubTab('stock');
             setFilter('LowStock');
           }}
-          className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
+          className={`text-left bg-white dark:bg-[#262A2F] rounded-2xl border p-4 transition-colors cursor-pointer ${
             subTab === 'stock' && filter === 'LowStock'
-              ? 'border-[#7A4F0B] ring-1 ring-[#7A4F0B]/25'
-              : 'border-[#EAE5D9] hover:border-[#7A4F0B]'
+              ? 'border-[#7A4F0B] dark:border-amber-500 ring-1 ring-[#7A4F0B]/25 dark:ring-amber-500/30'
+              : 'border-[#EAE5D9] dark:border-[#353A41] hover:border-[#7A4F0B] dark:hover:border-amber-500'
           }`}
         >
-          <p className="text-xs font-semibold text-neutral-600">Low stock</p>
-          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#92400E] tabular-nums">
+          <p className="text-xs font-semibold text-neutral-600 dark:text-[#B8C0C8]">Low stock</p>
+          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#92400E] dark:text-amber-300 tabular-nums">
             {overviewStats.lowStock}
           </p>
-          <p className="mt-1 text-[11px] text-neutral-500 tabular-nums">
+          <p className="mt-1 text-[11px] text-neutral-500 dark:text-[#9AA3AD] tabular-nums">
             1 to {lowStockThreshold} units left
           </p>
         </button>
@@ -482,17 +482,17 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
             setSubTab('stock');
             setFilter('OutOfStock');
           }}
-          className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
+          className={`text-left bg-white dark:bg-[#262A2F] rounded-2xl border p-4 transition-colors cursor-pointer ${
             subTab === 'stock' && filter === 'OutOfStock'
               ? 'border-red-600 ring-1 ring-red-600/25'
-              : 'border-[#EAE5D9] hover:border-red-400'
+              : 'border-[#EAE5D9] dark:border-[#353A41] hover:border-red-400'
           }`}
         >
-          <p className="text-xs font-semibold text-neutral-600">Out of stock</p>
-          <p className="mt-1.5 font-display text-2xl font-extrabold text-red-700 tabular-nums">
+          <p className="text-xs font-semibold text-neutral-600 dark:text-[#B8C0C8]">Out of stock</p>
+          <p className="mt-1.5 font-display text-2xl font-extrabold text-red-700 dark:text-red-300 tabular-nums">
             {overviewStats.outOfStock}
           </p>
-          <p className="mt-1 text-[11px] text-neutral-500">0 units left</p>
+          <p className="mt-1 text-[11px] text-neutral-500 dark:text-[#9AA3AD]">0 units left</p>
         </button>
 
         <button
@@ -501,17 +501,17 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
             setSubTab('stock');
             setFilter('InStock');
           }}
-          className={`text-left bg-white rounded-2xl border p-4 transition-colors cursor-pointer ${
+          className={`text-left bg-white dark:bg-[#262A2F] rounded-2xl border p-4 transition-colors cursor-pointer ${
             subTab === 'stock' && filter === 'InStock'
-              ? 'border-[#3a6b35] ring-1 ring-[#3a6b35]/25'
-              : 'border-[#EAE5D9] hover:border-[#3a6b35]'
+              ? 'border-[#3a6b35] dark:border-[#6DD184] ring-1 ring-[#3a6b35]/25 dark:ring-[#6DD184]/30'
+              : 'border-[#EAE5D9] dark:border-[#353A41] hover:border-[#3a6b35] dark:hover:border-[#6DD184]'
           }`}
         >
-          <p className="text-xs font-semibold text-neutral-600">In stock</p>
-          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#2D5E29] tabular-nums">
+          <p className="text-xs font-semibold text-neutral-600 dark:text-[#B8C0C8]">In stock</p>
+          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#2D5E29] dark:text-[#8FE09F] tabular-nums">
             {overviewStats.inStock}
           </p>
-          <p className="mt-1 text-[11px] text-neutral-500 tabular-nums">
+          <p className="mt-1 text-[11px] text-neutral-500 dark:text-[#9AA3AD] tabular-nums">
             Above {lowStockThreshold} units
           </p>
         </button>
@@ -522,13 +522,13 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
       {/* =================================================================== */}
       {subTab === 'stock' && (
         <>
-          <div className="bg-white rounded-2xl border border-[#EAE5D9] p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Filter inventory by category"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl font-semibold text-[#1D3F1E] focus:outline-none focus:border-[#3a6b35]"
+                className="px-3 py-1.5 text-xs bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] rounded-xl font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] focus:outline-none focus:border-[#3a6b35] dark:focus:border-[#6DD184]"
               >
                 <option value="All">All Category</option>
                 {categories.map((cat) => (
@@ -552,8 +552,8 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                   onClick={() => setFilter(tab.id)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                     filter === tab.id
-                      ? 'bg-[#1D3F1E] border-[#1D3F1E] text-white'
-                      : 'bg-[#FBF9F4] border-[#EAE5D9] text-[#1D3F1E] hover:border-[#3a6b35]'
+                      ? 'bg-[#1D3F1E] dark:bg-[#2E8B57] border-[#1D3F1E] dark:border-[#2E8B57] text-white'
+                      : 'bg-[#FBF9F4] dark:bg-[#212529] border-[#EAE5D9] dark:border-[#353A41] text-[#1D3F1E] dark:text-[#F4F6F4] hover:border-[#3a6b35] dark:hover:border-[#6DD184]'
                   }`}
                 >
                   {tab.label}
@@ -567,7 +567,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
             >
               <label
                 htmlFor="inv-low-stock-limit"
-                className="font-semibold text-[#1D3F1E] whitespace-nowrap"
+                className="font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] whitespace-nowrap"
               >
                 Low stock limit
               </label>
@@ -578,12 +578,12 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                 max="1000"
                 value={thresholdInput}
                 onChange={(e) => setThresholdInput(e.target.value)}
-                className="w-16 px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                className="w-16 px-2.5 py-1.5 text-xs bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] rounded-xl tabular-nums font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] focus:border-[#3a6b35] dark:focus:border-[#6DD184]"
               />
               <button
                 type="submit"
                 disabled={savingThreshold}
-                className="px-3 py-1.5 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-xs font-semibold text-[#1D3F1E] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                className="px-3 py-1.5 rounded-xl border border-[#EAE5D9] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#212529] hover:border-[#3a6b35] dark:hover:border-[#6DD184] text-xs font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] whitespace-nowrap cursor-pointer disabled:opacity-60"
               >
                 {savingThreshold ? 'Saving...' : 'Save'}
               </button>
@@ -594,7 +594,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
           {/* PRODUCT INVENTORY CARDS (NEAT 3-COLUMN PACK ROWS PER SKETCH)    */}
           {/* =============================================================== */}
           {groupedProducts.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-[#EAE5D9] p-8 text-center text-sm text-neutral-600">
+            <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-8 text-center text-sm text-neutral-600 dark:text-[#B8C0C8]">
               No matching inventory items found.
             </div>
           ) : (
@@ -602,15 +602,15 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
               {groupedProducts.map((group) => (
                 <article
                   key={group.productId}
-                  className="bg-white rounded-2xl border border-[#EAE5D9] overflow-hidden"
+                  className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] overflow-hidden"
                 >
                   {/* Product Card Heading */}
-                  <div className="px-4 sm:px-5 py-3 bg-[#FBF9F4]/80 border-b border-[#EAE5D9] flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="px-4 sm:px-5 py-3 bg-[#FBF9F4]/80 dark:bg-[#212529]/80 border-b border-[#EAE5D9] dark:border-[#353A41] flex flex-wrap items-baseline justify-between gap-2">
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                      <h3 className="font-display text-base font-bold text-[#1D3F1E]">
+                      <h3 className="font-display text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                         {group.productName}
                       </h3>
-                      <span className="text-xs text-[#3a6b35] font-medium">
+                      <span className="text-xs text-[#3a6b35] dark:text-[#8FE09F] font-medium">
                         {group.category}
                         {group.subcategory ? ` · ${group.subcategory}` : ''}
                         {!group.productIsActive ? ' · Inactive' : ''}
@@ -619,7 +619,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                   </div>
 
                   {/* Independent Pack Size Rows */}
-                  <div className="divide-y divide-[#EAE6DC]">
+                  <div className="divide-y divide-[#EAE6DC] dark:divide-[#353A41]">
                     {group.variants.map((variant) => {
                       const draft = getDraft(variant.variantId);
                       const isBusy = busyVariantId === variant.variantId;
@@ -647,26 +647,26 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                           {/* Column 1: Pack size + Live Quantity */}
                           <div className="lg:col-span-3 space-y-2">
                             <div className="flex items-center gap-2">
-                              <span className="px-2.5 py-1 rounded-lg bg-[#FBF9F4] border border-[#EAE5D9] text-xs font-bold text-[#1D3F1E] tabular-nums">
+                              <span className="px-2.5 py-1 rounded-lg bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] text-xs font-bold text-[#1D3F1E] dark:text-[#F4F6F4] tabular-nums">
                                 {variant.packSize}
                               </span>
-                              <span className="text-xs text-neutral-500 tabular-nums">
+                              <span className="text-xs text-neutral-500 dark:text-[#9AA3AD] tabular-nums">
                                 ₹{variant.priceRupees}
                               </span>
                             </div>
 
                             <div>
-                              <p className="text-[11px] font-semibold text-neutral-500 mb-1">
+                              <p className="text-[11px] font-semibold text-neutral-500 dark:text-[#9AA3AD] mb-1">
                                 Quantity
                               </p>
-                              <div className="inline-flex items-baseline gap-2 px-3 py-1.5 rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] min-w-[100px]">
+                              <div className="inline-flex items-baseline gap-2 px-3 py-1.5 rounded-xl bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] min-w-[100px]">
                                 <span
                                   className={`text-base font-extrabold tabular-nums ${
                                     isOut
-                                      ? 'text-red-700'
+                                      ? 'text-red-700 dark:text-red-300'
                                       : isLow
-                                        ? 'text-[#92400E]'
-                                        : 'text-[#1D3F1E]'
+                                        ? 'text-[#92400E] dark:text-amber-300'
+                                        : 'text-[#1D3F1E] dark:text-[#F4F6F4]'
                                   }`}
                                 >
                                   {variant.stockCount}
@@ -674,7 +674,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                                 {previewQty !== null && (
                                   <span
                                     className={`text-xs font-bold tabular-nums ${
-                                      addVal > 0 ? 'text-[#2D5E29]' : 'text-red-700'
+                                      addVal > 0 ? 'text-[#2D5E29] dark:text-[#8FE09F]' : 'text-red-700 dark:text-red-300'
                                     }`}
                                   >
                                     → {previewQty}
@@ -686,14 +686,14 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
 
                           {/* Column 2: What you do -> Add box & Remove box */}
                           <div className="lg:col-span-4 space-y-1.5">
-                            <p className="text-[11px] font-semibold text-neutral-600">
+                            <p className="text-[11px] font-semibold text-neutral-600 dark:text-[#B8C0C8]">
                               What you do
                             </p>
                             <div className="grid grid-cols-2 gap-2.5 max-w-xs">
                               <div>
                                 <label
                                   htmlFor={`inv-add-${variant.variantId}`}
-                                  className="block text-[11px] font-semibold text-[#2D5E29] mb-1"
+                                  className="block text-[11px] font-semibold text-[#2D5E29] dark:text-[#8FE09F] mb-1"
                                 >
                                   Add
                                 </label>
@@ -716,14 +716,14 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                                     }
                                   }}
                                   placeholder="0"
-                                  className="w-full px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                                  className="w-full px-3 py-1.5 text-xs bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] rounded-xl tabular-nums font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] focus:border-[#3a6b35] dark:focus:border-[#6DD184]"
                                 />
                               </div>
 
                               <div>
                                 <label
                                   htmlFor={`inv-remove-${variant.variantId}`}
-                                  className="block text-[11px] font-semibold text-red-700 mb-1"
+                                  className="block text-[11px] font-semibold text-red-700 dark:text-red-300 mb-1"
                                 >
                                   Remove
                                 </label>
@@ -747,7 +747,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                                     }
                                   }}
                                   placeholder="0"
-                                  className="w-full px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl tabular-nums font-semibold text-[#1D3F1E] focus:outline-none focus:bg-white focus:border-red-400"
+                                  className="w-full px-3 py-1.5 text-xs bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] rounded-xl tabular-nums font-semibold text-[#1D3F1E] dark:text-[#F4F6F4] focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] focus:border-red-400"
                                 />
                               </div>
                             </div>
@@ -756,20 +756,20 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                           {/* Column 3: Status (Out of stock / In stock), Reason & Update */}
                           <div className="lg:col-span-5 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-neutral-600">
+                              <span className="text-[11px] font-semibold text-neutral-600 dark:text-[#B8C0C8]">
                                 Status
                                 {isLow && (
-                                  <span className="ml-2 text-[#92400E]">· Low stock</span>
+                                  <span className="ml-2 text-[#92400E] dark:text-amber-300">· Low stock</span>
                                 )}
                                 {variant.stockCount <= 0 && (
-                                  <span className="ml-2 text-red-700">· 0 left</span>
+                                  <span className="ml-2 text-red-700 dark:text-red-300">· 0 left</span>
                                 )}
                               </span>
 
                               <div
                                 role="group"
                                 aria-label={`Stock availability for ${variant.productName} ${variant.packSize}`}
-                                className="inline-flex rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] p-0.5"
+                                className="inline-flex rounded-xl border border-[#EAE5D9] dark:border-[#353A41] bg-[#FBF9F4] dark:bg-[#212529] p-0.5"
                               >
                                 <button
                                   type="button"
@@ -778,7 +778,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
                                     !variant.isAvailable || variant.stockCount <= 0
                                       ? 'bg-red-600 text-white'
-                                      : 'text-neutral-600 hover:text-red-700'
+                                      : 'text-neutral-600 dark:text-[#B8C0C8] hover:text-red-700 dark:hover:text-red-300'
                                   }`}
                                 >
                                   Out of stock
@@ -789,8 +789,8 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                                   onClick={() => void handleSetAvailability(variant, true)}
                                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
                                     variant.isAvailable && variant.stockCount > 0
-                                      ? 'bg-[#1D3F1E] text-white'
-                                      : 'text-neutral-600 hover:text-[#1D3F1E]'
+                                      ? 'bg-[#1D3F1E] dark:bg-[#2E8B57] text-white'
+                                      : 'text-neutral-600 dark:text-[#B8C0C8] hover:text-[#1D3F1E] dark:hover:text-[#F4F6F4]'
                                   }`}
                                 >
                                   In stock
@@ -815,14 +815,14 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                                   }
                                 }}
                                 placeholder="Add / Remove reason"
-                                className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                                className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] rounded-xl focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] focus:border-[#3a6b35] dark:focus:border-[#6DD184]"
                               />
 
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleApplyStockChange(variant)}
-                                className="px-4 py-1.5 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                                className="px-4 py-1.5 rounded-xl bg-[#1D3F1E] dark:bg-[#2E8B57] hover:bg-[#3a6b35] dark:hover:bg-[#38A169] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
                               >
                                 {isBusy ? 'Saving...' : 'Update'}
                               </button>
@@ -843,13 +843,13 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
       {/* STOCK HISTORY LEDGER (Shows manual updates & automatic order buys)  */}
       {/* =================================================================== */}
       {subTab === 'history' && (
-        <div className="bg-white rounded-2xl border border-[#EAE5D9] p-4 sm:p-5 space-y-4">
+        <div className="bg-white dark:bg-[#262A2F] rounded-2xl border border-[#EAE5D9] dark:border-[#353A41] p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-display text-base font-bold text-[#1D3F1E]">
+              <h3 className="font-display text-base font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                 Stock Change History
               </h3>
-              <p className="text-xs text-neutral-500">
+              <p className="text-xs text-neutral-500 dark:text-[#9AA3AD]">
                 Tracks manual stock additions/removals and automatic customer order deductions.
               </p>
             </div>
@@ -861,7 +861,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                 onChange={(e) =>
                   setHistoryActionFilter(e.target.value as 'All' | StockHistoryActionType)
                 }
-                className="px-2.5 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:border-[#3a6b35]"
+                className="px-2.5 py-1.5 text-xs bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] rounded-xl focus:outline-none focus:border-[#3a6b35] dark:focus:border-[#6DD184]"
               >
                 <option value="All">All Actions</option>
                 <option value="add">Stock Added</option>
@@ -872,26 +872,26 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
               </select>
 
               <div className="relative flex-1 sm:w-56">
-                <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-neutral-400 dark:text-[#7E8791] absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="search"
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
                   placeholder="Search product, pack, order ID..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-xl focus:outline-none focus:bg-white focus:border-[#3a6b35]"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FBF9F4] dark:bg-[#212529] border border-[#EAE5D9] dark:border-[#353A41] rounded-xl focus:outline-none focus:bg-white dark:focus:bg-[#262A2F] focus:border-[#3a6b35] dark:focus:border-[#6DD184]"
                 />
               </div>
             </div>
           </div>
 
           {filteredHistory.length === 0 ? (
-            <p className="text-xs text-neutral-600 py-8 text-center">
+            <p className="text-xs text-neutral-600 dark:text-[#B8C0C8] py-8 text-center">
               No stock history records match this filter yet.
             </p>
           ) : (
-            <div className="overflow-x-auto border border-[#EAE5D9] rounded-xl">
+            <div className="overflow-x-auto border border-[#EAE5D9] dark:border-[#353A41] rounded-xl">
               <table className="w-full text-xs">
-                <thead className="bg-[#FBF9F4] text-left text-neutral-600 border-b border-[#EAE5D9]">
+                <thead className="bg-[#FBF9F4] dark:bg-[#212529] text-left text-neutral-600 dark:text-[#B8C0C8] border-b border-[#EAE5D9] dark:border-[#353A41]">
                   <tr>
                     <th className="px-3 py-2.5 font-semibold">Product</th>
                     <th className="px-3 py-2.5 font-semibold">Pack Size</th>
@@ -902,34 +902,34 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                     <th className="px-3 py-2.5 font-semibold">Date &amp; Time</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EAE6DC]">
+                <tbody className="divide-y divide-[#EAE6DC] dark:divide-[#353A41]">
                   {filteredHistory.map((item) => {
                     const isPositive = item.changeAmount > 0;
                     const isNegative = item.changeAmount < 0;
                     return (
-                      <tr key={item.id} className="hover:bg-[#FBF9F4]/60">
+                      <tr key={item.id} className="hover:bg-[#FBF9F4]/60 dark:hover:bg-[#2D3238]/70">
                         <td className="px-3 py-2.5">
-                          <p className="font-semibold text-[#1D3F1E]">{item.productName}</p>
+                          <p className="font-semibold text-[#1D3F1E] dark:text-[#F4F6F4]">{item.productName}</p>
                           {item.subcategory && (
-                            <p className="text-[11px] text-neutral-500">{item.subcategory}</p>
+                            <p className="text-[11px] text-neutral-500 dark:text-[#9AA3AD]">{item.subcategory}</p>
                           )}
                         </td>
                         <td className="px-3 py-2.5">
-                          <span className="px-2 py-0.5 rounded bg-[#F6F3EA] text-[#1D3F1E] font-bold tabular-nums">
+                          <span className="px-2 py-0.5 rounded bg-[#F6F3EA] dark:bg-[#2B3036] text-[#1D3F1E] dark:text-[#F4F6F4] font-bold tabular-nums">
                             {item.packSize}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums text-neutral-600">
+                        <td className="px-3 py-2.5 text-right tabular-nums text-neutral-600 dark:text-[#B8C0C8]">
                           {item.previousStock}
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums font-bold">
                           <span
                             className={`inline-flex items-center gap-0.5 ${
                               isPositive
-                                ? 'text-[#2D5E29]'
+                                ? 'text-[#2D5E29] dark:text-[#8FE09F]'
                                 : isNegative
-                                  ? 'text-red-700'
-                                  : 'text-neutral-500'
+                                  ? 'text-red-700 dark:text-red-300'
+                                  : 'text-neutral-500 dark:text-[#9AA3AD]'
                             }`}
                           >
                             {isPositive ? (
@@ -940,23 +940,23 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                             {isPositive ? `+${item.changeAmount}` : item.changeAmount}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums font-bold text-[#1D3F1E]">
+                        <td className="px-3 py-2.5 text-right tabular-nums font-bold text-[#1D3F1E] dark:text-[#F4F6F4]">
                           {item.newStock}
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 text-[10px] font-semibold">
+                            <span className="px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-[#2B3036] text-neutral-700 dark:text-[#D5DCE2] text-[10px] font-semibold">
                               {formatHistoryActionLabel(item.actionType)}
                             </span>
-                            <span className="text-neutral-700">{item.reason}</span>
+                            <span className="text-neutral-700 dark:text-[#D5DCE2]">{item.reason}</span>
                             {item.orderId && (
-                              <span className="text-[11px] font-mono text-neutral-500">
+                              <span className="text-[11px] font-mono text-neutral-500 dark:text-[#9AA3AD]">
                                 #{item.orderId}
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-neutral-500 whitespace-nowrap tabular-nums">
+                        <td className="px-3 py-2.5 text-neutral-500 dark:text-[#9AA3AD] whitespace-nowrap tabular-nums">
                           {formatHistoryDate(item.createdAt)}
                         </td>
                       </tr>
