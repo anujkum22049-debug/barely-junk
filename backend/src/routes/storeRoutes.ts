@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { sortProductsInStockFirst } from '../../../shared/catalogInterleave.ts';
 import { aggregateApprovedReviewStatsByProduct } from '../../../shared/reviewLogic.ts';
 import type { CartItem, PackSize } from '../../../shared/types.ts';
 import { getCols, isDatabaseConfigured, runMongoTransaction } from '../db/mongodb.ts';
@@ -384,15 +385,17 @@ router.get('/products', async (_req, res) => {
 
     const reviewStatsByProduct = aggregateApprovedReviewStatsByProduct(validApprovedReviews);
 
-    const serialized = productRows.map((p) => {
-      const base = serializeProduct(p, variantsByProduct.get(p.id) ?? []);
-      const stats = reviewStatsByProduct[p.id];
-      return {
-        ...base,
-        averageRating: stats?.averageRating ?? 0,
-        reviewCount: stats?.reviewCount ?? 0,
-      };
-    });
+    const serialized = sortProductsInStockFirst(
+      productRows.map((p) => {
+        const base = serializeProduct(p, variantsByProduct.get(p.id) ?? []);
+        const stats = reviewStatsByProduct[p.id];
+        return {
+          ...base,
+          averageRating: stats?.averageRating ?? 0,
+          reviewCount: stats?.reviewCount ?? 0,
+        };
+      })
+    );
 
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     res.json({ products: serialized });

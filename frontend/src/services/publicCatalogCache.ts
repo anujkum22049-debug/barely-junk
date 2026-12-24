@@ -1,4 +1,8 @@
 import type { Product, StoreSettings } from '../types.ts';
+import {
+  isProductAvailable,
+  sortProductsInStockFirst,
+} from '../../../shared/catalogInterleave.ts';
 import { sanitizeSafeImageValue } from '../utils/imageValidation.ts';
 
 export const PUBLIC_CATALOG_CACHE_KEY = 'barely_junk_public_catalog_v1';
@@ -59,7 +63,7 @@ function sanitizeCachedProduct(raw: unknown): Product | null {
     shortName: candidate.shortName || candidate.name,
     category: candidate.category,
     subcategory: candidate.subcategory,
-    inStock: candidate.inStock !== false,
+    inStock: isProductAvailable(candidate),
     isActive: true,
     shortDescription: typeof candidate.shortDescription === 'string' ? candidate.shortDescription : '',
     fullDescription: typeof candidate.fullDescription === 'string' ? candidate.fullDescription : '',
@@ -162,9 +166,11 @@ export function readPublicCatalogCache(
     }
 
     const sanitizedProducts = Array.isArray(parsed.products)
-      ? parsed.products
-          .map(sanitizeCachedProduct)
-          .filter((item): item is Product => item !== null)
+      ? sortProductsInStockFirst(
+          parsed.products
+            .map(sanitizeCachedProduct)
+            .filter((item): item is Product => item !== null)
+        )
       : [];
 
     if (sanitizedProducts.length === 0 && !parsed.storeSettings) {
@@ -201,9 +207,11 @@ export function writePublicCatalogCache(
   try {
     const existing = readPublicCatalogCache(store, nowMs);
     const nextProducts = patch.products
-      ? patch.products
-          .map(sanitizeCachedProduct)
-          .filter((item): item is Product => item !== null)
+      ? sortProductsInStockFirst(
+          patch.products
+            .map(sanitizeCachedProduct)
+            .filter((item): item is Product => item !== null)
+        )
       : existing?.products ?? [];
 
     const nextSettings = patch.storeSettings

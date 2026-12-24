@@ -16,6 +16,7 @@ import {
   buildCategoryTree,
   extractPackSizes,
   interleaveProductsByCategory,
+  sortProductsInStockFirst,
 } from '../utils/catalog';
 import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
 
@@ -120,7 +121,7 @@ export const ShopPage: React.FC = () => {
       const ordered =
         shopCategory === 'All'
           ? interleaveProductsByCategory(preFiltered)
-          : preFiltered;
+          : sortProductsInStockFirst(preFiltered);
       return {
         items: ordered,
         hasFuzzyOnlyResults: false,
@@ -129,7 +130,7 @@ export const ShopPage: React.FC = () => {
 
     const result = searchProductsByIdentity(preFiltered, searchQuery);
     return {
-      items: result.matches.map((match) => match.item),
+      items: sortProductsInStockFirst(result.matches.map((match) => match.item)),
       hasFuzzyOnlyResults: result.hasFuzzyOnlyResults,
     };
   }, [products, shopCategory, searchQuery, selectedPackSizes]);

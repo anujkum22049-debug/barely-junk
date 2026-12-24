@@ -1,17 +1,61 @@
 import type { Product } from './types.ts';
 
-function isProductAvailable(product: Product): boolean {
-  return product.inStock !== false;
+/**
+ * Authoritative availability check for customer-facing product listings.
+ * - Does not conflate active/paused visibility (`isActive`) with stock availability.
+ * - A product is in stock only when its product flag is not false AND, when variant
+ *   stock/availability maps are present, at least one enabled purchasable variant has stock > 0.
+ */
+export function isProductAvailable(product: Product): boolean {
+  if (product.inStock === false) return false;
+
+  const sizes = Array.isArray(product.availableSizes) ? product.availableSizes : [];
+  const hasStockMap = Boolean(product.variantStock && typeof product.variantStock === 'object');
+  const hasAvailMap = Boolean(
+    product.variantAvailability && typeof product.variantAvailability === 'object'
+  );
+
+  if (sizes.length > 0 && (hasStockMap || hasAvailMap)) {
+    return sizes.some((size) => {
+      const enabled = !hasAvailMap || product.variantAvailability![size] !== false;
+      if (!enabled) return false;
+      const priceEntry = product.prices?.[size];
+      if (priceEntry && typeof priceEntry.price === 'number' && priceEntry.price <= 0) {
+        return false;
+      }
+      if (hasStockMap && typeof product.variantStock![size] === 'number') {
+        return product.variantStock![size] > 0;
+      }
+      return true;
+    });
+  }
+
+  return true;
 }
 
 /**
- * Produces a deterministic, category-balanced product ordering for the "All" view.
- * - Round 1 gives every category (including newly added ones) immediate top visibility.
- * - Remaining items use smooth weighted round-robin with an anti-repeat guard so no single
- *   category clusters together even when category sizes differ substantially.
- * - Deterministic sorting inside each category and across buckets ensures stability on refresh.
+ * Stable availability partition: always places in-stock products before out-of-stock
+ * products while preserving the exact relative order within each group.
+ * Apply before pagination so available products are prioritized across all pages.
  */
-export function interleaveProductsByCategory<T extends Product>(products: T[]): T[] {
+export function sortProductsInStockFirst<T extends Product>(products: readonly T[]): T[] {
+  const inStock: T[] = [];
+  const outOfStock: T[] = [];
+
+  for (const product of products) {
+    if (isProductAvailable(product)) {
+      inStock.push(product);
+    } else {
+      outOfStock.push(product);
+    }
+  }
+
+  return inStock.length === 0 || outOfStock.length === 0
+    ? products.slice()
+    : inStock.concat(outOfStock);
+}
+
+function interleaveCategoryGroup<T extends Product>(products: T[]): T[] {
   if (products.length <= 1) {
     return products.slice();
   }
@@ -65,10 +109,6 @@ export function interleaveProductsByCategory<T extends Product>(products: T[]): 
   // Sort items deterministically inside each category bucket
   for (const bucket of buckets) {
     bucket.items.sort((a, b) => {
-      const aInStock = isProductAvailable(a) ? 1 : 0;
-      const bInStock = isProductAvailable(b) ? 1 : 0;
-      if (bInStock !== aInStock) return bInStock - aInStock;
-
       const aPop = Number.isFinite(a.popularityScore) ? a.popularityScore : 0;
       const bPop = Number.isFinite(b.popularityScore) ? b.popularityScore : 0;
       if (bPop !== aPop) return bPop - aPop;
@@ -139,4 +179,36 @@ export function interleaveProductsByCategory<T extends Product>(products: T[]): 
   }
 
   return result;
+}
+
+/**
+ * Produces a deterministic, category-balanced product ordering for the "All" view.
+ * - Always places all in-stock products before all out-of-stock products.
+ * - Within each availability group:
+ *   - Round 1 gives every category (including newly added ones) immediate top visibility.
+ *   - Remaining items use smooth weighted round-robin with an anti-repeat guard so no single
+ *     category clusters together even when category sizes differ substantially.
+ *   - Deterministic sorting inside each category and across buckets ensures stability on refresh.
+ */
+export function interleaveProductsByCategory<T extends Product>(products: T[]): T[] {
+  if (products.length <= 1) {
+    return products.slice();
+  }
+
+  const inStock: T[] = [];
+  const outOfStock: T[] = [];
+
+  for (const product of products) {
+    if (isProductAvailable(product)) {
+      inStock.push(product);
+    } else {
+      outOfStock.push(product);
+    }
+  }
+
+  if (inStock.length === 0 || outOfStock.length === 0) {
+    return interleaveCategoryGroup(products);
+  }
+
+  return interleaveCategoryGroup(inStock).concat(interleaveCategoryGroup(outOfStock));
 }

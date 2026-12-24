@@ -16,7 +16,7 @@ import { useStore } from '../context/StoreContext';
 import { BRAND_IMAGES } from '../data/products';
 import { PageRoute, Product } from '../types';
 import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
-import { getPackPricing } from '../utils/catalog';
+import { getPackPricing, sortProductsInStockFirst } from '../utils/catalog';
 import { ProductImage } from './ProductImage';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggle } from './ThemeToggle';
@@ -69,8 +69,9 @@ export const Navbar: React.FC = () => {
     }
     const activeProducts = products.filter((p) => p.isActive !== false);
     const outcome = searchProductsByIdentity(activeProducts, trimmed);
+    const orderedMatches = sortProductsInStockFirst(outcome.matches.map((m) => m.item));
     return {
-      items: outcome.matches.slice(0, 5).map((m) => m.item),
+      items: orderedMatches.slice(0, 5),
       totalCount: outcome.matches.length,
       hasFuzzyOnlyResults: outcome.hasFuzzyOnlyResults,
     };

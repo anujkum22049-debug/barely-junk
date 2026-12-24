@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Product } from '../../../shared/types.ts';
-import { interleaveProductsByCategory } from '../../../shared/catalogInterleave.ts';
+import {
+  interleaveProductsByCategory,
+  isProductAvailable,
+  sortProductsInStockFirst,
+} from '../../../shared/catalogInterleave.ts';
+import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
 
 function makeProduct(
   id: string,
@@ -94,5 +99,151 @@ describe('All-Categories Product Interleaving', () => {
     const first = interleaveProductsByCategory(input).map((p) => p.id);
     const second = interleaveProductsByCategory(input).map((p) => p.id);
     assert.deepEqual(first, second);
+  });
+
+  it('places all 10 in-stock products before all 90 out-of-stock products (pre-pagination and All interleaving)', () => {
+    const inStockIndices = new Set([5, 12, 23, 34, 41, 55, 67, 78, 88, 99]);
+    const categories = ['Makhana', 'Chips', 'Nuts', 'Cookies', 'Popcorn', 'Namkeen'];
+    const catalog = Array.from({ length: 100 }, (_, idx) =>
+      makeProduct(
+        `prod-${String(idx).padStart(3, '0')}`,
+        categories[idx % categories.length],
+        100 - idx,
+        inStockIndices.has(idx)
+      )
+    );
+
+    const sorted = sortProductsInStockFirst(catalog);
+    assert.equal(sorted.length, 100);
+    assert.equal(sorted.slice(0, 10).every((p) => p.inStock === true), true);
+    assert.equal(sorted.slice(10).every((p) => p.inStock === false), true);
+    // Relative popularity order preserved inside each availability group
+    assert.deepEqual(
+      sorted.slice(0, 10).map((p) => p.id),
+      catalog.filter((p) => p.inStock).map((p) => p.id)
+    );
+    assert.deepEqual(
+      sorted.slice(10).map((p) => p.id),
+      catalog.filter((p) => !p.inStock).map((p) => p.id)
+    );
+    // Pre-pagination slice (page 1 of 10 items) gets all 10 available products
+    assert.equal(sorted.slice(0, 10).every((p) => isProductAvailable(p)), true);
+
+    // Interleaved "All" view also keeps ALL in-stock products ahead of ALL out-of-stock products
+    const interleaved = interleaveProductsByCategory(catalog);
+    assert.equal(interleaved.length, 100);
+    assert.equal(interleaved.slice(0, 10).every((p) => isProductAvailable(p)), true);
+    assert.equal(interleaved.slice(10).every((p) => !isProductAvailable(p)), true);
+  });
+
+  it('moves products to the bottom when stock hits zero and restores them when restocked', () => {
+    const initial: Product[] = [
+      makeProduct('top-1', 'Makhana', 95, true),
+      makeProduct('top-2', 'Makhana', 90, true),
+      makeProduct('top-3', 'Makhana', 85, true),
+    ];
+
+    // top-1 drops to zero stock -> moves below top-2 and top-3
+    const afterDepletion = initial.map((p) =>
+      p.id === 'top-1' ? { ...p, inStock: false } : p
+    );
+    assert.deepEqual(
+      interleaveProductsByCategory(afterDepletion).map((p) => p.id),
+      ['top-2', 'top-3', 'top-1']
+    );
+    assert.deepEqual(
+      sortProductsInStockFirst(afterDepletion).map((p) => p.id),
+      ['top-2', 'top-3', 'top-1']
+    );
+
+    // top-1 is restocked -> returns to its original top position
+    const afterRestock = afterDepletion.map((p) =>
+      p.id === 'top-1' ? { ...p, inStock: true } : p
+    );
+    assert.deepEqual(
+      sortProductsInStockFirst(afterRestock).map((p) => p.id),
+      ['top-1', 'top-2', 'top-3']
+    );
+  });
+
+  it('computes availability accurately from enabled purchasable variants without confusing isActive', () => {
+    const partialAvailable: Product = {
+      ...makeProduct('multi-ok', 'Chips', 90, true),
+      availableSizes: ['50g', '100g'],
+      prices: {
+        '50g': { price: 59, mrp: 69 },
+        '100g': { price: 99, mrp: 119 },
+      },
+      variantStock: { '50g': 0, '100g': 4 },
+      variantAvailability: { '50g': true, '100g': true },
+    };
+    const allZero: Product = {
+      ...makeProduct('multi-zero', 'Chips', 95, true),
+      availableSizes: ['50g', '100g'],
+      prices: {
+        '50g': { price: 59, mrp: 69 },
+        '100g': { price: 99, mrp: 119 },
+      },
+      variantStock: { '50g': 0, '100g': 0 },
+      variantAvailability: { '50g': true, '100g': true },
+    };
+    const onlyDisabledHasStock: Product = {
+      ...makeProduct('multi-disabled', 'Chips', 99, true),
+      availableSizes: ['50g', '100g'],
+      prices: {
+        '50g': { price: 59, mrp: 69 },
+        '100g': { price: 99, mrp: 119 },
+      },
+      variantStock: { '50g': 0, '100g': 12 },
+      variantAvailability: { '50g': true, '100g': false },
+    };
+    const zeroPricedStocked: Product = {
+      ...makeProduct('multi-free', 'Chips', 88, true),
+      availableSizes: ['50g'],
+      prices: { '50g': { price: 0, mrp: 0 } },
+      variantStock: { '50g': 10 },
+      variantAvailability: { '50g': true },
+    };
+    const pausedButStocked: Product = {
+      ...makeProduct('paused-ok', 'Chips', 80, true),
+      isActive: false,
+    };
+
+    assert.equal(isProductAvailable(partialAvailable), true);
+    assert.equal(isProductAvailable(allZero), false);
+    assert.equal(isProductAvailable(onlyDisabledHasStock), false);
+    assert.equal(isProductAvailable(zeroPricedStocked), false);
+    // Availability helper does not conflate isActive with stock status
+    assert.equal(isProductAvailable(pausedButStocked), true);
+
+    const ordered = sortProductsInStockFirst([
+      onlyDisabledHasStock,
+      allZero,
+      zeroPricedStocked,
+      partialAvailable,
+    ]);
+    assert.deepEqual(
+      ordered.map((p) => p.id),
+      ['multi-ok', 'multi-disabled', 'multi-zero', 'multi-free']
+    );
+  });
+
+  it('preserves search relevance order inside each availability group with in-stock matches first', () => {
+    const searchable = [
+      { ...makeProduct('o-exact', 'Makhana', 99, false), name: 'Makhana Peri Peri' },
+      { ...makeProduct('i-partial', 'Makhana', 70, true), name: 'Roasted Makhana Classic' },
+      { ...makeProduct('o-partial', 'Makhana', 80, false), name: 'Tangy Makhana Mix' },
+      { ...makeProduct('i-exact', 'Makhana', 90, true), name: 'Makhana' },
+    ];
+
+    const rawMatches = searchProductsByIdentity(searchable, 'Makhana').matches.map(
+      (m) => m.item
+    );
+    const ordered = sortProductsInStockFirst(rawMatches);
+
+    assert.deepEqual(
+      ordered.map((p) => p.id),
+      ['i-exact', 'i-partial', 'o-exact', 'o-partial']
+    );
   });
 });

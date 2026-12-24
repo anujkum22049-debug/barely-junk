@@ -1,6 +1,7 @@
 import { BRAND_IMAGES, getProductById, PRODUCTS } from '../data/products';
 import { Order, PackSize, Product } from '../types';
 import { comparePackSizes } from '../../../shared/packSize.ts';
+import { isProductAvailable } from '../../../shared/catalogInterleave.ts';
 import {
   isSafeProductImageValue,
   sanitizeSafeImageValue,
@@ -116,7 +117,7 @@ export function extractPackSizes(products: Product[]): PackSize[] {
 }
 
 export function isProductInStock(product: Product): boolean {
-  return product.inStock !== false;
+  return isProductAvailable(product);
 }
 
 export function isVariantInStock(product: Product, packSize: PackSize): boolean {
@@ -150,5 +151,8 @@ export function getPackPricing(
   return product.prices[packSize] ?? product.prices[product.defaultSize];
 }
 
-export { interleaveProductsByCategory } from '../../../shared/catalogInterleave.ts';
+export {
+  interleaveProductsByCategory,
+  sortProductsInStockFirst,
+} from '../../../shared/catalogInterleave.ts';
 
