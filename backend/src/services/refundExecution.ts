@@ -74,7 +74,13 @@ function isGatewayRefundConfirmedOrInFlight(rawStatus: string): boolean {
 }
 
 function isGatewayRefundTerminalFailure(rawStatus: string): boolean {
-  return rawStatus === 'FAILED' || rawStatus === 'CANCELLED';
+  return rawStatus === 'FAILED' || rawStatus === 'CANCELLED' || rawStatus === 'CANCELED';
+}
+
+function toGatewayRefundStatus(rawStatus: string): 'SUCCESS' | 'PENDING' | 'ONHOLD' {
+  if (rawStatus === 'SUCCESS') return 'SUCCESS';
+  if (rawStatus === 'ONHOLD' || rawStatus === 'ON_HOLD') return 'ONHOLD';
+  return 'PENDING';
 }
 
 function isNotFoundGatewayError(err: unknown): boolean {
@@ -160,8 +166,7 @@ async function inspectExistingPendingRefund(
         snapshot.refundAmount > 0
           ? rupeesToPaise(snapshot.refundAmount)
           : existingAmount;
-      const gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' =
-        rawStatus === 'PENDING' || rawStatus === 'ONHOLD' ? rawStatus : 'SUCCESS';
+      const gatewayRefundStatus = toGatewayRefundStatus(rawStatus);
       return {
         action: 'recovered',
         refundId: snapshot.refundId?.trim() || existingId,
@@ -307,8 +312,16 @@ export async function executeIdempotentCashfreeRefund(
       refundId,
     });
     const rawStatus = normalizeRefundStatus(cfRefund.refundStatus);
-    const gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' =
-      rawStatus === 'PENDING' || rawStatus === 'ONHOLD' ? rawStatus : 'SUCCESS';
+    if (isGatewayRefundTerminalFailure(rawStatus)) {
+      await store.clearPendingRefund(refundId).catch(() => undefined);
+      return {
+        ok: false,
+        status: 502,
+        code: 'CASHFREE_REFUND_FAILED',
+        message: 'Cashfree marked the refund attempt as failed. You may safely retry.',
+      };
+    }
+    const gatewayRefundStatus = toGatewayRefundStatus(rawStatus);
     return {
       ok: true,
       refundId: cfRefund.refundId?.trim() || refundId,
@@ -344,8 +357,7 @@ export async function executeIdempotentCashfreeRefund(
             snapshot.refundAmount > 0
               ? rupeesToPaise(snapshot.refundAmount)
               : params.amountPaise;
-          const gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' =
-            rawStatus === 'PENDING' || rawStatus === 'ONHOLD' ? rawStatus : 'SUCCESS';
+          const gatewayRefundStatus = toGatewayRefundStatus(rawStatus);
           return {
             ok: true,
             refundId: snapshot.refundId?.trim() || refundId,

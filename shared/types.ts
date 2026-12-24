@@ -142,6 +142,7 @@ export interface RefundLedgerEntry {
   createdAt: string;
   updatedAt: string;
   settledAt?: string | null;
+  lastEventCreatedAt?: number | null;
 }
 
 export type GatewayLifecycleStatus =

@@ -18,7 +18,12 @@ import {
 import { ProductImage } from '../components/ProductImage';
 import { useStore } from '../context/StoreContext';
 import { Order, OrderStatus } from '../types';
-import { paiseToRupees } from '../services/paymentService';
+import {
+  getRefundBalanceBreakdown,
+  getRefundDisplayStatus,
+  paiseToRupees,
+  rupeesToPaise,
+} from '../services/paymentService';
 import { formatFullAddress } from '../utils/address';
 import {
   getOrderStatusMeta,
@@ -608,7 +613,26 @@ export const OrdersPage: React.FC = () => {
                     'Pending';
                   const paymentMeta = getPaymentStatusMeta(resolvedStatus);
                   const paymentInfo = selectedOrder.payment;
-                  const refundStatus = paymentInfo?.refundStatus;
+                  const refundBreakdown = getRefundBalanceBreakdown({
+                    amountPaise: paymentInfo?.amount ?? rupeesToPaise(selectedOrder.total),
+                    refundedAmountPaise: paymentInfo?.refundedAmount ?? 0,
+                    refundStatus: paymentInfo?.refundStatus,
+                    refundType: paymentInfo?.refundType,
+                    pendingRefundId: paymentInfo?.pendingRefundId,
+                    pendingRefundAmountPaise: paymentInfo?.pendingRefundAmountPaise,
+                    refundRecords: paymentInfo?.refundRecords,
+                  });
+                  const refundDisplay = getRefundDisplayStatus({
+                    amountPaise: paymentInfo?.amount ?? rupeesToPaise(selectedOrder.total),
+                    refundedAmountPaise: paymentInfo?.refundedAmount ?? 0,
+                    refundStatus: paymentInfo?.refundStatus,
+                    refundType: paymentInfo?.refundType,
+                    pendingRefundId: paymentInfo?.pendingRefundId,
+                    pendingRefundAmountPaise: paymentInfo?.pendingRefundAmountPaise,
+                    refundRecords: paymentInfo?.refundRecords,
+                  });
+                  const showSettledRefundedStatus =
+                    resolvedStatus === 'Refunded' && refundDisplay?.hideSettledPaymentBadge;
 
                   return (
                     <div className="space-y-2 text-xs sm:text-sm">
@@ -621,9 +645,17 @@ export const OrdersPage: React.FC = () => {
                       <div className="flex items-center justify-between text-neutral-700 dark:text-[#B8C0C8]">
                         <span>Payment Status</span>
                         <span
-                          className={`px-2 py-0.5 rounded-md text-xs font-semibold ${paymentMeta.badgeClass}`}
+                          className={`px-2 py-0.5 rounded-md text-xs font-semibold ${
+                            showSettledRefundedStatus
+                              ? refundDisplay?.tone === 'pending'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                                : 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200'
+                              : paymentMeta.badgeClass
+                          }`}
                         >
-                          {paymentMeta.label}
+                          {showSettledRefundedStatus
+                            ? refundDisplay?.label ?? paymentMeta.label
+                            : paymentMeta.label}
                         </span>
                       </div>
                       {paymentInfo?.cashfreePaymentId && (
@@ -658,21 +690,19 @@ export const OrdersPage: React.FC = () => {
                           </span>
                         </div>
                       )}
-                      {refundStatus && refundStatus !== 'None' && (
+                      {refundDisplay && (
                         <div className="flex items-center justify-between text-neutral-700 dark:text-[#B8C0C8]">
                           <span>Refund Status</span>
                           <span
                             className={`px-2 py-0.5 rounded-md text-xs font-semibold ${
-                              refundStatus === 'Initiated'
+                              refundDisplay.tone === 'pending'
                                 ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
-                                : refundStatus === 'Failed'
+                                : refundDisplay.tone === 'failed'
                                   ? 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200'
                                   : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200'
                             }`}
                           >
-                            {paymentInfo?.refundType && paymentInfo.refundType !== 'None'
-                              ? `${paymentInfo.refundType} · ${refundStatus}`
-                              : refundStatus}
+                            {refundDisplay.label}
                           </span>
                         </div>
                       )}
@@ -684,11 +714,19 @@ export const OrdersPage: React.FC = () => {
                           </span>
                         </div>
                       )}
-                      {(paymentInfo?.refundedAmount ?? 0) > 0 && (
+                      {refundBreakdown.settledPaise > 0 && (
                         <div className="flex items-center justify-between text-neutral-700 dark:text-[#B8C0C8]">
                           <span>Refunded Amount</span>
                           <span className="font-semibold text-neutral-950 dark:text-[#F4F6F4] tabular-nums">
-                            ₹{paiseToRupees(paymentInfo!.refundedAmount!)}
+                            ₹{paiseToRupees(refundBreakdown.settledPaise)}
+                          </span>
+                        </div>
+                      )}
+                      {refundBreakdown.pendingPaise > 0 && (
+                        <div className="flex items-center justify-between text-neutral-700 dark:text-[#B8C0C8]">
+                          <span>Pending Refund Amount</span>
+                          <span className="font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
+                            ₹{paiseToRupees(refundBreakdown.pendingPaise)}
                           </span>
                         </div>
                       )}

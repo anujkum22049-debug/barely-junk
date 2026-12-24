@@ -27,6 +27,14 @@ export function paiseToRupees(amountInPaise: number): number {
   return Math.round(amountInPaise) / 100;
 }
 
+export {
+  getRefundBalanceBreakdown,
+  getRefundDisplayStatus,
+  type RefundBalanceBreakdown,
+  type RefundDisplayStatusInfo,
+  type RefundDisplayStatusLabel,
+} from '../../../shared/paymentMath.ts';
+
 export function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();

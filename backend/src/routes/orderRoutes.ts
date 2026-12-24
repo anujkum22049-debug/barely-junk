@@ -34,7 +34,14 @@ import {
   buildOrderConfirmedEmail,
   buildRefundUpdateEmail,
   dispatchIdempotentTransactionalEmail,
+  resolveEmailPublicBaseUrl,
+  resolveRefundEmailNotification,
+  shouldSendOrderConfirmedEmail,
 } from '../services/emailService.ts';
+import {
+  cancelPendingDispatchEmails,
+  createMongoScheduledDispatchEmailStore,
+} from '../services/emailNotifications.ts';
 import {
   acquireOrderOperationLock,
   createDbRateLimitMiddleware,
@@ -1315,7 +1322,15 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
 
     const hydrated = (await hydrateSerializedOrder(orderId, undefined, cols))!;
 
+    await cancelPendingDispatchEmails(
+      createMongoScheduledDispatchEmailStore(),
+      orderId
+    ).catch(() => {});
+
     if (hydrated.customerEmail && !hydrated.isTestOrder) {
+      const matchedRefundEntry = outcome.refundId
+        ? hydrated.payment?.refundRecords?.find((r) => r.refundId === outcome.refundId)
+        : undefined;
       void getActiveStoreSettings()
         .then((active) =>
           dispatchIdempotentTransactionalEmail({
@@ -1329,15 +1344,17 @@ router.post('/orders/:id/cancel', authGuard, async (req: AuthRequest, res, next)
               refundAmountRupees:
                 outcome.refundId && hydrated.payment
                   ? (() => {
-                      const entry = hydrated.payment.refundRecords?.find(
-                        (r) => r.refundId === outcome.refundId
-                      );
-                      const paise = entry?.amountPaise ?? hydrated.payment.refundedAmount ?? 0;
+                      const paise =
+                        matchedRefundEntry?.amountPaise ?? hydrated.payment.refundedAmount ?? 0;
                       return paise > 0 ? paiseToRupees(paise) : undefined;
                     })()
                   : undefined,
+              refundSettled: matchedRefundEntry?.status === 'SUCCESS',
               storeName: active.settings.storeName,
               supportEmail: active.settings.supportEmail,
+              supportPhone: active.settings.supportPhone,
+              supportHours: active.settings.supportHours,
+              baseUrl: resolveEmailPublicBaseUrl(),
             }),
           })
         )
@@ -2230,7 +2247,7 @@ router.post(
 
       const captured = gatewayStatus === 'SUCCESS' && nextPaymentStatus === 'Paid';
 
-      if (captured && updatedOrder.customerEmail) {
+      if (captured && shouldSendOrderConfirmedEmail(updatedOrder)) {
         void getActiveStoreSettings()
           .then((active) =>
             dispatchIdempotentTransactionalEmail({
@@ -2241,6 +2258,9 @@ router.post(
                 order: updatedOrder,
                 storeName: active.settings.storeName,
                 supportEmail: active.settings.supportEmail,
+                supportPhone: active.settings.supportPhone,
+                supportHours: active.settings.supportHours,
+                baseUrl: resolveEmailPublicBaseUrl(),
               }),
             })
           )
@@ -2808,7 +2828,7 @@ export async function processCashfreeWebhook(
     }
 
     // Per-(refundId, status) idempotency so PENDING -> SUCCESS and PENDING -> FAILED both advance
-    await store.claimWebhookEvent({
+    const refundClaimed = await store.claimWebhookEvent({
       eventId: `refund_applied:${refundId}:${ledgerStatus}`,
       eventName: `${eventName}:${ledgerStatus.toLowerCase()}`,
       cashfreeOrderId: cfOrderId,
@@ -2826,6 +2846,7 @@ export async function processCashfreeWebhook(
       reason: refundEntity?.refund_note ?? null,
       arn: refundArn,
       nowIso,
+      eventCreatedAt: incomingCreatedAt,
     });
 
     const matchesPending =
@@ -2835,6 +2856,27 @@ export async function processCashfreeWebhook(
       merged.previousStatus === 'SUCCESS' &&
       merged.effectiveStatus === 'SUCCESS' &&
       (existingEntry?.amountPaise ?? effectiveAmountPaise) === effectiveAmountPaise;
+
+    if (!refundClaimed) {
+      if (merged.previousStatus === 'SUCCESS' && ledgerStatus !== 'SUCCESS') {
+        return { duplicate: false, ignored: true };
+      }
+      if (ledgerStatus === 'FAILED' || ledgerStatus === 'CANCELLED') {
+        return { duplicate: true };
+      }
+      if (isMetadataOnlyEcho && merged.changed && !matchesPending) {
+        await store.updatePayment(targetPayment.id, {
+          refundRecords: merged.records,
+          lastWebhookEventId: eventIdHeader,
+          lastEventCreatedAt: Math.max(targetPayment.lastEventCreatedAt ?? 0, incomingCreatedAt),
+          updatedAt: nowIso,
+        });
+        return { duplicate: false, ignored: true };
+      }
+      if (!merged.changed && !matchesPending) {
+        return { duplicate: true };
+      }
+    }
 
     if (!merged.changed && !matchesPending) {
       return { duplicate: false, ignored: true };
@@ -2870,7 +2912,9 @@ export async function processCashfreeWebhook(
 
     const clearsPending =
       matchesPending &&
-      (ledgerStatus === 'SUCCESS' || ledgerStatus === 'FAILED' || ledgerStatus === 'CANCELLED');
+      (merged.effectiveStatus === 'SUCCESS' ||
+        merged.effectiveStatus === 'FAILED' ||
+        merged.effectiveStatus === 'CANCELLED');
 
     await store.updatePayment(targetPayment.id, {
       gatewayStatus: nextGatewayStatus,
@@ -2880,7 +2924,7 @@ export async function processCashfreeWebhook(
       refundedAmountPaise: refundState.refundedAmount,
       refundRecords: merged.records,
       lastRefundId:
-        ledgerStatus === 'FAILED' || ledgerStatus === 'CANCELLED'
+        merged.effectiveStatus === 'FAILED' || merged.effectiveStatus === 'CANCELLED'
           ? targetPayment.lastRefundId
           : refundId,
       ...(clearsPending
@@ -3010,42 +3054,66 @@ export async function cashfreeWebhookHandler(req: Request, res: Response): Promi
           if (!hydrated || !hydrated.customerEmail) return;
 
           if (eventName === 'PAYMENT_SUCCESS_WEBHOOK') {
-            await dispatchIdempotentTransactionalEmail({
-              dedupKey: `email:order_confirmed:${hydrated.id}`,
-              eventName: 'email.order_confirmed',
-              to: hydrated.customerEmail,
-              content: buildOrderConfirmedEmail({
-                order: hydrated,
-                storeName: active.settings.storeName,
-                supportEmail: active.settings.supportEmail,
-              }),
-            });
-          } else if (
-            refundId &&
-            typeof refundEntity?.refund_amount === 'number' &&
-            refundEntity.refund_amount > 0
-          ) {
-            const normalizedStatus = normalizeRefundLedgerStatus(refundEntity.refund_status);
-            const statusText =
-              normalizedStatus === 'SUCCESS'
-                ? 'Processed'
-                : normalizedStatus === 'FAILED' || normalizedStatus === 'CANCELLED'
-                  ? 'Failed'
-                  : 'Initiated';
-            await dispatchIdempotentTransactionalEmail({
-              dedupKey: `email:refund:${hydrated.id}:${refundId}:${statusText.toLowerCase()}`,
-              eventName: `email.refund_${statusText.toLowerCase()}`,
-              to: hydrated.customerEmail,
-              content: buildRefundUpdateEmail({
-                order: hydrated,
+            if (shouldSendOrderConfirmedEmail(hydrated)) {
+              await dispatchIdempotentTransactionalEmail({
+                dedupKey: `email:order_confirmed:${hydrated.id}`,
+                eventName: 'email.order_confirmed',
+                to: hydrated.customerEmail,
+                content: buildOrderConfirmedEmail({
+                  order: hydrated,
+                  storeName: active.settings.storeName,
+                  supportEmail: active.settings.supportEmail,
+                  supportPhone: active.settings.supportPhone,
+                  supportHours: active.settings.supportHours,
+                  baseUrl: resolveEmailPublicBaseUrl(),
+                }),
+              });
+            }
+          } else if (refundId) {
+            const ledgerEntry = hydrated.payment?.refundRecords?.find(
+              (entry) => entry.refundId === refundId
+            );
+            const effectiveLedgerStatus =
+              ledgerEntry?.status ?? normalizeRefundLedgerStatus(refundEntity?.refund_status);
+            const entryAmountPaise =
+              ledgerEntry && ledgerEntry.amountPaise > 0
+                ? ledgerEntry.amountPaise
+                : typeof refundEntity?.refund_amount === 'number' &&
+                    Number.isFinite(refundEntity.refund_amount) &&
+                    refundEntity.refund_amount > 0
+                  ? rupeesToPaise(refundEntity.refund_amount)
+                  : 0;
+            const amountRupees = entryAmountPaise > 0 ? paiseToRupees(entryAmountPaise) : 0;
+            if (amountRupees > 0) {
+              const notification = resolveRefundEmailNotification({
+                orderId: hydrated.id,
                 refundId,
-                amountRupees: refundEntity.refund_amount,
-                refundStatus: statusText,
-                reason: refundEntity.refund_note,
-                storeName: active.settings.storeName,
-                supportEmail: active.settings.supportEmail,
-              }),
-            });
+                entryStatus: effectiveLedgerStatus,
+                totalOrderAmountPaise:
+                  hydrated.payment?.amount ?? rupeesToPaise(hydrated.total),
+                refundRecords: hydrated.payment?.refundRecords,
+                fallbackSettledPaise: hydrated.payment?.refundedAmount ?? 0,
+                entryAmountPaise,
+              });
+              await dispatchIdempotentTransactionalEmail({
+                dedupKey: notification.dedupKey,
+                eventName: notification.eventName,
+                to: hydrated.customerEmail,
+                content: buildRefundUpdateEmail({
+                  order: hydrated,
+                  refundId,
+                  amountRupees,
+                  refundStatus: notification.statusLabel,
+                  reason: refundEntity?.refund_note ?? ledgerEntry?.reason ?? undefined,
+                  arn: ledgerEntry?.arn ?? refundEntity?.refund_arn ?? null,
+                  storeName: active.settings.storeName,
+                  supportEmail: active.settings.supportEmail,
+                  supportPhone: active.settings.supportPhone,
+                  supportHours: active.settings.supportHours,
+                  baseUrl: resolveEmailPublicBaseUrl(),
+                }),
+              });
+            }
           }
         })().catch(() => {});
       }

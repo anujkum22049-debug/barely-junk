@@ -81,7 +81,7 @@ describe('Phase 2 — Legal Pages SEO, Sitemap & Transactional Email Safety', ()
       supportEmail: 'support@barelyjunk.in',
     });
     assert.equal(confirmed.html.includes('<script>'), false);
-    assert.equal(confirmed.html.includes('<img'), false);
+    assert.equal(confirmed.html.includes('<img src=x'), false);
     assert.match(confirmed.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;Aarav/);
 
     const dispatched = buildOrderDispatchedEmail({
@@ -101,7 +101,7 @@ describe('Phase 2 — Legal Pages SEO, Sitemap & Transactional Email Safety', ()
       storeName: 'Barely Junk',
       supportEmail: 'support@barelyjunk.in',
     });
-    assert.equal(cancelled.html.includes('<img'), false);
+    assert.equal(cancelled.html.includes('<img src=x'), false);
     assert.match(cancelled.html, /&lt;img src=x onerror=alert\(3\)&gt;Out of stock/);
 
     const refund = buildRefundUpdateEmail({

@@ -48,6 +48,10 @@ import {
 } from './src/services/logger.ts';
 import { getMaintenanceScheduler } from './src/services/maintenance.ts';
 import {
+  runDueDispatchEmailSweepNow,
+  waitForActiveDispatchEmailSweep,
+} from './src/services/emailNotifications.ts';
+import {
   hasSessionCookieAttempt,
   resolveAuthenticatedAdminFromRequest,
   type AuthRequest,
@@ -1003,6 +1007,7 @@ export async function startServer() {
   }
 
   let expiryTimer: ReturnType<typeof setInterval> | null = null;
+  let dispatchEmailTimer: ReturnType<typeof setInterval> | null = null;
   const maintenanceScheduler = getMaintenanceScheduler();
   if (dbConfigured) {
     void runOnlineCheckoutExpirySweepNow().catch((err) => {
@@ -1018,6 +1023,20 @@ export async function startServer() {
       });
     }, 2 * 60 * 1000);
     expiryTimer.unref();
+
+    void runDueDispatchEmailSweepNow().catch((err) => {
+      logWarn('dispatch_email_sweep.startup_failed', {
+        message: err instanceof Error ? err.message : 'Dispatch email sweep warning',
+      });
+    });
+    dispatchEmailTimer = setInterval(() => {
+      void runDueDispatchEmailSweepNow().catch((err) => {
+        logWarn('dispatch_email_sweep.scheduled_failed', {
+          message: err instanceof Error ? err.message : 'Dispatch email sweep warning',
+        });
+      });
+    }, 60 * 1000);
+    dispatchEmailTimer.unref();
 
     maintenanceScheduler.start();
   }
@@ -1036,6 +1055,10 @@ export async function startServer() {
       clearInterval(expiryTimer);
       expiryTimer = null;
     }
+    if (dispatchEmailTimer) {
+      clearInterval(dispatchEmailTimer);
+      dispatchEmailTimer = null;
+    }
     const forceTimer = setTimeout(() => {
       process.exit(0);
     }, 10000);
@@ -1044,6 +1067,7 @@ export async function startServer() {
     server.close(() => {
       void Promise.allSettled([
         waitForActiveOnlineCheckoutExpirySweep(4500),
+        waitForActiveDispatchEmailSweep(4500),
         maintenanceScheduler.stop(4500),
       ])
         .then(() => closeDatabasePool())

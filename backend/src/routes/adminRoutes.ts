@@ -5,6 +5,9 @@ import { z } from 'zod';
 import { isSafeProductImageValue } from '../../../shared/imageValidation.ts';
 import { comparePackSizes, normalizePackSizeLabel } from '../../../shared/packSize.ts';
 import {
+  getRefundBalanceBreakdown,
+  getRefundDisplayStatus,
+  isRefundLedgerStatusTerminalFailure,
   normalizeRefundLedgerStatus,
   paiseToRupees,
   reconcilePaymentRefundLedger,
@@ -52,10 +55,16 @@ import {
 } from '../services/refundExecution.ts';
 import {
   buildOrderCancelledEmail,
-  buildOrderDispatchedEmail,
   buildRefundUpdateEmail,
   dispatchIdempotentTransactionalEmail,
+  resolveEmailPublicBaseUrl,
+  resolveRefundEmailNotification,
 } from '../services/emailService.ts';
+import {
+  cancelPendingDispatchEmails,
+  createMongoScheduledDispatchEmailStore,
+  scheduleDispatchEmail,
+} from '../services/emailNotifications.ts';
 import {
   acquireOrderOperationLock,
   createDbRateLimitMiddleware,
@@ -961,7 +970,7 @@ export async function cancelAdminOrderWithGuard(
       let cfRefundId: string | null = null;
       let arn: string | null = null;
       let effectiveAmountPaise = remainingPaise;
-      let gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' = 'SUCCESS';
+      let gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' = 'PENDING';
 
       if (store.recordPendingRefund && store.clearPendingRefund) {
         const paymentId = payment.id;
@@ -1019,7 +1028,15 @@ export async function cancelAdminOrderWithGuard(
         cfRefundId = res.cfRefundId !== undefined ? String(res.cfRefundId) : null;
         arn = res.refundArn?.trim() || null;
         const norm = normalizeRefundLedgerStatus(res.refundStatus);
-        gatewayRefundStatus = norm === 'PENDING' || norm === 'ONHOLD' ? norm : 'SUCCESS';
+        if (isRefundLedgerStatusTerminalFailure(norm)) {
+          throw new InvalidOrderCancelError(
+            'CASHFREE_REFUND_FAILED',
+            'Cashfree marked the refund attempt as failed. You may safely retry.',
+            502
+          );
+        }
+        gatewayRefundStatus =
+          norm === 'SUCCESS' ? 'SUCCESS' : norm === 'ONHOLD' ? 'ONHOLD' : 'PENDING';
       }
 
       const baselineRecords: RefundLedgerEntry[] = Array.isArray(payment.refundRecords)
@@ -1184,8 +1201,16 @@ export async function resolveRefundGatewayExecution(input: {
       reason: input.reason,
     });
     const norm = normalizeRefundLedgerStatus(cfRefund.refundStatus);
+    if (isRefundLedgerStatusTerminalFailure(norm)) {
+      return {
+        ok: false,
+        status: 502,
+        code: 'CASHFREE_REFUND_FAILED',
+        message: 'Cashfree marked the refund attempt as failed. You may safely retry.',
+      };
+    }
     const gatewayRefundStatus: 'SUCCESS' | 'PENDING' | 'ONHOLD' =
-      norm === 'PENDING' || norm === 'ONHOLD' ? norm : 'SUCCESS';
+      norm === 'SUCCESS' ? 'SUCCESS' : norm === 'ONHOLD' ? 'ONHOLD' : 'PENDING';
     return {
       ok: true,
       refundId: cfRefund.refundId,
@@ -1976,30 +2001,33 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res, next) => {
       ownerRow ?? null
     );
 
-    if (
-      !serializedOrder.isTestOrder &&
-      nextStatus === 'Dispatched' &&
-      existing.status !== 'Dispatched' &&
-      serializedOrder.customerEmail
-    ) {
-      void getActiveStoreSettings()
-        .then((active) =>
-          dispatchIdempotentTransactionalEmail({
-            dedupKey: `email:order_dispatched:${serializedOrder.id}`,
-            eventName: 'email.order_dispatched',
-            to: serializedOrder.customerEmail,
-            content: buildOrderDispatchedEmail({
-              order: serializedOrder,
-              storeName: active.settings.storeName,
-              supportEmail: active.settings.supportEmail,
-            }),
-          })
-        )
-        .catch(() => {});
+    let dispatchEmailScheduledFor: string | null = null;
+    if (!serializedOrder.isTestOrder) {
+      const dispatchEmailStore = createMongoScheduledDispatchEmailStore();
+      if (nextStatus === 'Dispatched' && serializedOrder.customerEmail) {
+        try {
+          const scheduleRes = await scheduleDispatchEmail(dispatchEmailStore, {
+            order: serializedOrder,
+          });
+          if (scheduleRes.action === 'scheduled' || scheduleRes.action === 'updated_pending') {
+            dispatchEmailScheduledFor = new Date(scheduleRes.job.scheduledForMs).toISOString();
+          }
+        } catch (scheduleErr) {
+          console.warn(
+            '[email] Non-blocking dispatch email scheduling warning:',
+            scheduleErr
+          );
+        }
+      } else if (nextStatus === 'Order Placed' || nextStatus === 'Processing') {
+        await cancelPendingDispatchEmails(dispatchEmailStore, serializedOrder.id).catch(
+          () => {}
+        );
+      }
     }
 
     res.json({
       order: serializedOrder,
+      ...(dispatchEmailScheduledFor ? { dispatchEmailScheduledFor } : {}),
     });
   } catch (err) {
     next(err);
@@ -2394,7 +2422,15 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
       ownerRow ?? null
     );
 
+    await cancelPendingDispatchEmails(
+      createMongoScheduledDispatchEmailStore(),
+      orderId
+    ).catch(() => {});
+
     if (!serializedCancelled.isTestOrder && serializedCancelled.customerEmail) {
+      const matchedRefundEntry = outcome.refundId
+        ? paymentRow?.refundRecords?.find((r) => r.refundId === outcome.refundId)
+        : undefined;
       void getActiveStoreSettings()
         .then((active) =>
           dispatchIdempotentTransactionalEmail({
@@ -2407,15 +2443,14 @@ router.post('/orders/:id/cancel', requireRecentAdminAuth, async (req: AuthReques
               refundId: outcome.refundId,
               refundAmountRupees:
                 outcome.refundId && paymentRow
-                  ? (() => {
-                      const entry = paymentRow.refundRecords?.find(
-                        (r) => r.refundId === outcome.refundId
-                      );
-                      return paiseToRupees(entry?.amountPaise ?? paymentRow.refundedAmountPaise);
-                    })()
+                  ? paiseToRupees(matchedRefundEntry?.amountPaise ?? paymentRow.refundedAmountPaise)
                   : undefined,
+              refundSettled: matchedRefundEntry?.status === 'SUCCESS',
               storeName: active.settings.storeName,
               supportEmail: active.settings.supportEmail,
+              supportPhone: active.settings.supportPhone,
+              supportHours: active.settings.supportHours,
+              baseUrl: resolveEmailPublicBaseUrl(),
             }),
           })
         )
@@ -2624,10 +2659,130 @@ router.post('/orders/:id/resolve-shortage', async (req: AuthRequest, res, next) 
   }
 });
 
-const refundOrderSchema = z.object({
-  amountRupees: z.number().positive('Refund amount must be positive.'),
-  reason: z.string().trim().max(200).optional(),
-});
+const refundOrderSchema = z
+  .object({
+    mode: z.enum(['full', 'partial']).optional(),
+    amountRupees: z.number().positive('Refund amount must be positive.').optional(),
+    reason: z.string().trim().max(200).optional(),
+  })
+  .refine(
+    (data) => data.mode === 'full' || typeof data.amountRupees === 'number',
+    { message: 'Enter a positive refund amount for a partial refund.' }
+  );
+
+export type AdminRefundPlanResult =
+  | {
+      ok: true;
+      mode: 'full' | 'partial';
+      requestedPaise: number;
+      remainingPaise: number;
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      message: string;
+      pendingRefundId?: string | null;
+    };
+
+/**
+ * Authoritatively plans a Full or Partial admin refund from the payment ledger
+ * and strictly blocks any new initiation while a refund is PENDING or ONHOLD.
+ */
+export function planAdminRefundRequest(
+  payment: {
+    paymentStatus: string;
+    isTestPayment?: boolean;
+    amountPaise: number;
+    refundedAmountPaise: number;
+    refundStatus?: string | null;
+    pendingRefundId?: string | null;
+    pendingRefundAmountPaise?: number | null;
+    refundRecords?: RefundLedgerEntry[];
+  },
+  request: { mode?: 'full' | 'partial'; amountRupees?: number },
+  order?: { isTestOrder?: boolean; paymentStatus?: string }
+): AdminRefundPlanResult {
+  if (
+    order?.isTestOrder ||
+    payment.isTestPayment ||
+    order?.paymentStatus === 'NOT CHARGED' ||
+    payment.paymentStatus === 'NOT CHARGED'
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'NOT_REFUNDABLE',
+      message: 'Test orders (NOT CHARGED) cannot be refunded.',
+    };
+  }
+
+  const breakdown = getRefundBalanceBreakdown({
+    amountPaise: payment.amountPaise,
+    refundedAmountPaise: payment.refundedAmountPaise,
+    refundStatus: payment.refundStatus,
+    pendingRefundId: payment.pendingRefundId,
+    pendingRefundAmountPaise: payment.pendingRefundAmountPaise,
+    refundRecords: payment.refundRecords,
+  });
+
+  // Never initiate a second refund while ANY refund is PENDING or ONHOLD
+  if (breakdown.hasInFlightRefund) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'REFUND_PENDING_IN_FLIGHT',
+      pendingRefundId: breakdown.inFlightRefundId,
+      message: `A refund${
+        breakdown.inFlightRefundId ? ` (${breakdown.inFlightRefundId})` : ''
+      } is already pending or on hold with Cashfree. Please sync/reconcile it before initiating another refund.`,
+    };
+  }
+
+  if (
+    payment.paymentStatus !== 'Paid' &&
+    payment.paymentStatus !== 'Partially Refunded'
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'NOT_REFUNDABLE',
+      message: 'Only Paid or Partially Refunded orders can be refunded.',
+    };
+  }
+
+  const remainingPaise = breakdown.remainingRefundablePaise;
+  if (remainingPaise <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'REFUND_EXCEEDS_BALANCE',
+      message: 'No refundable balance remains on this order.',
+    };
+  }
+
+  const mode: 'full' | 'partial' =
+    request.mode ?? (typeof request.amountRupees === 'number' ? 'partial' : 'full');
+
+  const requestedPaise =
+    mode === 'full' ? remainingPaise : rupeesToPaise(request.amountRupees ?? 0);
+
+  if (requestedPaise <= 0 || requestedPaise > remainingPaise) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'REFUND_EXCEEDS_BALANCE',
+      message: `Maximum refundable balance is ₹${paiseToRupees(remainingPaise)}.`,
+    };
+  }
+
+  return {
+    ok: true,
+    mode,
+    requestedPaise,
+    remainingPaise,
+  };
+}
 
 router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthRequest, res, next) => {
   const orderId = (req.params.id ?? '').trim();
@@ -2641,11 +2796,11 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
   }
 
   try {
-    const parsed = refundOrderSchema.safeParse(req.body);
+    const parsed = refundOrderSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({
         code: 'VALIDATION_ERROR',
-        message: parsed.error.issues[0]?.message || 'Invalid refund amount.',
+        message: parsed.error.issues[0]?.message || 'Invalid refund request.',
       });
       return;
     }
@@ -2663,39 +2818,17 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
       return;
     }
 
-    if (
-      orderRow.isTestOrder ||
-      paymentRow.isTestPayment ||
-      orderRow.paymentStatus === 'NOT CHARGED' ||
-      paymentRow.paymentStatus === 'NOT CHARGED'
-    ) {
-      res.status(400).json({
-        code: 'NOT_REFUNDABLE',
-        message: 'Test orders (NOT CHARGED) cannot be refunded.',
+    const plan = planAdminRefundRequest(paymentRow, parsed.data, orderRow);
+    if (!plan.ok) {
+      res.status(plan.status).json({
+        code: plan.code,
+        message: plan.message,
+        ...(plan.pendingRefundId ? { pendingRefundId: plan.pendingRefundId } : {}),
       });
       return;
     }
 
-    if (
-      paymentRow.paymentStatus !== 'Paid' &&
-      paymentRow.paymentStatus !== 'Partially Refunded'
-    ) {
-      res.status(400).json({
-        code: 'NOT_REFUNDABLE',
-        message: 'Only Paid or Partially Refunded orders can be refunded.',
-      });
-      return;
-    }
-
-    const requestedPaise = rupeesToPaise(parsed.data.amountRupees);
-    const remainingPaise = paymentRow.amountPaise - paymentRow.refundedAmountPaise;
-    if (requestedPaise <= 0 || requestedPaise > remainingPaise) {
-      res.status(400).json({
-        code: 'REFUND_EXCEEDS_BALANCE',
-        message: `Maximum refundable balance is ₹${paiseToRupees(remainingPaise)}.`,
-      });
-      return;
-    }
+    const { mode: refundMode, requestedPaise, remainingPaise } = plan;
 
     const cfConfig = getCashfreeServerConfig();
     const resolvedRefund = await resolveRefundGatewayExecution({
@@ -2823,9 +2956,7 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
     );
     const settledAmountRupees = paiseToRupees(settledAmountPaise);
     const nowIso = new Date().toISOString();
-    const ledgerStatus =
-      resolvedRefund.gatewayRefundStatus ??
-      (resolvedRefund.gatewayRefundPending ? 'PENDING' : 'SUCCESS');
+    const ledgerStatus = resolvedRefund.gatewayRefundStatus ?? 'PENDING';
 
     const baselineRecords: RefundLedgerEntry[] = Array.isArray(paymentRow.refundRecords)
       ? paymentRow.refundRecords.map((entry) => ({ ...entry }))
@@ -2873,6 +3004,7 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
         {
           id: paymentRow.id,
           refundedAmountPaise: paymentRow.refundedAmountPaise,
+          updatedAt: paymentRow.updatedAt,
         },
         {
           $set: {
@@ -2906,6 +3038,21 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
             id: `wh_${crypto.randomUUID()}`,
             eventId: `refund_applied:${refundId}`,
             eventName: 'refund.admin_initiated',
+            cashfreeOrderId: paymentRow.cashfreeOrderId ?? null,
+            cashfreePaymentId: paymentRow.cashfreePaymentId ?? null,
+            eventCreatedAt: Math.floor(Date.now() / 1000),
+            processedAt: nowIso,
+          },
+        },
+        { upsert: true, session }
+      );
+      await cols.webhookEvents.updateOne(
+        { eventId: `refund_applied:${refundId}:${ledgerStatus}` },
+        {
+          $setOnInsert: {
+            id: `wh_${crypto.randomUUID()}`,
+            eventId: `refund_applied:${refundId}:${ledgerStatus}`,
+            eventName: `refund.admin_initiated:${ledgerStatus.toLowerCase()}`,
             cashfreeOrderId: paymentRow.cashfreeOrderId ?? null,
             cashfreePaymentId: paymentRow.cashfreePaymentId ?? null,
             eventCreatedAt: Math.floor(Date.now() / 1000),
@@ -3035,35 +3182,56 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
     );
 
     if (serializedRefunded.customerEmail) {
-      const emailBucket =
-        refundState.refundStatus === 'Processed' ||
-        refundState.refundStatus === 'Partially Processed'
-          ? 'processed'
-          : 'initiated';
+      const notification = resolveRefundEmailNotification({
+        orderId: serializedRefunded.id,
+        refundId,
+        entryStatus: ledgerStatus,
+        totalOrderAmountPaise: paymentRow.amountPaise,
+        refundRecords: mergedLedger.records,
+        fallbackSettledPaise: refundState.settledAmountPaise,
+        entryAmountPaise: settledAmountPaise,
+      });
       void getActiveStoreSettings()
         .then((active) =>
           dispatchIdempotentTransactionalEmail({
-            dedupKey: `email:refund:${serializedRefunded.id}:${refundId}:${emailBucket}`,
-            eventName: `email.refund_${emailBucket}`,
+            dedupKey: notification.dedupKey,
+            eventName: notification.eventName,
             to: serializedRefunded.customerEmail,
             content: buildRefundUpdateEmail({
               order: serializedRefunded,
               refundId,
               amountRupees: settledAmountRupees,
-              refundStatus: refundState.refundStatus,
+              refundStatus: notification.statusLabel,
               reason: parsed.data.reason,
+              arn: resolvedRefund.arn ?? null,
               storeName: active.settings.storeName,
               supportEmail: active.settings.supportEmail,
+              supportPhone: active.settings.supportPhone,
+              supportHours: active.settings.supportHours,
+              baseUrl: resolveEmailPublicBaseUrl(),
             }),
           })
         )
         .catch(() => {});
     }
 
+    const displayStatus = getRefundDisplayStatus({
+      amountPaise: updatedPay.amountPaise,
+      refundedAmountPaise: updatedPay.refundedAmountPaise,
+      refundStatus: updatedPay.refundStatus,
+      refundType: updatedPay.refundType,
+      pendingRefundId: updatedPay.pendingRefundId,
+      pendingRefundAmountPaise: updatedPay.pendingRefundAmountPaise,
+      refundRecords: updatedPay.refundRecords,
+    });
+
     res.json({
       order: serializedRefunded,
       refundState,
       refundId,
+      refundMode,
+      ledgerStatus,
+      displayStatus: displayStatus?.label ?? null,
       reconciled: Boolean(resolvedRefund.reconciled),
     });
   } catch (err) {
@@ -3083,6 +3251,380 @@ router.post('/orders/:id/refund', requireRecentAdminAuth, async (req: AuthReques
 const reconcileRefundSchema = z.object({
   refundId: z.string().trim().min(1).max(120).optional(),
 });
+
+export interface RefundReconcileStore {
+  readOrderAndPayment(): Promise<{ order: OrderDoc | null; payment: PaymentDoc | null }>;
+  fetchGatewayRefundStatus(
+    cashfreeOrderId: string,
+    refundId: string
+  ): Promise<Awaited<ReturnType<typeof fetchCashfreeRefundStatus>>>;
+  runInTransaction<T>(fn: (tx: {
+    readOrderAndPayment(): Promise<{ order: OrderDoc | null; payment: PaymentDoc | null }>;
+    compareAndSwapPayment(params: {
+      paymentId: string;
+      expectedUpdatedAt: string;
+      expectedRefundedAmountPaise: number;
+      set: Partial<PaymentDoc>;
+    }): Promise<PaymentDoc | null>;
+    updateOrderPaymentStatus(
+      orderId: string,
+      paymentStatus: OrderDoc['paymentStatus'],
+      nowIso: string
+    ): Promise<OrderDoc | null>;
+    recordRefundAppliedEvent(params: {
+      refundId: string;
+      ledgerStatus: string;
+      cashfreeOrderId: string | null;
+      cashfreePaymentId: string | null;
+      nowIso: string;
+    }): Promise<void>;
+    recordAudit(details: Record<string, unknown>, nowIso: string): Promise<void>;
+  }) => Promise<T>): Promise<T>;
+}
+
+export type RefundReconcileOutcome =
+  | {
+      ok: true;
+      updatedOrder: OrderDoc;
+      updatedPay: PaymentDoc;
+      refundId: string;
+      gatewayStatus: string;
+      refundState: ReturnType<typeof reconcilePaymentRefundLedger>;
+      records: RefundLedgerEntry[];
+      previousStatus: RefundLedgerEntry['status'] | null;
+      effectiveStatus: RefundLedgerEntry['status'];
+      effectiveAmountPaise: number;
+      reason: string | null;
+      shouldNotifyEmail: boolean;
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      message: string;
+    };
+
+export async function reconcileOrderRefundWithStore(
+  store: RefundReconcileStore,
+  params: {
+    orderId: string;
+    requestedRefundId?: string;
+    actorEmail?: string | null;
+    nowIso?: string;
+    maxConflictRetries?: number;
+  }
+): Promise<RefundReconcileOutcome> {
+  const { orderId } = params;
+  const maxRetries = Math.max(1, params.maxConflictRetries ?? 3);
+
+  const initial = await store.readOrderAndPayment();
+  if (!initial.order || !initial.payment) {
+    return { ok: false, status: 404, code: 'ORDER_NOT_FOUND', message: 'Order payment not found.' };
+  }
+  if (!initial.payment.cashfreeOrderId) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'MISSING_CASHFREE_ORDER_ID',
+      message: 'Cashfree order ID is missing on this payment record.',
+    };
+  }
+
+  const inFlightRecord = initial.payment.refundRecords?.find(
+    (r) => r.status === 'PENDING' || r.status === 'ONHOLD'
+  );
+  const requestedId = params.requestedRefundId?.trim() || '';
+  const targetRefundId = (
+    requestedId ||
+    initial.payment.pendingRefundId ||
+    inFlightRecord?.refundId ||
+    ''
+  ).trim();
+
+  if (!targetRefundId) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'NO_REFUND_TO_RECONCILE',
+      message: 'No pending or in-flight refund found to sync for this order.',
+    };
+  }
+
+  // Strictly validate targetRefundId belongs to this order's pending intent or existing ledger
+  const belongsToPending = initial.payment.pendingRefundId === targetRefundId;
+  const belongsToLedger = Boolean(
+    initial.payment.refundRecords?.some((r) => r.refundId === targetRefundId)
+  );
+  if (!belongsToPending && !belongsToLedger) {
+    return {
+      ok: false,
+      status: 404,
+      code: 'REFUND_NOT_FOUND',
+      message: `Refund ${targetRefundId} does not belong to order ${orderId}.`,
+    };
+  }
+
+  let cfSnapshot: Awaited<ReturnType<typeof fetchCashfreeRefundStatus>> | null = null;
+  let notFoundOnGateway = false;
+  try {
+    cfSnapshot = await store.fetchGatewayRefundStatus(
+      initial.payment.cashfreeOrderId,
+      targetRefundId
+    );
+  } catch (err) {
+    if (
+      err &&
+      typeof err === 'object' &&
+      'status' in err &&
+      Number((err as { status?: unknown }).status) === 404
+    ) {
+      notFoundOnGateway = true;
+    } else {
+      return {
+        ok: false,
+        status: 502,
+        code: 'CASHFREE_SYNC_FAILED',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to fetch refund status from Cashfree.',
+      };
+    }
+  }
+
+  const nowIso = params.nowIso ?? new Date().toISOString();
+
+  for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+    try {
+      return await store.runInTransaction(async (tx) => {
+        // Re-read the latest order & payment inside the transaction so concurrent
+        // webhooks that landed while Cashfree HTTP was in flight are never overwritten.
+        const fresh = await tx.readOrderAndPayment();
+        if (!fresh.order || !fresh.payment) {
+          return {
+            ok: false,
+            status: 404,
+            code: 'ORDER_NOT_FOUND',
+            message: 'Order payment not found.',
+          } as RefundReconcileOutcome;
+        }
+        const latestPay = fresh.payment;
+        const freshMatchesPending = latestPay.pendingRefundId === targetRefundId;
+        const freshEntry = latestPay.refundRecords?.find(
+          (r) => r.refundId === targetRefundId
+        );
+
+        if (!freshMatchesPending && !freshEntry) {
+          return {
+            ok: false,
+            status: 404,
+            code: 'REFUND_NOT_FOUND',
+            message: `Refund ${targetRefundId} is no longer present on order ${orderId}.`,
+          } as RefundReconcileOutcome;
+        }
+
+        // Never downgrade a settled SUCCESS entry to FAILED on a 404 response
+        let ledgerStatus: RefundLedgerEntry['status'];
+        if (notFoundOnGateway) {
+          if (freshEntry?.status === 'SUCCESS') {
+            ledgerStatus = 'SUCCESS';
+          } else if (freshEntry?.status === 'CANCELLED') {
+            ledgerStatus = 'CANCELLED';
+          } else if (freshEntry?.status === 'FAILED') {
+            ledgerStatus = 'FAILED';
+          } else {
+            ledgerStatus = 'FAILED';
+          }
+        } else {
+          ledgerStatus = normalizeRefundLedgerStatus(cfSnapshot?.refund_status);
+        }
+
+        const fallbackAmount = freshMatchesPending
+          ? latestPay.pendingRefundAmountPaise ?? freshEntry?.amountPaise ?? 0
+          : freshEntry?.amountPaise ?? 0;
+        const effectiveAmountPaise =
+          cfSnapshot &&
+          typeof cfSnapshot.refund_amount === 'number' &&
+          Number.isFinite(cfSnapshot.refund_amount) &&
+          cfSnapshot.refund_amount > 0
+            ? rupeesToPaise(cfSnapshot.refund_amount)
+            : fallbackAmount;
+
+        const baselineRecords: RefundLedgerEntry[] = Array.isArray(latestPay.refundRecords)
+          ? latestPay.refundRecords.map((entry) => ({ ...entry }))
+          : [];
+        if (baselineRecords.length === 0 && latestPay.refundedAmountPaise > 0) {
+          baselineRecords.push({
+            refundId: latestPay.lastRefundId?.trim() || 'legacy_prior_refunds',
+            amountPaise: latestPay.refundedAmountPaise,
+            status: latestPay.refundStatus === 'Initiated' ? 'PENDING' : 'SUCCESS',
+            source: 'admin',
+            reason: 'Pre-ledger refund balance',
+            createdAt: latestPay.updatedAt,
+            updatedAt: latestPay.updatedAt,
+            settledAt: latestPay.refundStatus === 'Initiated' ? null : latestPay.updatedAt,
+          });
+        }
+
+        const effectiveRefundId = cfSnapshot?.refund_id?.trim() || targetRefundId;
+        const reasonText = notFoundOnGateway
+          ? 'Not found on Cashfree during reconciliation'
+          : cfSnapshot?.refund_note ??
+            (freshMatchesPending ? latestPay.pendingRefundReason : freshEntry?.reason ?? null);
+
+        const merged = upsertRefundLedgerEntry(baselineRecords, {
+          refundId: effectiveRefundId,
+          cfRefundId:
+            cfSnapshot?.cf_refund_id !== undefined ? String(cfSnapshot.cf_refund_id) : null,
+          amountPaise: effectiveAmountPaise,
+          status: ledgerStatus,
+          source: 'admin',
+          reason: reasonText,
+          arn: cfSnapshot?.refund_arn?.trim() || null,
+          actorEmail: params.actorEmail ?? null,
+          nowIso,
+        });
+
+        const refundState = reconcilePaymentRefundLedger({
+          totalAmountPaise: latestPay.amountPaise,
+          records: merged.records,
+        });
+
+        const nextGatewayStatus =
+          refundState.paymentStatus === 'Refunded' && refundState.refundStatus === 'Processed'
+            ? 'refunded'
+            : latestPay.gatewayStatus === 'refunded'
+              ? 'SUCCESS'
+              : latestPay.gatewayStatus;
+
+        const clearsPending =
+          freshMatchesPending &&
+          (merged.effectiveStatus === 'SUCCESS' ||
+            merged.effectiveStatus === 'FAILED' ||
+            merged.effectiveStatus === 'CANCELLED');
+
+        const updatedPay = await tx.compareAndSwapPayment({
+          paymentId: latestPay.id,
+          expectedUpdatedAt: latestPay.updatedAt,
+          expectedRefundedAmountPaise: latestPay.refundedAmountPaise,
+          set: {
+            gatewayStatus: nextGatewayStatus,
+            paymentStatus: refundState.paymentStatus,
+            refundStatus: refundState.refundStatus,
+            refundType: refundState.refundType,
+            refundedAmountPaise: refundState.refundedAmount,
+            refundRecords: merged.records,
+            lastRefundId:
+              merged.effectiveStatus === 'FAILED' || merged.effectiveStatus === 'CANCELLED'
+                ? latestPay.lastRefundId
+                : effectiveRefundId,
+            ...(clearsPending
+              ? {
+                  pendingRefundId: null,
+                  pendingRefundAmountPaise: null,
+                  pendingRefundReason: null,
+                  pendingRefundCreatedAt: null,
+                }
+              : {}),
+            updatedAt: nowIso,
+          },
+        });
+
+        if (!updatedPay) {
+          throw new ConcurrentRefundConflictError(
+            'Payment refund state changed concurrently during reconciliation.'
+          );
+        }
+
+        const updatedOrder = await tx.updateOrderPaymentStatus(
+          orderId,
+          refundState.paymentStatus,
+          nowIso
+        );
+        if (!updatedOrder) {
+          throw new OrderNotFoundError(`Order ${orderId} could not be updated.`);
+        }
+
+        if (
+          merged.effectiveStatus === 'SUCCESS' ||
+          merged.effectiveStatus === 'FAILED' ||
+          merged.effectiveStatus === 'CANCELLED'
+        ) {
+          await tx.recordRefundAppliedEvent({
+            refundId: effectiveRefundId,
+            ledgerStatus: merged.effectiveStatus,
+            cashfreeOrderId: latestPay.cashfreeOrderId ?? null,
+            cashfreePaymentId: latestPay.cashfreePaymentId ?? null,
+            nowIso,
+          });
+        }
+
+        await tx.recordAudit(
+          {
+            refundId: effectiveRefundId,
+            gatewayStatus: notFoundOnGateway ? 'NOT_FOUND' : merged.effectiveStatus,
+            amountRupees: paiseToRupees(effectiveAmountPaise),
+            nextPaymentStatus: refundState.paymentStatus,
+            nextRefundStatus: refundState.refundStatus,
+            previousStatus: merged.previousStatus,
+          },
+          nowIso
+        );
+
+        const settledEntry = merged.records.find(
+          (entry) => entry.refundId === effectiveRefundId
+        );
+        const transitionedToTerminal =
+          merged.previousStatus !== merged.effectiveStatus &&
+          (merged.effectiveStatus === 'SUCCESS' ||
+            merged.effectiveStatus === 'FAILED' ||
+            merged.effectiveStatus === 'CANCELLED');
+
+        return {
+          ok: true,
+          updatedOrder,
+          updatedPay,
+          refundId: effectiveRefundId,
+          gatewayStatus: notFoundOnGateway ? 'NOT_FOUND' : merged.effectiveStatus,
+          refundState,
+          records: merged.records,
+          previousStatus: merged.previousStatus,
+          effectiveStatus: merged.effectiveStatus,
+          effectiveAmountPaise: settledEntry?.amountPaise ?? effectiveAmountPaise,
+          reason: reasonText ?? null,
+          shouldNotifyEmail: transitionedToTerminal,
+        } as RefundReconcileOutcome;
+      });
+    } catch (err) {
+      if (err instanceof ConcurrentRefundConflictError) {
+        if (attempt < maxRetries) continue;
+        return {
+          ok: false,
+          status: 409,
+          code: 'CONCURRENT_REFUND_CONFLICT',
+          message:
+            'Payment refund state was updated concurrently. Please refresh and verify before retrying.',
+        };
+      }
+      if (err instanceof OrderNotFoundError) {
+        return {
+          ok: false,
+          status: 404,
+          code: 'ORDER_NOT_FOUND',
+          message: err.message,
+        };
+      }
+      throw err;
+    }
+  }
+
+  return {
+    ok: false,
+    status: 409,
+    code: 'CONCURRENT_REFUND_CONFLICT',
+    message: 'Payment refund state changed concurrently. Please refresh and retry.',
+  };
+}
 
 router.post(
   '/orders/:id/refund/reconcile',
@@ -3118,195 +3660,172 @@ router.post(
       }
 
       const cols = await getCols();
-      const [orderRow, paymentRow] = await Promise.all([
-        cols.orders.findOne({ id: orderId }, { projection: { _id: 0 } }),
-        cols.payments.findOne({ orderId }, { projection: { _id: 0 } }),
-      ]);
-
-      if (!orderRow || !paymentRow) {
-        res.status(404).json({ code: 'ORDER_NOT_FOUND', message: 'Order payment not found.' });
-        return;
-      }
-
-      if (!paymentRow.cashfreeOrderId) {
-        res.status(409).json({
-          code: 'MISSING_CASHFREE_ORDER_ID',
-          message: 'Cashfree order ID is missing on this payment record.',
-        });
-        return;
-      }
-
-      const inFlightRecord = paymentRow.refundRecords?.find(
-        (r) => r.status === 'PENDING' || r.status === 'ONHOLD'
-      );
-      const targetRefundId = (
-        parsed.data.refundId ||
-        paymentRow.pendingRefundId ||
-        inFlightRecord?.refundId ||
-        ''
-      ).trim();
-
-      if (!targetRefundId) {
-        res.status(400).json({
-          code: 'NO_REFUND_TO_RECONCILE',
-          message: 'No pending or in-flight refund found to sync for this order.',
-        });
-        return;
-      }
-
-      let cfSnapshot: Awaited<ReturnType<typeof fetchCashfreeRefundStatus>> | null = null;
-      let notFoundOnGateway = false;
-      try {
-        cfSnapshot = await fetchCashfreeRefundStatus(paymentRow.cashfreeOrderId, targetRefundId);
-      } catch (err) {
-        if (err && typeof err === 'object' && 'status' in err && Number((err as { status?: unknown }).status) === 404) {
-          notFoundOnGateway = true;
-        } else {
-          res.status(502).json({
-            code: 'CASHFREE_SYNC_FAILED',
-            message: err instanceof Error ? err.message : 'Unable to fetch refund status from Cashfree.',
-          });
-          return;
-        }
-      }
-
-      const nowIso = new Date().toISOString();
-      const ledgerStatus = notFoundOnGateway
-        ? 'FAILED'
-        : normalizeRefundLedgerStatus(cfSnapshot?.refund_status);
-      const fallbackAmount =
-        paymentRow.pendingRefundId === targetRefundId
-          ? paymentRow.pendingRefundAmountPaise ?? 0
-          : paymentRow.refundRecords?.find((r) => r.refundId === targetRefundId)?.amountPaise ?? 0;
-      const effectiveAmountPaise =
-        cfSnapshot &&
-        typeof cfSnapshot.refund_amount === 'number' &&
-        Number.isFinite(cfSnapshot.refund_amount) &&
-        cfSnapshot.refund_amount > 0
-          ? rupeesToPaise(cfSnapshot.refund_amount)
-          : fallbackAmount;
-
-      const baselineRecords: RefundLedgerEntry[] = Array.isArray(paymentRow.refundRecords)
-        ? paymentRow.refundRecords.map((entry) => ({ ...entry }))
-        : [];
-      if (baselineRecords.length === 0 && paymentRow.refundedAmountPaise > 0) {
-        baselineRecords.push({
-          refundId: paymentRow.lastRefundId?.trim() || 'legacy_prior_refunds',
-          amountPaise: paymentRow.refundedAmountPaise,
-          status: paymentRow.refundStatus === 'Initiated' ? 'PENDING' : 'SUCCESS',
-          source: 'admin',
-          reason: 'Pre-ledger refund balance',
-          createdAt: paymentRow.updatedAt,
-          updatedAt: paymentRow.updatedAt,
-          settledAt: paymentRow.refundStatus === 'Initiated' ? null : paymentRow.updatedAt,
-        });
-      }
-
-      const merged = upsertRefundLedgerEntry(baselineRecords, {
-        refundId: cfSnapshot?.refund_id?.trim() || targetRefundId,
-        cfRefundId:
-          cfSnapshot?.cf_refund_id !== undefined ? String(cfSnapshot.cf_refund_id) : null,
-        amountPaise: effectiveAmountPaise,
-        status: ledgerStatus,
-        source: 'admin',
-        reason: notFoundOnGateway
-          ? 'Not found on Cashfree during reconciliation'
-          : cfSnapshot?.refund_note ??
-            (paymentRow.pendingRefundId === targetRefundId ? paymentRow.pendingRefundReason : null),
-        arn: cfSnapshot?.refund_arn?.trim() || null,
-        actorEmail: req.auth?.user.email ?? null,
-        nowIso,
-      });
-
-      const refundState = reconcilePaymentRefundLedger({
-        totalAmountPaise: paymentRow.amountPaise,
-        records: merged.records,
-      });
-
-      const nextGatewayStatus =
-        refundState.paymentStatus === 'Refunded' && refundState.refundStatus === 'Processed'
-          ? 'refunded'
-          : paymentRow.gatewayStatus === 'refunded'
-            ? 'SUCCESS'
-            : paymentRow.gatewayStatus;
-
-      const { updatedOrder, updatedPay } = await runMongoTransaction(
-        async (session) => {
-          const pay = await cols.payments.findOneAndUpdate(
-            { id: paymentRow.id },
-            {
-              $set: {
-                gatewayStatus: nextGatewayStatus,
-                paymentStatus: refundState.paymentStatus,
-                refundStatus: refundState.refundStatus,
-                refundType: refundState.refundType,
-                refundedAmountPaise: refundState.refundedAmount,
-                refundRecords: merged.records,
-                lastRefundId:
-                  ledgerStatus === 'FAILED' || ledgerStatus === 'CANCELLED'
-                    ? paymentRow.lastRefundId
-                    : cfSnapshot?.refund_id?.trim() || targetRefundId,
-                ...(paymentRow.pendingRefundId === targetRefundId
-                  ? {
-                      pendingRefundId: null,
-                      pendingRefundAmountPaise: null,
-                      pendingRefundReason: null,
-                      pendingRefundCreatedAt: null,
-                    }
-                  : {}),
-                updatedAt: nowIso,
-              },
-            },
-            { session, returnDocument: 'after', projection: { _id: 0 } }
-          );
-
-          const ord = await cols.orders.findOneAndUpdate(
-            { id: orderId },
-            {
-              $set: {
-                paymentStatus: refundState.paymentStatus,
-                updatedAt: nowIso,
-              },
-            },
-            { session, returnDocument: 'after', projection: { _id: 0 } }
-          );
-
-          await recordAdminAudit(
-            session,
-            req,
-            'order.refund_reconciled',
-            'order',
-            orderId,
-            {
-              refundId: targetRefundId,
-              gatewayStatus: notFoundOnGateway ? 'NOT_FOUND' : ledgerStatus,
-              amountRupees: paiseToRupees(effectiveAmountPaise),
-              nextPaymentStatus: refundState.paymentStatus,
-              nextRefundStatus: refundState.refundStatus,
-            },
-            nowIso
-          );
-
-          return { updatedOrder: ord!, updatedPay: pay! };
+      const outcome = await reconcileOrderRefundWithStore(
+        {
+          readOrderAndPayment: async () => {
+            const [order, payment] = await Promise.all([
+              cols.orders.findOne({ id: orderId }, { projection: { _id: 0 } }),
+              cols.payments.findOne({ orderId }, { projection: { _id: 0 } }),
+            ]);
+            return { order, payment };
+          },
+          fetchGatewayRefundStatus: (cashfreeOrderId, refundId) =>
+            fetchCashfreeRefundStatus(cashfreeOrderId, refundId),
+          runInTransaction: (fn) =>
+            runMongoTransaction(
+              async (session) =>
+                fn({
+                  readOrderAndPayment: async () => {
+                    const [order, payment] = await Promise.all([
+                      cols.orders.findOne({ id: orderId }, { session, projection: { _id: 0 } }),
+                      cols.payments.findOne({ orderId }, { session, projection: { _id: 0 } }),
+                    ]);
+                    return { order, payment };
+                  },
+                  compareAndSwapPayment: async ({
+                    paymentId,
+                    expectedUpdatedAt,
+                    expectedRefundedAmountPaise,
+                    set,
+                  }) =>
+                    cols.payments.findOneAndUpdate(
+                      {
+                        id: paymentId,
+                        updatedAt: expectedUpdatedAt,
+                        refundedAmountPaise: expectedRefundedAmountPaise,
+                      },
+                      { $set: set },
+                      { session, returnDocument: 'after', projection: { _id: 0 } }
+                    ),
+                  updateOrderPaymentStatus: async (targetOrderId, paymentStatus, nowIso) =>
+                    cols.orders.findOneAndUpdate(
+                      { id: targetOrderId },
+                      { $set: { paymentStatus, updatedAt: nowIso } },
+                      { session, returnDocument: 'after', projection: { _id: 0 } }
+                    ),
+                  recordRefundAppliedEvent: async ({
+                    refundId,
+                    ledgerStatus,
+                    cashfreeOrderId,
+                    cashfreePaymentId,
+                    nowIso,
+                  }) => {
+                    await cols.webhookEvents.updateOne(
+                      { eventId: `refund_applied:${refundId}:${ledgerStatus}` },
+                      {
+                        $setOnInsert: {
+                          id: `wh_${crypto.randomUUID()}`,
+                          eventId: `refund_applied:${refundId}:${ledgerStatus}`,
+                          eventName: `refund.reconciled:${ledgerStatus.toLowerCase()}`,
+                          cashfreeOrderId,
+                          cashfreePaymentId,
+                          eventCreatedAt: Math.floor(Date.now() / 1000),
+                          processedAt: nowIso,
+                        },
+                      },
+                      { upsert: true, session }
+                    );
+                  },
+                  recordAudit: async (details, nowIso) => {
+                    await recordAdminAudit(
+                      session,
+                      req,
+                      'order.refund_reconciled',
+                      'order',
+                      orderId,
+                      details,
+                      nowIso
+                    );
+                  },
+                }),
+              { requireTransaction: true }
+            ),
         },
-        { requireTransaction: true }
+        {
+          orderId,
+          requestedRefundId: parsed.data.refundId,
+          actorEmail: req.auth?.user.email ?? null,
+        }
       );
+
+      if (!outcome.ok) {
+        res.status(outcome.status).json({
+          code: outcome.code,
+          message: outcome.message,
+        });
+        return;
+      }
 
       const [items, ownerRow] = await Promise.all([
         cols.orderItems.find({ orderId }, { projection: { _id: 0 } }).toArray(),
         cols.users.findOne(
-          { id: updatedOrder.userId },
+          { id: outcome.updatedOrder.userId },
           { projection: { _id: 0, name: 1, email: 1, phone: 1 } }
         ),
       ]);
 
+      const serialized = serializeOrder(
+        outcome.updatedOrder,
+        items,
+        outcome.updatedPay,
+        ownerRow ?? null
+      );
+
+      if (
+        outcome.shouldNotifyEmail &&
+        serialized.customerEmail &&
+        outcome.effectiveAmountPaise > 0
+      ) {
+        const reconciledEntry = outcome.records.find(
+          (r) => r.refundId === outcome.refundId
+        );
+        const notification = resolveRefundEmailNotification({
+          orderId: serialized.id,
+          refundId: outcome.refundId,
+          entryStatus: outcome.effectiveStatus,
+          totalOrderAmountPaise: outcome.updatedPay.amountPaise,
+          refundRecords: outcome.records,
+          fallbackSettledPaise: outcome.refundState.settledAmountPaise,
+          entryAmountPaise: outcome.effectiveAmountPaise,
+        });
+        void getActiveStoreSettings()
+          .then((active) =>
+            dispatchIdempotentTransactionalEmail({
+              dedupKey: notification.dedupKey,
+              eventName: notification.eventName,
+              to: serialized.customerEmail,
+              content: buildRefundUpdateEmail({
+                order: serialized,
+                refundId: outcome.refundId,
+                amountRupees: paiseToRupees(outcome.effectiveAmountPaise),
+                refundStatus: notification.statusLabel,
+                reason: outcome.reason ?? undefined,
+                arn: reconciledEntry?.arn ?? null,
+                storeName: active.settings.storeName,
+                supportEmail: active.settings.supportEmail,
+                supportPhone: active.settings.supportPhone,
+                supportHours: active.settings.supportHours,
+                baseUrl: resolveEmailPublicBaseUrl(),
+              }),
+            })
+          )
+          .catch(() => {});
+      }
+
       res.json({
-        order: serializeOrder(updatedOrder, items, updatedPay, ownerRow ?? null),
-        refundId: targetRefundId,
-        gatewayStatus: notFoundOnGateway ? 'NOT_FOUND' : ledgerStatus,
-        refundState,
+        order: serialized,
+        refundId: outcome.refundId,
+        gatewayStatus: outcome.gatewayStatus,
+        refundState: outcome.refundState,
       });
     } catch (err) {
+      if (err instanceof ConcurrentRefundConflictError) {
+        res.status(409).json({
+          code: 'CONCURRENT_REFUND_CONFLICT',
+          message: err.message,
+        });
+        return;
+      }
       next(err);
     } finally {
       await releaseOrderOperationLock(orderId, lock.ownerId);

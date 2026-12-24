@@ -153,14 +153,30 @@ export function cancelAdminOrder(
 
 export function issueAdminOrderRefund(
   orderId: string,
-  amountRupees: number,
-  reason?: string
-): Promise<{ order: Order; refundId?: string; reconciled?: boolean }> {
-  return apiRequest<{ order: Order; refundId?: string; reconciled?: boolean }>(
+  payload:
+    | number
+    | { mode: 'full'; reason?: string }
+    | { mode: 'partial'; amountRupees: number; reason?: string },
+  legacyReason?: string
+): Promise<{
+  order: Order;
+  refundId?: string;
+  refundMode?: 'full' | 'partial';
+  ledgerStatus?: 'PENDING' | 'ONHOLD' | 'SUCCESS' | 'FAILED' | 'CANCELLED';
+  displayStatus?: string | null;
+  reconciled?: boolean;
+}> {
+  const body =
+    typeof payload === 'number'
+      ? { mode: 'partial' as const, amountRupees: payload, reason: legacyReason }
+      : payload.mode === 'full'
+        ? { mode: 'full' as const, reason: payload.reason }
+        : { mode: 'partial' as const, amountRupees: payload.amountRupees, reason: payload.reason };
+  return apiRequest(
     `/api/admin/orders/${encodeURIComponent(orderId)}/refund`,
     {
       method: 'POST',
-      body: { amountRupees, reason },
+      body,
     }
   );
 }

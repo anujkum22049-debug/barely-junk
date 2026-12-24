@@ -554,6 +554,24 @@ export async function ensureMongoIndexes(): Promise<void> {
           { variantId: 1, createdAt: -1 },
           { name: 'idx_stock_history_variant_created' }
         ),
+
+        // 26. scheduled_emails
+        cols.scheduledEmails.createIndex(
+          { id: 1 },
+          { unique: true, name: 'idx_scheduled_emails_id_unique' }
+        ),
+        cols.scheduledEmails.createIndex(
+          { dedupKey: 1 },
+          { unique: true, name: 'idx_scheduled_emails_dedup_key_unique' }
+        ),
+        cols.scheduledEmails.createIndex(
+          { status: 1, scheduledForMs: 1 },
+          { name: 'idx_scheduled_emails_status_due' }
+        ),
+        cols.scheduledEmails.createIndex(
+          { orderId: 1, type: 1, status: 1 },
+          { name: 'idx_scheduled_emails_order_type_status' }
+        ),
       ]);
     })().catch((err) => {
       indexesPromise = null;

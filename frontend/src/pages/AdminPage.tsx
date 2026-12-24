@@ -60,7 +60,12 @@ import {
   updateAdminOrderStatus,
   updateAdminStoreSettings,
 } from '../services/adminService';
-import { paiseToRupees, rupeesToPaise } from '../services/paymentService';
+import {
+  getRefundBalanceBreakdown,
+  getRefundDisplayStatus,
+  paiseToRupees,
+  rupeesToPaise,
+} from '../services/paymentService';
 import {
   formatReviewDate,
   invalidatePublicProductReviewsCache,
@@ -220,6 +225,7 @@ export const AdminPage: React.FC = () => {
   const [refundsPageLoading, setRefundsPageLoading] = useState(false);
   const [refundsError, setRefundsError] = useState('');
   const [refundOrderId, setRefundOrderId] = useState<string | null>(null);
+  const [refundMode, setRefundMode] = useState<'full' | 'partial'>('full');
   const [refundAmountInput, setRefundAmountInput] = useState('');
   const [refundReasonInput, setRefundReasonInput] = useState('');
   const [refundConfirmStep, setRefundConfirmStep] = useState(false);
@@ -794,13 +800,21 @@ export const AdminPage: React.FC = () => {
 
     return list.filter(({ order }) => {
       const totalPaise = order.payment?.amount ?? rupeesToPaise(order.total);
-      const refundedPaise = order.payment?.refundedAmount ?? 0;
-      const remainingPaise = Math.max(0, totalPaise - refundedPaise);
+      const refundBreakdown = getRefundBalanceBreakdown({
+        amountPaise: totalPaise,
+        refundedAmountPaise: order.payment?.refundedAmount ?? 0,
+        refundStatus: order.payment?.refundStatus,
+        refundType: order.payment?.refundType,
+        pendingRefundId: order.payment?.pendingRefundId,
+        pendingRefundAmountPaise: order.payment?.pendingRefundAmountPaise,
+        refundRecords: order.payment?.refundRecords,
+      });
+      const remainingPaise = refundBreakdown.remainingRefundablePaise;
 
-      if (refundFilter === 'Refundable' && remainingPaise <= 0) return false;
+      if (refundFilter === 'Refundable' && (remainingPaise <= 0 || refundBreakdown.hasInFlightRefund)) return false;
       if (
         refundFilter === 'Refunded' &&
-        refundedPaise <= 0 &&
+        refundBreakdown.settledPaise <= 0 &&
         !(order.payment?.refundRecords && order.payment.refundRecords.length > 0)
       ) {
         return false;
@@ -1073,39 +1087,74 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const handleOpenRefundForm = (order: Order) => {
+  const getOrderRefundSnapshot = (order: Order) => {
     const totalPaise = order.payment?.amount ?? rupeesToPaise(order.total);
-    const refundedPaise = order.payment?.refundedAmount ?? 0;
-    const remainingRupees = paiseToRupees(Math.max(0, totalPaise - refundedPaise));
+    const input = {
+      amountPaise: totalPaise,
+      refundedAmountPaise: order.payment?.refundedAmount ?? 0,
+      refundStatus: order.payment?.refundStatus,
+      refundType: order.payment?.refundType,
+      pendingRefundId: order.payment?.pendingRefundId,
+      pendingRefundAmountPaise: order.payment?.pendingRefundAmountPaise,
+      refundRecords: order.payment?.refundRecords,
+    };
+    return {
+      breakdown: getRefundBalanceBreakdown(input),
+      display: getRefundDisplayStatus(input),
+    };
+  };
+
+  const handleOpenRefundForm = (order: Order, mode: 'full' | 'partial' = 'full') => {
+    const { breakdown } = getOrderRefundSnapshot(order);
+    if (breakdown.hasInFlightRefund) {
+      showToast(
+        `A refund (${breakdown.inFlightRefundId || 'in-flight'}) is already pending with Cashfree. Sync its status first.`
+      );
+      return;
+    }
+    const remainingRupees = paiseToRupees(breakdown.remainingRefundablePaise);
     setRefundOrderId(order.id);
+    setRefundMode(mode);
     setRefundAmountInput(String(remainingRupees));
     setRefundReasonInput('');
-    setRefundConfirmStep(false);
+    // Full Refund opens ready to confirm in one click; Partial opens review first
+    setRefundConfirmStep(mode === 'full');
   };
 
   const handleIssueRefund = async (e: React.FormEvent, orderId: string) => {
     e.preventDefault();
-    const amountNum = Number(refundAmountInput);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
-      showToast('Enter a valid positive refund amount in rupees.');
-      return;
-    }
-
-    if (!refundConfirmStep) {
+    if (refundMode === 'partial') {
+      const amountNum = Number(refundAmountInput);
+      if (!Number.isFinite(amountNum) || amountNum <= 0) {
+        showToast('Enter a valid positive partial refund amount in rupees.');
+        return;
+      }
+      if (!refundConfirmStep) {
+        setRefundConfirmStep(true);
+        return;
+      }
+    } else if (!refundConfirmStep) {
       setRefundConfirmStep(true);
       return;
     }
 
     setRefundBusy(true);
     try {
-      const res = await issueAdminOrderRefund(
-        orderId,
-        amountNum,
-        refundReasonInput.trim() || undefined
-      );
+      const res =
+        refundMode === 'full'
+          ? await issueAdminOrderRefund(orderId, {
+              mode: 'full',
+              reason: refundReasonInput.trim() || undefined,
+            })
+          : await issueAdminOrderRefund(orderId, {
+              mode: 'partial',
+              amountRupees: Number(refundAmountInput),
+              reason: refundReasonInput.trim() || undefined,
+            });
       const updated = hydrateBackendOrderImages(res.order);
       setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
       setRefundOrderId(null);
+      setRefundMode('full');
       setRefundAmountInput('');
       setRefundReasonInput('');
       setRefundConfirmStep(false);
@@ -1113,11 +1162,18 @@ export const AdminPage: React.FC = () => {
       refreshInventoryAndOverview();
       refreshRefundSummaries();
       refreshAuditTrail();
-      showToast(
-        res.reconciled
-          ? `Reconciled Cashfree refund (${res.refundId ?? 'Completed'}) for #${orderId}`
-          : `Refund processed (${updated.payment?.paymentStatus ?? 'Updated'}) for #${orderId}`
-      );
+
+      const confirmedDisplay =
+        res.displayStatus ?? getOrderRefundSnapshot(updated).display?.label;
+      if (res.ledgerStatus === 'SUCCESS') {
+        showToast(
+          `${confirmedDisplay || 'Refund Processed'} (${res.refundId ?? 'Confirmed'}) for #${orderId}`
+        );
+      } else {
+        showToast(
+          `${confirmedDisplay || 'Refund Initiated'} (${res.refundId ?? 'Pending'}) — awaiting Cashfree confirmation for #${orderId}`
+        );
+      }
     } catch (err) {
       if (!openStepUpModalIfRequired(err)) {
         showToast(err instanceof Error ? err.message : 'Refund failed.');
@@ -1128,12 +1184,8 @@ export const AdminPage: React.FC = () => {
   };
 
   const handleReconcilePendingRefund = async (order: Order, specificRefundId?: string) => {
-    const targetRefundId =
-      specificRefundId ||
-      order.payment?.pendingRefundId ||
-      order.payment?.refundRecords?.find(
-        (r) => r.status === 'PENDING' || r.status === 'ONHOLD'
-      )?.refundId;
+    const { breakdown } = getOrderRefundSnapshot(order);
+    const targetRefundId = specificRefundId || breakdown.inFlightRefundId;
     if (!targetRefundId || reconcilingRefundOrderId) return;
 
     setReconcilingRefundOrderId(order.id);
@@ -1145,8 +1197,11 @@ export const AdminPage: React.FC = () => {
       refreshInventoryAndOverview();
       refreshRefundSummaries();
       refreshAuditTrail();
+      const updatedLabel = getOrderRefundSnapshot(updated).display?.label;
       showToast(
-        `Synced refund ${res.refundId} (${res.gatewayStatus}) for #${order.id}`
+        updatedLabel
+          ? `Synced ${res.refundId}: ${updatedLabel} (#${order.id})`
+          : `Synced refund ${res.refundId} (${res.gatewayStatus}) for #${order.id}`
       );
     } catch (err) {
       if (!openStepUpModalIfRequired(err)) {
@@ -1883,6 +1938,11 @@ export const AdminPage: React.FC = () => {
                       const paymentStatus =
                         order.payment?.paymentStatus ?? order.paymentStatus ?? 'Pending';
                       const paymentMeta = getPaymentStatusMeta(paymentStatus);
+                      const { breakdown: orderRefundBreakdown, display: orderRefundDisplay } =
+                        getOrderRefundSnapshot(order);
+                      const orderHidesSettledRefunded =
+                        paymentStatus === 'Refunded' &&
+                        Boolean(orderRefundDisplay?.hideSettledPaymentBadge);
                       const isBusy = busyOrderId === order.id;
                       const isExpanded = expandedOrderId === order.id;
                       const isCancelled = order.status === 'Cancelled';
@@ -1896,6 +1956,13 @@ export const AdminPage: React.FC = () => {
                         !isTestOrder &&
                         order.inventoryStatus === 'reserved' &&
                         (paymentStatus === 'Paid' || paymentStatus === 'Partially Refunded');
+                      const canInitiateOrderRefund =
+                        !isTestOrder &&
+                        order.paymentMethod === 'Online Payment' &&
+                        (paymentStatus === 'Paid' || paymentStatus === 'Partially Refunded') &&
+                        !orderRefundBreakdown.hasInFlightRefund &&
+                        orderRefundBreakdown.remainingRefundablePaise > 0;
+                      const showOrderRefundForm = refundOrderId === order.id;
                       const isCancellingThis = cancelOrderId === order.id;
                       const totalItemCount = order.items.reduce(
                         (sum, item) => sum + item.quantity,
@@ -1942,11 +2009,38 @@ export const AdminPage: React.FC = () => {
                                 >
                                   {statusMeta.label}
                                 </span>
-                                <span
-                                  className={`px-2 py-0.5 rounded-md text-xs font-semibold ${paymentMeta.badgeClass}`}
-                                >
-                                  {paymentMeta.label}
-                                </span>
+                                {orderHidesSettledRefunded && orderRefundDisplay ? (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-xs font-semibold ${
+                                      orderRefundDisplay.tone === 'pending'
+                                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                        : 'bg-red-100 text-red-800 border border-red-200'
+                                    }`}
+                                  >
+                                    {orderRefundDisplay.label}
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-xs font-semibold ${paymentMeta.badgeClass}`}
+                                    >
+                                      {paymentMeta.label}
+                                    </span>
+                                    {orderRefundDisplay && (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                                          orderRefundDisplay.tone === 'pending'
+                                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                            : orderRefundDisplay.tone === 'failed'
+                                              ? 'bg-red-100 text-red-800 border border-red-200'
+                                              : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                        }`}
+                                      >
+                                        {orderRefundDisplay.label}
+                                      </span>
+                                    )}
+                                  </>
+                                )}
                                 {order.inventoryStatus === 'released' && (
                                   <span className="text-[11px] font-medium text-neutral-500">
                                     · Stock Released
@@ -2065,6 +2159,24 @@ export const AdminPage: React.FC = () => {
                                     {isCancellingThis ? 'Close Cancel' : 'Cancel Order'}
                                   </button>
                                 )}
+
+                                {canInitiateOrderRefund && !showOrderRefundForm && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleOpenRefundForm(order, 'full')}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    <IndianRupee className="w-3 h-3" />
+                                    <span>
+                                      Full Refund (₹
+                                      {paiseToRupees(
+                                        orderRefundBreakdown.remainingRefundablePaise
+                                      )}
+                                      )
+                                    </span>
+                                  </button>
+                                )}
                               </div>
 
                               {order.trackingNumber && (
@@ -2170,35 +2282,140 @@ export const AdminPage: React.FC = () => {
                               </div>
                             )}
 
-                            {order.payment?.pendingRefundId && (
+                            {showOrderRefundForm && !orderRefundBreakdown.hasInFlightRefund && (
+                              <form
+                                onSubmit={(e) => void handleIssueRefund(e, order.id)}
+                                className="rounded-xl bg-[#FBF9F4] border border-[#EAE5D9] p-3.5 space-y-2.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="text-xs font-bold text-[#1D3F1E] tabular-nums">
+                                    {refundMode === 'full'
+                                      ? `Full Refund — ₹${paiseToRupees(orderRefundBreakdown.remainingRefundablePaise)}`
+                                      : `Optional Partial Refund (Max ₹${paiseToRupees(orderRefundBreakdown.remainingRefundablePaise)})`}
+                                  </p>
+                                  <button
+                                    type="button"
+                                    disabled={refundBusy}
+                                    onClick={() => {
+                                      const next = refundMode === 'full' ? 'partial' : 'full';
+                                      setRefundMode(next);
+                                      setRefundAmountInput(
+                                        String(
+                                          paiseToRupees(
+                                            orderRefundBreakdown.remainingRefundablePaise
+                                          )
+                                        )
+                                      );
+                                      setRefundConfirmStep(next === 'full');
+                                    }}
+                                    className="text-[11px] font-semibold text-[#3a6b35] hover:underline cursor-pointer"
+                                  >
+                                    {refundMode === 'full'
+                                      ? 'Partial Refund (optional)'
+                                      : 'Switch to Full Refund'}
+                                  </button>
+                                </div>
+                                <p className="text-[11px] text-neutral-600 tabular-nums">
+                                  Paid ₹{paiseToRupees(orderRefundBreakdown.totalPaise)} ·
+                                  Settled ₹{paiseToRupees(orderRefundBreakdown.settledPaise)} ·
+                                  Remaining ₹
+                                  {paiseToRupees(orderRefundBreakdown.remainingRefundablePaise)}
+                                </p>
+                                <div className="flex flex-wrap items-end gap-2">
+                                  {refundMode === 'partial' && (
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max={paiseToRupees(
+                                        orderRefundBreakdown.remainingRefundablePaise
+                                      )}
+                                      step="0.01"
+                                      value={refundAmountInput}
+                                      onChange={(e) => {
+                                        setRefundAmountInput(e.target.value);
+                                        setRefundConfirmStep(false);
+                                      }}
+                                      placeholder="Amount (₹)"
+                                      className="w-32 px-3 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg tabular-nums focus:outline-none focus:border-[#3a6b35]"
+                                    />
+                                  )}
+                                  <input
+                                    type="text"
+                                    value={refundReasonInput}
+                                    onChange={(e) => setRefundReasonInput(e.target.value)}
+                                    placeholder="Reason (optional)"
+                                    className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-white border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={refundBusy}
+                                    className={`px-3.5 py-1.5 rounded-lg text-white text-xs font-semibold cursor-pointer disabled:opacity-60 ${
+                                      refundConfirmStep
+                                        ? 'bg-red-700 hover:bg-red-800'
+                                        : 'bg-[#1D3F1E] hover:bg-[#3a6b35]'
+                                    }`}
+                                  >
+                                    {refundBusy
+                                      ? 'Initiating...'
+                                      : refundMode === 'full'
+                                        ? `Confirm Full Refund (₹${paiseToRupees(orderRefundBreakdown.remainingRefundablePaise)})`
+                                        : refundConfirmStep
+                                          ? `Confirm ₹${refundAmountInput} Partial Refund`
+                                          : 'Review Partial Refund'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={refundBusy}
+                                    onClick={() => {
+                                      setRefundOrderId(null);
+                                      setRefundConfirmStep(false);
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-white border border-[#EAE5D9] text-xs font-semibold text-neutral-700 cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+
+                            {orderRefundBreakdown.hasInFlightRefund && (
                               <div
                                 role="status"
                                 className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
                               >
                                 <div className="text-xs text-amber-900 space-y-0.5">
                                   <p className="font-bold">
-                                    Pending Cashfree Refund Reconciliation ({order.payment.pendingRefundId})
-                                  </p>
-                                  <p className="tabular-nums">
-                                    Amount: ₹
-                                    {paiseToRupees(
-                                      order.payment.pendingRefundAmountPaise ?? 0
-                                    )}
-                                    {order.payment.pendingRefundReason
-                                      ? ` · ${order.payment.pendingRefundReason}`
+                                    {orderRefundDisplay?.label ?? 'Refund Initiated'}
+                                    {orderRefundBreakdown.inFlightRefundId
+                                      ? ` (${orderRefundBreakdown.inFlightRefundId})`
                                       : ''}
                                   </p>
+                                  <p className="tabular-nums">
+                                    Awaiting Cashfree confirmation · Amount: ₹
+                                    {paiseToRupees(orderRefundBreakdown.inFlightAmountPaise)}
+                                    {order.payment?.pendingRefundReason
+                                      ? ` · ${order.payment.pendingRefundReason}`
+                                      : ''}
+                                    . New refunds are blocked until this refund is synced.
+                                  </p>
                                 </div>
-                                <button
-                                  type="button"
-                                  disabled={reconcilingRefundOrderId === order.id}
-                                  onClick={() => void handleReconcilePendingRefund(order)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                                >
-                                  {reconcilingRefundOrderId === order.id
-                                    ? 'Syncing...'
-                                    : 'Sync / Complete Pending Refund'}
-                                </button>
+                                {orderRefundBreakdown.inFlightRefundId && (
+                                  <button
+                                    type="button"
+                                    disabled={reconcilingRefundOrderId === order.id}
+                                    onClick={() =>
+                                      void handleReconcilePendingRefund(
+                                        order,
+                                        orderRefundBreakdown.inFlightRefundId ?? undefined
+                                      )
+                                    }
+                                    className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    {reconcilingRefundOrderId === order.id
+                                      ? 'Syncing...'
+                                      : 'Sync Refund Status'}
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -2506,7 +2723,7 @@ export const AdminPage: React.FC = () => {
                         Online Payment Refunds &amp; Ledger
                       </h2>
                       <p className="text-xs text-neutral-600 mt-0.5">
-                        Partial refunds keep status Partially Refunded; full balance refunds transition to Refunded with idempotency protection.
+                        Full Refund is the primary one-transaction flow using the remaining ledger balance. Partial Refund remains available as an optional exception. Pending refunds must be synced before retrying.
                       </p>
                     </div>
                   </div>
@@ -2562,12 +2779,18 @@ export const AdminPage: React.FC = () => {
                 ) : (
                   <div className="space-y-3">
                     {filteredRefundSummaries.map(({ order, history }) => {
-                      const totalPaise = order.payment?.amount ?? rupeesToPaise(order.total);
-                      const refundedPaise = order.payment?.refundedAmount ?? 0;
-                      const remainingPaise = Math.max(0, totalPaise - refundedPaise);
+                      const { breakdown: rb, display: refundDisplay } =
+                        getOrderRefundSnapshot(order);
+                      const totalPaise = rb.totalPaise;
+                      const settledPaise = rb.settledPaise;
+                      const pendingPaise = rb.pendingPaise;
+                      const remainingPaise = rb.remainingRefundablePaise;
                       const paymentStatus =
                         order.payment?.paymentStatus ?? order.paymentStatus ?? 'Paid';
                       const meta = getPaymentStatusMeta(paymentStatus);
+                      const hidesSettledBadge =
+                        paymentStatus === 'Refunded' &&
+                        Boolean(refundDisplay?.hideSettledPaymentBadge);
                       const showForm = refundOrderId === order.id;
 
                       return (
@@ -2581,34 +2804,48 @@ export const AdminPage: React.FC = () => {
                                 <span className="font-display text-sm sm:text-base font-extrabold text-[#1D3F1E] tabular-nums">
                                   Order #{order.id}
                                 </span>
-                                <span
-                                  className={`px-2 py-0.5 rounded-md text-xs font-semibold ${meta.badgeClass}`}
-                                >
-                                  {meta.label}
-                                </span>
-                                {order.payment?.refundStatus &&
-                                  order.payment.refundStatus !== 'None' && (
+                                {hidesSettledBadge && refundDisplay ? (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-xs font-semibold ${
+                                      refundDisplay.tone === 'pending'
+                                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                        : 'bg-red-100 text-red-800 border border-red-200'
+                                    }`}
+                                  >
+                                    {refundDisplay.label}
+                                  </span>
+                                ) : (
+                                  <>
                                     <span
-                                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                                        order.payment.refundStatus === 'Initiated'
-                                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                          : order.payment.refundStatus === 'Failed'
-                                            ? 'bg-red-100 text-red-800 border border-red-200'
-                                            : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                      }`}
+                                      className={`px-2 py-0.5 rounded-md text-xs font-semibold ${meta.badgeClass}`}
                                     >
-                                      {order.payment.refundStatus}
+                                      {meta.label}
                                     </span>
-                                  )}
+                                    {refundDisplay && (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                                          refundDisplay.tone === 'pending'
+                                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                            : refundDisplay.tone === 'failed'
+                                              ? 'bg-red-100 text-red-800 border border-red-200'
+                                              : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                        }`}
+                                      >
+                                        {refundDisplay.label}
+                                      </span>
+                                    )}
+                                  </>
+                                )}
                                 <span className="text-xs text-neutral-500">
                                   ({order.status})
                                 </span>
                               </div>
                               <p className="text-xs text-neutral-600 mt-1 tabular-nums">
                                 {order.customerEmail || order.customerName} · Paid ₹
-                                {paiseToRupees(totalPaise)} · Refunded ₹
-                                {paiseToRupees(refundedPaise)} · Remaining ₹
-                                {paiseToRupees(remainingPaise)}
+                                {paiseToRupees(totalPaise)} · Settled ₹
+                                {paiseToRupees(settledPaise)}
+                                {pendingPaise > 0 ? ` · Pending ₹${paiseToRupees(pendingPaise)}` : ''}
+                                {' · '}Remaining ₹{paiseToRupees(remainingPaise)}
                               </p>
                               <p className="text-[11px] text-neutral-500 mt-0.5 tabular-nums">
                                 {order.payment?.cashfreePaymentId
@@ -2622,76 +2859,125 @@ export const AdminPage: React.FC = () => {
                               </p>
                             </div>
 
-                            {remainingPaise > 0 && !showForm && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenRefundForm(order)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer"
-                              >
-                                <IndianRupee className="w-3.5 h-3.5" />
-                                <span>Issue Refund</span>
-                              </button>
+                            {remainingPaise > 0 && !rb.hasInFlightRefund && !showForm && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRefundForm(order, 'full')}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer"
+                                >
+                                  <IndianRupee className="w-3.5 h-3.5" />
+                                  <span>Full Refund (₹{paiseToRupees(remainingPaise)})</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRefundForm(order, 'partial')}
+                                  className="px-3 py-2 rounded-xl border border-[#EAE5D9] bg-[#FBF9F4] hover:border-[#3a6b35] text-neutral-700 text-xs font-semibold transition-colors cursor-pointer"
+                                >
+                                  Partial (Optional)
+                                </button>
+                              </div>
                             )}
                           </div>
 
-                          {order.payment?.pendingRefundId && (
+                          {rb.hasInFlightRefund && (
                             <div
                               role="status"
                               className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
                             >
                               <div className="text-xs text-amber-900 space-y-0.5">
                                 <p className="font-bold">
-                                  Pending Refund Reconcile Required ({order.payment.pendingRefundId})
+                                  {refundDisplay?.label ?? 'Refund Initiated'}
+                                  {rb.inFlightRefundId ? ` (${rb.inFlightRefundId})` : ''}
                                 </p>
                                 <p className="tabular-nums">
-                                  Amount: ₹
-                                  {paiseToRupees(
-                                    order.payment.pendingRefundAmountPaise ?? remainingPaise
-                                  )}
-                                  {order.payment.pendingRefundReason
+                                  Amount: ₹{paiseToRupees(rb.inFlightAmountPaise || remainingPaise)}
+                                  {order.payment?.pendingRefundReason
                                     ? ` · ${order.payment.pendingRefundReason}`
                                     : ''}
+                                  . Sync status with Cashfree before starting another refund.
                                 </p>
                               </div>
-                              <button
-                                type="button"
-                                disabled={reconcilingRefundOrderId === order.id}
-                                onClick={() => void handleReconcilePendingRefund(order)}
-                                className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                              >
-                                {reconcilingRefundOrderId === order.id
-                                  ? 'Syncing...'
-                                  : 'Sync / Complete Pending Refund'}
-                              </button>
+                              {rb.inFlightRefundId && (
+                                <button
+                                  type="button"
+                                  disabled={reconcilingRefundOrderId === order.id}
+                                  onClick={() =>
+                                    void handleReconcilePendingRefund(
+                                      order,
+                                      rb.inFlightRefundId ?? undefined
+                                    )
+                                  }
+                                  className="px-3 py-1.5 rounded-lg bg-[#1D3F1E] hover:bg-[#3a6b35] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  {reconcilingRefundOrderId === order.id
+                                    ? 'Syncing...'
+                                    : 'Sync Refund Status'}
+                                </button>
+                              )}
                             </div>
                           )}
 
-                          {showForm && (
+                          {showForm && !rb.hasInFlightRefund && (
                             <form
                               onSubmit={(e) => void handleIssueRefund(e, order.id)}
                               className="pt-3 border-t border-[#EAE6DC] space-y-3"
                             >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs font-bold text-[#1D3F1E]">
+                                  {refundMode === 'full'
+                                    ? `Full Refund — Remaining Balance ₹${paiseToRupees(remainingPaise)}`
+                                    : `Optional Partial Refund (Max ₹${paiseToRupees(remainingPaise)})`}
+                                </p>
+                                <button
+                                  type="button"
+                                  disabled={refundBusy}
+                                  onClick={() => {
+                                    const next = refundMode === 'full' ? 'partial' : 'full';
+                                    setRefundMode(next);
+                                    setRefundAmountInput(String(paiseToRupees(remainingPaise)));
+                                    setRefundConfirmStep(next === 'full');
+                                  }}
+                                  className="text-xs font-semibold text-[#3a6b35] hover:underline cursor-pointer"
+                                >
+                                  {refundMode === 'full'
+                                    ? 'Need a partial refund instead?'
+                                    : 'Switch to Full Refund'}
+                                </button>
+                              </div>
+
                               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                                 <div className="sm:col-span-3">
                                   <label
                                     htmlFor={`refund-amt-${order.id}`}
                                     className="block text-xs font-semibold text-neutral-700 mb-1"
                                   >
-                                    Amount (₹)
+                                    {refundMode === 'full'
+                                      ? 'Full Refund Amount (₹)'
+                                      : 'Partial Amount (₹)'}
                                   </label>
-                                  <input
-                                    id={`refund-amt-${order.id}`}
-                                    type="number"
-                                    min="1"
-                                    max={paiseToRupees(remainingPaise)}
-                                    step="0.01"
-                                    value={refundAmountInput}
-                                    onChange={(e) => {
-                                      setRefundAmountInput(e.target.value);
-                                      setRefundConfirmStep(false);
-                                    }}
-                                    className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums focus:outline-none focus:border-[#3a6b35]"
-                                  />
+                                  {refundMode === 'full' ? (
+                                    <div
+                                      id={`refund-amt-${order.id}`}
+                                      className="w-full px-3 py-2 text-xs font-bold text-[#1D3F1E] bg-[#F1F5EF] border border-[#D4DFD0] rounded-lg tabular-nums"
+                                    >
+                                      ₹{paiseToRupees(remainingPaise)}
+                                    </div>
+                                  ) : (
+                                    <input
+                                      id={`refund-amt-${order.id}`}
+                                      type="number"
+                                      min="1"
+                                      max={paiseToRupees(remainingPaise)}
+                                      step="0.01"
+                                      value={refundAmountInput}
+                                      onChange={(e) => {
+                                        setRefundAmountInput(e.target.value);
+                                        setRefundConfirmStep(false);
+                                      }}
+                                      className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg tabular-nums focus:outline-none focus:border-[#3a6b35]"
+                                    />
+                                  )}
                                 </div>
                                 <div className="sm:col-span-5">
                                   <label
@@ -2704,10 +2990,7 @@ export const AdminPage: React.FC = () => {
                                     id={`refund-reason-${order.id}`}
                                     type="text"
                                     value={refundReasonInput}
-                                    onChange={(e) => {
-                                      setRefundReasonInput(e.target.value);
-                                      setRefundConfirmStep(false);
-                                    }}
+                                    onChange={(e) => setRefundReasonInput(e.target.value)}
                                     placeholder="Damaged pack / shortage / customer request"
                                     className="w-full px-3 py-2 text-xs bg-[#FBF9F4] border border-[#EAE5D9] rounded-lg focus:outline-none focus:border-[#3a6b35]"
                                   />
@@ -2723,10 +3006,12 @@ export const AdminPage: React.FC = () => {
                                     }`}
                                   >
                                     {refundBusy
-                                      ? 'Refunding...'
-                                      : refundConfirmStep
-                                        ? `Confirm ₹${refundAmountInput} Refund`
-                                        : 'Review Refund'}
+                                      ? 'Initiating...'
+                                      : refundMode === 'full'
+                                        ? `Confirm Full Refund (₹${paiseToRupees(remainingPaise)})`
+                                        : refundConfirmStep
+                                          ? `Confirm ₹${refundAmountInput} Refund`
+                                          : 'Review Partial Refund'}
                                   </button>
                                   <button
                                     type="button"
@@ -2744,12 +3029,9 @@ export const AdminPage: React.FC = () => {
 
                               {refundConfirmStep && (
                                 <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                                  Please confirm initiating a ₹{refundAmountInput} refund for Order #
-                                  {order.id} (
-                                  {order.payment?.cashfreePaymentId ||
-                                    order.payment?.razorpayPaymentId ||
-                                    'Online Payment'}
-                                  ). Click "Confirm ₹{refundAmountInput} Refund" to execute.
+                                  {refundMode === 'full'
+                                    ? `Confirm initiating a single Full Refund of ₹${paiseToRupees(remainingPaise)} for Order #${order.id} via Cashfree. Status will show "Full Refund Initiated" until Cashfree confirms SUCCESS.`
+                                    : `Confirm initiating an optional Partial Refund of ₹${refundAmountInput} for Order #${order.id} via Cashfree.`}
                                 </p>
                               )}
                             </form>

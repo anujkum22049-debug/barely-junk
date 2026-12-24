@@ -27,6 +27,7 @@ export const COLLECTION_NAMES = {
   categories: 'categories',
   mediaAssets: 'media_assets',
   stockHistory: 'stock_history',
+  scheduledEmails: 'scheduled_emails',
 } as const;
 
 export interface UserDoc {
@@ -399,6 +400,25 @@ export interface StockHistoryDoc {
   createdAt: string;
 }
 
+export interface ScheduledEmailDoc {
+  id: string;
+  type: 'order_dispatched';
+  orderId: string;
+  dedupKey: string;
+  revision: number;
+  status: 'pending' | 'processing' | 'sent' | 'cancelled' | 'failed';
+  scheduledForMs: number;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  lastTrackingFingerprint: string;
+  createdAt: string;
+  updatedAt: string;
+  sentAt: string | null;
+  cancelledAt: string | null;
+  nextRetryAtMs: number | null;
+}
+
 export interface MongoCollections {
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
@@ -425,6 +445,7 @@ export interface MongoCollections {
   categories: Collection<CategoryDoc>;
   mediaAssets: Collection<MediaAssetDoc>;
   stockHistory: Collection<StockHistoryDoc>;
+  scheduledEmails: Collection<ScheduledEmailDoc>;
 }
 
 export function getMongoCollections(db: Db): MongoCollections {
@@ -456,5 +477,6 @@ export function getMongoCollections(db: Db): MongoCollections {
     categories: db.collection<CategoryDoc>(COLLECTION_NAMES.categories),
     mediaAssets: db.collection<MediaAssetDoc>(COLLECTION_NAMES.mediaAssets),
     stockHistory: db.collection<StockHistoryDoc>(COLLECTION_NAMES.stockHistory),
+    scheduledEmails: db.collection<ScheduledEmailDoc>(COLLECTION_NAMES.scheduledEmails),
   };
 }

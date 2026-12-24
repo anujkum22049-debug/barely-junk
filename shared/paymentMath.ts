@@ -137,11 +137,11 @@ export function normalizeRefundLedgerStatus(
   rawStatus?: string | null
 ): NormalizedRefundLedgerStatus {
   const normalized = (rawStatus ?? '').trim().toUpperCase();
-  if (normalized === 'PENDING') return 'PENDING';
+  if (normalized === 'SUCCESS') return 'SUCCESS';
   if (normalized === 'ONHOLD' || normalized === 'ON_HOLD') return 'ONHOLD';
   if (normalized === 'FAILED') return 'FAILED';
   if (normalized === 'CANCELLED' || normalized === 'CANCELED') return 'CANCELLED';
-  return 'SUCCESS';
+  return 'PENDING';
 }
 
 export function isRefundLedgerStatusInFlight(
@@ -166,11 +166,19 @@ export interface UpsertRefundLedgerInput {
   arn?: string | null;
   actorEmail?: string | null;
   nowIso: string;
+  /** Optional webhook/event epoch timestamp (seconds) for per-refund monotonic ordering */
+  eventCreatedAt?: number | null;
+}
+
+function normalizeEpochSeconds(value?: number | null): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : null;
 }
 
 /**
  * Merges a refund status update into the per-payment refund ledger without
- * double-counting or allowing stale in-flight statuses to downgrade terminal ones.
+ * double-counting or allowing stale in-flight/out-of-order statuses to overwrite newer ones.
  */
 export function upsertRefundLedgerEntry(
   existingRecords: readonly import('./types.ts').RefundLedgerEntry[] | undefined,
@@ -184,6 +192,7 @@ export function upsertRefundLedgerEntry(
   const records = (existingRecords ?? []).map((entry) => ({ ...entry }));
   const targetId = input.refundId.trim();
   const safeAmount = Math.max(0, Math.round(input.amountPaise));
+  const incomingEventCreatedAt = normalizeEpochSeconds(input.eventCreatedAt);
   const idx = records.findIndex((entry) => entry.refundId === targetId);
 
   if (idx === -1) {
@@ -199,6 +208,7 @@ export function upsertRefundLedgerEntry(
       createdAt: input.nowIso,
       updatedAt: input.nowIso,
       settledAt: input.status === 'SUCCESS' ? input.nowIso : null,
+      ...(incomingEventCreatedAt !== null ? { lastEventCreatedAt: incomingEventCreatedAt } : {}),
     });
     return {
       records,
@@ -210,6 +220,22 @@ export function upsertRefundLedgerEntry(
 
   const current = records[idx];
   const prevStatus = current.status;
+  const currentEventCreatedAt = normalizeEpochSeconds(current.lastEventCreatedAt);
+
+  // Reject strictly older out-of-order events for the same refundId
+  // (Same-second events remain allowed so rapid PENDING -> SUCCESS / FAILED settle cleanly.)
+  if (
+    currentEventCreatedAt !== null &&
+    incomingEventCreatedAt !== null &&
+    incomingEventCreatedAt < currentEventCreatedAt
+  ) {
+    return {
+      records,
+      changed: false,
+      previousStatus: prevStatus,
+      effectiveStatus: prevStatus,
+    };
+  }
 
   // Never downgrade a settled refund to PENDING/ONHOLD/FAILED/CANCELLED
   if (prevStatus === 'SUCCESS' && input.status !== 'SUCCESS') {
@@ -231,6 +257,20 @@ export function upsertRefundLedgerEntry(
     };
   }
 
+  // Prevent invalid FAILED <-> CANCELLED terminal status flips
+  if (
+    isRefundLedgerStatusTerminalFailure(prevStatus) &&
+    isRefundLedgerStatusTerminalFailure(input.status) &&
+    prevStatus !== input.status
+  ) {
+    return {
+      records,
+      changed: false,
+      previousStatus: prevStatus,
+      effectiveStatus: prevStatus,
+    };
+  }
+
   const nextAmount =
     safeAmount > 0
       ? safeAmount
@@ -241,6 +281,10 @@ export function upsertRefundLedgerEntry(
   const nextActorEmail = input.actorEmail?.trim() || current.actorEmail || null;
   const nextSettledAt =
     input.status === 'SUCCESS' ? current.settledAt || input.nowIso : current.settledAt ?? null;
+  const nextLastEventCreatedAt =
+    currentEventCreatedAt !== null && incomingEventCreatedAt !== null
+      ? Math.max(currentEventCreatedAt, incomingEventCreatedAt)
+      : incomingEventCreatedAt ?? currentEventCreatedAt;
 
   const changed =
     prevStatus !== input.status ||
@@ -258,6 +302,7 @@ export function upsertRefundLedgerEntry(
     actorEmail: nextActorEmail,
     updatedAt: changed ? input.nowIso : current.updatedAt,
     settledAt: nextSettledAt,
+    ...(nextLastEventCreatedAt !== null ? { lastEventCreatedAt: nextLastEventCreatedAt } : {}),
   };
 
   return {
@@ -316,4 +361,224 @@ export function reconcilePaymentRefundLedger(params: {
     hasInFlightRefund,
     hasFailedRefund,
   };
+}
+
+export interface RefundBalanceInput {
+  amountPaise: number;
+  refundedAmountPaise?: number | null;
+  refundStatus?: RefundStatus | string | null;
+  refundType?: RefundType | string | null;
+  pendingRefundId?: string | null;
+  pendingRefundAmountPaise?: number | null;
+  refundRecords?: readonly import('./types.ts').RefundLedgerEntry[] | null;
+}
+
+export interface RefundBalanceBreakdown {
+  totalPaise: number;
+  settledPaise: number;
+  pendingPaise: number;
+  activePaise: number;
+  remainingRefundablePaise: number;
+  hasInFlightRefund: boolean;
+  inFlightRefundId: string | null;
+  inFlightAmountPaise: number;
+  hasFailedRefund: boolean;
+  latestFailedAmountPaise: number;
+  isFullRefundPending: boolean;
+  isFullRefundSettled: boolean;
+}
+
+/**
+ * Authoritatively computes settled, pending, active, and remaining refundable balances
+ * from the durable refundRecords ledger (with safe fallback for legacy pre-ledger orders).
+ */
+export function getRefundBalanceBreakdown(
+  input: RefundBalanceInput
+): RefundBalanceBreakdown {
+  const totalPaise = Math.max(0, Math.round(input.amountPaise || 0));
+  const records = Array.isArray(input.refundRecords) ? input.refundRecords : [];
+  const pendingIdProp = input.pendingRefundId?.trim() || null;
+
+  let settledPaise = 0;
+  let pendingPaise = 0;
+  let inFlightEntry: import('./types.ts').RefundLedgerEntry | undefined;
+  let latestFailedEntry: import('./types.ts').RefundLedgerEntry | undefined;
+
+  if (records.length > 0) {
+    for (const entry of records) {
+      const amt = Math.max(0, Math.round(entry.amountPaise || 0));
+      if (entry.status === 'SUCCESS') {
+        settledPaise += amt;
+      } else if (entry.status === 'PENDING' || entry.status === 'ONHOLD') {
+        pendingPaise += amt;
+        if (!inFlightEntry) inFlightEntry = entry;
+      } else if (entry.status === 'FAILED' || entry.status === 'CANCELLED') {
+        if (
+          !latestFailedEntry ||
+          entry.updatedAt.localeCompare(latestFailedEntry.updatedAt) >= 0
+        ) {
+          latestFailedEntry = entry;
+        }
+      }
+    }
+
+    // Include untracked pendingRefundId intent if not yet recorded in refundRecords
+    const pendingTrackedInLedger =
+      pendingIdProp && records.some((entry) => entry.refundId === pendingIdProp);
+    if (pendingIdProp && !pendingTrackedInLedger) {
+      const untrackedAmt = Math.max(0, Math.round(input.pendingRefundAmountPaise || 0));
+      pendingPaise += untrackedAmt;
+    }
+  } else {
+    const legacyRefunded = Math.max(0, Math.round(input.refundedAmountPaise || 0));
+    const pendingAmtProp = Math.max(0, Math.round(input.pendingRefundAmountPaise || 0));
+    if (input.refundStatus === 'Initiated' || Boolean(pendingIdProp)) {
+      pendingPaise = pendingAmtProp > 0 ? pendingAmtProp : legacyRefunded;
+      settledPaise = Math.max(0, legacyRefunded - pendingPaise);
+    } else if (input.refundStatus === 'Failed') {
+      settledPaise = 0;
+      pendingPaise = 0;
+    } else {
+      settledPaise = legacyRefunded;
+    }
+  }
+
+  const cappedSettled = totalPaise > 0 ? Math.min(totalPaise, settledPaise) : settledPaise;
+  const activePaise =
+    totalPaise > 0 ? Math.min(totalPaise, cappedSettled + pendingPaise) : cappedSettled + pendingPaise;
+  const remainingRefundablePaise = Math.max(0, totalPaise - activePaise);
+
+  const hasInFlightRefund =
+    Boolean(inFlightEntry) ||
+    Boolean(pendingIdProp) ||
+    input.refundStatus === 'Initiated';
+  const inFlightRefundId = inFlightEntry?.refundId ?? pendingIdProp ?? null;
+  const inFlightAmountPaise =
+    inFlightEntry?.amountPaise ??
+    (input.pendingRefundAmountPaise ? Math.max(0, Math.round(input.pendingRefundAmountPaise)) : 0) ??
+    pendingPaise;
+
+  const hasFailedRefund =
+    Boolean(latestFailedEntry) || input.refundStatus === 'Failed';
+  const latestFailedAmountPaise = latestFailedEntry
+    ? Math.max(0, Math.round(latestFailedEntry.amountPaise || 0))
+    : 0;
+
+  const isFullRefundSettled = totalPaise > 0 && cappedSettled >= totalPaise;
+  const isFullRefundPending =
+    hasInFlightRefund &&
+    !isFullRefundSettled &&
+    ((totalPaise > 0 && activePaise >= totalPaise) ||
+      (totalPaise > 0 && inFlightAmountPaise >= totalPaise - cappedSettled) ||
+      input.refundType === 'Full');
+
+  return {
+    totalPaise,
+    settledPaise: cappedSettled,
+    pendingPaise,
+    activePaise,
+    remainingRefundablePaise,
+    hasInFlightRefund,
+    inFlightRefundId,
+    inFlightAmountPaise: inFlightAmountPaise || pendingPaise,
+    hasFailedRefund,
+    latestFailedAmountPaise,
+    isFullRefundPending,
+    isFullRefundSettled,
+  };
+}
+
+export type RefundDisplayStatusLabel =
+  | 'Full Refund Initiated'
+  | 'Full Refund Processed'
+  | 'Full Refund Failed'
+  | 'Partial Refund Initiated'
+  | 'Partial Refund Processed'
+  | 'Partial Refund Failed';
+
+export interface RefundDisplayStatusInfo {
+  label: RefundDisplayStatusLabel;
+  tone: 'pending' | 'settled' | 'failed';
+  isPending: boolean;
+  isSettledFull: boolean;
+  isSettledPartial: boolean;
+  isFailed: boolean;
+  /** True when UI must NOT show a settled "Refunded" badge yet */
+  hideSettledPaymentBadge: boolean;
+}
+
+/**
+ * Produces unambiguous human-readable refund status labels ensuring a pending
+ * refund is NEVER displayed as a settled "Refunded" order before Cashfree confirms SUCCESS.
+ */
+export function getRefundDisplayStatus(
+  input: RefundBalanceInput
+): RefundDisplayStatusInfo | null {
+  const b = getRefundBalanceBreakdown(input);
+
+  if (b.isFullRefundPending) {
+    return {
+      label: 'Full Refund Initiated',
+      tone: 'pending',
+      isPending: true,
+      isSettledFull: false,
+      isSettledPartial: false,
+      isFailed: false,
+      hideSettledPaymentBadge: true,
+    };
+  }
+
+  if (b.hasInFlightRefund) {
+    return {
+      label: 'Partial Refund Initiated',
+      tone: 'pending',
+      isPending: true,
+      isSettledFull: false,
+      isSettledPartial: false,
+      isFailed: false,
+      hideSettledPaymentBadge: true,
+    };
+  }
+
+  if (b.isFullRefundSettled) {
+    return {
+      label: 'Full Refund Processed',
+      tone: 'settled',
+      isPending: false,
+      isSettledFull: true,
+      isSettledPartial: false,
+      isFailed: false,
+      hideSettledPaymentBadge: false,
+    };
+  }
+
+  if (b.settledPaise > 0) {
+    return {
+      label: 'Partial Refund Processed',
+      tone: 'settled',
+      isPending: false,
+      isSettledFull: false,
+      isSettledPartial: true,
+      isFailed: false,
+      hideSettledPaymentBadge: false,
+    };
+  }
+
+  if (b.hasFailedRefund) {
+    const isFullFailure =
+      input.refundType === 'Full' ||
+      (b.totalPaise > 0 && b.latestFailedAmountPaise >= b.totalPaise) ||
+      b.latestFailedAmountPaise === 0;
+    return {
+      label: isFullFailure ? 'Full Refund Failed' : 'Partial Refund Failed',
+      tone: 'failed',
+      isPending: false,
+      isSettledFull: false,
+      isSettledPartial: false,
+      isFailed: true,
+      hideSettledPaymentBadge: true,
+    };
+  }
+
+  return null;
 }
