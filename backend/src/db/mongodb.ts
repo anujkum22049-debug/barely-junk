@@ -387,6 +387,13 @@ export async function ensureMongoIndexes(): Promise<void> {
           }
         ),
         cols.payments.createIndex({ paymentStatus: 1 }, { name: 'idx_payments_payment_status' }),
+        cols.payments.createIndex(
+          { verifiedAt: 1 },
+          {
+            name: 'idx_payments_verified_at',
+            partialFilterExpression: { verifiedAt: { $type: 'string' } },
+          }
+        ),
 
         // 10. webhook_events
         cols.webhookEvents.createIndex(
@@ -511,7 +518,7 @@ export async function ensureMongoIndexes(): Promise<void> {
           { name: 'idx_backup_records_retention_until' }
         ),
 
-        // 22. store_visits
+        // 22. store_visits (NO TTL: permanent source of truth for all-time unique visitors)
         cols.storeVisits.createIndex(
           { visitorId: 1 },
           { unique: true, name: 'idx_store_visits_visitor_unique' }
@@ -520,6 +527,34 @@ export async function ensureMongoIndexes(): Promise<void> {
           { lastVisitedAt: -1 },
           { name: 'idx_store_visits_last_visited' }
         ),
+
+        // 22b. analytics_daily_visitors (~400-day TTL on BSON Date ttlExpireAt; does not touch store_visits)
+        cols.analyticsDailyVisitors.createIndex(
+          { dateIst: 1, visitorId: 1 },
+          { unique: true, name: 'idx_analytics_daily_visitors_date_visitor' }
+        ),
+        cols.analyticsDailyVisitors.createIndex(
+          { visitorId: 1 },
+          { name: 'idx_analytics_daily_visitors_visitor' }
+        ),
+        cols.analyticsDailyVisitors.createIndex(
+          { completedOrderIds: 1 },
+          { sparse: true, name: 'idx_analytics_daily_visitors_completed_orders' }
+        ),
+        ensureTtlIndex(cols.analyticsDailyVisitors, 'idx_analytics_daily_visitors_ttl'),
+
+        // 22c. analytics_daily_summary (NO TTL: 1 compact aggregate doc per IST day retained permanently)
+        cols.analyticsDailySummary.createIndex(
+          { dateIst: 1 },
+          { unique: true, name: 'idx_analytics_daily_summary_date_unique' }
+        ),
+
+        // 22d. analytics_metric_batches (14-day TTL idempotency ledger for transactional API metric flushes)
+        cols.analyticsMetricBatches.createIndex(
+          { batchId: 1 },
+          { unique: true, name: 'idx_analytics_metric_batches_id_unique' }
+        ),
+        ensureTtlIndex(cols.analyticsMetricBatches, 'idx_analytics_metric_batches_ttl'),
 
         // 23. categories
         cols.categories.createIndex(

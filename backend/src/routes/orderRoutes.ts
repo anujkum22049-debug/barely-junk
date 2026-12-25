@@ -50,6 +50,7 @@ import {
 import { logError, logSecurityEvent, logWarn } from '../services/logger.ts';
 import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
 import { serializeOrder } from '../services/serializers.ts';
+import { recordVerifiedOrderCompletedEvent } from '../services/analytics.ts';
 import { recordStockHistoryEntry } from '../services/stockHistory.ts';
 import {
   getActiveStoreSettings,
@@ -138,6 +139,11 @@ const createCheckoutOrderSchema = z.object({
   address: addressSnapshotSchema,
   idempotencyKey: z.string().trim().min(8).max(128),
   currency: z.literal('INR').optional().default('INR'),
+  analyticsVisitorId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{12,64}$/)
+    .optional(),
 });
 
 class CheckoutValidationError extends Error {}
@@ -1473,7 +1479,7 @@ router.post(
 
       const cols = await resolveCols();
       const userId = req.auth!.user.id;
-      const { idempotencyKey, address, items } = parsed.data;
+      const { idempotencyKey, address, items, analyticsVisitorId } = parsed.data;
       const now = new Date();
       const nowIso = now.toISOString();
 
@@ -1665,6 +1671,7 @@ router.post(
             completedAt: null,
             cancelledAt: null,
             cancellationReason: null,
+            analyticsVisitorId: analyticsVisitorId ?? null,
             createdAt: nowIso,
             updatedAt: nowIso,
           },
@@ -2246,6 +2253,29 @@ router.post(
       }
 
       const captured = gatewayStatus === 'SUCCESS' && nextPaymentStatus === 'Paid';
+
+      if (captured) {
+        try {
+          const rawOrderRow = await cols.orders.findOne(
+            { id: updatedOrder.id },
+            { projection: { _id: 0, userId: 1, analyticsVisitorId: 1, isTestOrder: 1, createdAt: 1 } }
+          );
+          if (rawOrderRow && !rawOrderRow.isTestOrder) {
+            await recordVerifiedOrderCompletedEvent(cols, {
+              orderId: updatedOrder.id,
+              userId: rawOrderRow.userId,
+              analyticsVisitorId: rawOrderRow.analyticsVisitorId ?? null,
+              isTestOrder: Boolean(rawOrderRow.isTestOrder),
+              occurredAtIso: updatedOrder.payment?.verifiedAt ?? rawOrderRow.createdAt,
+            });
+          }
+        } catch (analyticsErr) {
+          logWarn('analytics.order_completed_record_failed', {
+            orderId: updatedOrder.id,
+            message: analyticsErr instanceof Error ? analyticsErr.message : 'Analytics warning',
+          });
+        }
+      }
 
       if (captured && shouldSendOrderConfirmedEmail(updatedOrder)) {
         void getActiveStoreSettings()
@@ -3054,6 +3084,30 @@ export async function cashfreeWebhookHandler(req: Request, res: Response): Promi
           if (!hydrated || !hydrated.customerEmail) return;
 
           if (eventName === 'PAYMENT_SUCCESS_WEBHOOK') {
+            try {
+              const rawOrderRow = await cols.orders.findOne(
+                { id: payRow.orderId },
+                { projection: { _id: 0, id: 1, userId: 1, analyticsVisitorId: 1, isTestOrder: 1, paymentStatus: 1, createdAt: 1 } }
+              );
+              if (
+                rawOrderRow &&
+                !rawOrderRow.isTestOrder &&
+                rawOrderRow.paymentStatus === 'Paid'
+              ) {
+                await recordVerifiedOrderCompletedEvent(cols, {
+                  orderId: rawOrderRow.id,
+                  userId: rawOrderRow.userId,
+                  analyticsVisitorId: rawOrderRow.analyticsVisitorId ?? null,
+                  isTestOrder: Boolean(rawOrderRow.isTestOrder),
+                  occurredAtIso: hydrated.payment?.verifiedAt ?? rawOrderRow.createdAt,
+                });
+              }
+            } catch (analyticsErr) {
+              logWarn('analytics.webhook_order_completed_failed', {
+                orderId: payRow.orderId,
+                message: analyticsErr instanceof Error ? analyticsErr.message : 'Analytics warning',
+              });
+            }
             if (shouldSendOrderConfirmedEmail(hydrated)) {
               await dispatchIdempotentTransactionalEmail({
                 dedupKey: `email:order_confirmed:${hydrated.id}`,

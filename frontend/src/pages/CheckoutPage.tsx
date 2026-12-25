@@ -23,6 +23,7 @@ import { AddressForm } from '../components/AddressForm';
 import { ProductImage } from '../components/ProductImage';
 import { useStore } from '../context/StoreContext';
 import { ApiError } from '../services/apiClient';
+import { getAnalyticsVisitorId, trackStoreEvent } from '../services/analyticsClient';
 import {
   createIdempotencyKey,
   createPaymentOrder,
@@ -117,6 +118,12 @@ export const CheckoutPage: React.FC = () => {
     [addresses, selectedAddressId]
   );
   const hasValidSelectedAddress = isValidAddress(selectedAddress);
+
+  useEffect(() => {
+    if (cart.length > 0) {
+      void trackStoreEvent('checkout_started', { path: '/checkout' });
+    }
+  }, [cart.length]);
 
   const checkoutRequestSignature = useMemo(() => {
     const cartSig = cart
@@ -459,6 +466,7 @@ export const CheckoutPage: React.FC = () => {
 
     try {
       setSubmittingLabel('Creating Payment Order...');
+      const visitorId = getAnalyticsVisitorId();
       const orderSession = await createPaymentOrder(
         {
           items: checkoutItems,
@@ -466,6 +474,7 @@ export const CheckoutPage: React.FC = () => {
           address: selectedAddress,
           currency: 'INR',
           idempotencyKey,
+          ...(visitorId ? { analyticsVisitorId: visitorId } : {}),
         },
         controller.signal
       );

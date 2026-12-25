@@ -16,6 +16,11 @@ import { logError, logWarn } from '../services/logger.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
 import { serializeAddress, serializeProduct } from '../services/serializers.ts';
 import { getActiveStoreSettings } from '../services/storeSettings.ts';
+import {
+  PUBLIC_TRACKABLE_EVENT_TYPES,
+  recordStorefrontEvent,
+  recordVisitorSession,
+} from '../services/analytics.ts';
 
 const router = Router();
 
@@ -56,12 +61,43 @@ const storeVisitLimiter = createDbRateLimitMiddleware({
   keyGenerator: (req) => req.ip || 'unknown',
 });
 
+const storeEventLimiter = createDbRateLimitMiddleware({
+  prefix: 'store_event',
+  windowMs: 15 * 60 * 1000,
+  max: 240,
+  code: 'RATE_LIMITED',
+  message: 'Too many analytics telemetry requests.',
+  keyGenerator: (req) => req.ip || 'unknown',
+});
+
 const storeVisitSchema = z.object({
   visitorId: z
     .string()
     .trim()
     .regex(/^[a-zA-Z0-9_-]{12,64}$/, 'Invalid visitor identifier.'),
-  path: z.string().trim().max(120).optional(),
+  sessionId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{8,64}$/, 'Invalid session identifier.')
+    .optional(),
+  path: z.string().trim().max(180).optional(),
+});
+
+const storeEventSchema = z.object({
+  visitorId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{12,64}$/, 'Invalid visitor identifier.'),
+  sessionId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{8,64}$/, 'Invalid session identifier.')
+    .optional(),
+  eventType: z.enum(PUBLIC_TRACKABLE_EVENT_TYPES, {
+    message: 'Unsupported or restricted analytics event type.',
+  }),
+  path: z.string().trim().max(180).optional(),
+  category: z.string().trim().max(80).optional(),
 });
 
 function cleanIndianPincode(raw?: string): string {
@@ -319,25 +355,12 @@ router.post(
 
   try {
     const cols = await getCols();
-    const nowIso = new Date().toISOString();
-    await cols.storeVisits.updateOne(
-      { visitorId: parsed.data.visitorId },
-      {
-        $setOnInsert: {
-          visitorId: parsed.data.visitorId,
-          firstVisitedAt: nowIso,
-        },
-        $set: {
-          lastVisitedAt: nowIso,
-          lastPath: safePath,
-        },
-        $inc: {
-          visitCount: 1,
-        },
-      },
-      { upsert: true }
-    );
-    res.json({ ok: true });
+    const result = await recordVisitorSession(cols, {
+      visitorId: parsed.data.visitorId,
+      sessionId: parsed.data.sessionId,
+      path: safePath,
+    });
+    res.json({ ok: true, ...(result.skipped ? { skipped: true } : {}) });
   } catch (error) {
     logError('store.visit_track_failed', error);
     res.status(500).json({
@@ -346,6 +369,53 @@ router.post(
     });
   }
 });
+
+router.post(
+  '/store/event',
+  (_req, res, next) => {
+    if (!isDatabaseConfigured()) {
+      res.status(200).json({ ok: true, skipped: true });
+      return;
+    }
+    next();
+  },
+  storeEventLimiter,
+  async (req, res) => {
+    const parsed = storeEventSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid analytics event payload.',
+      });
+      return;
+    }
+
+    const rawPath = parsed.data.path || '/';
+    const safePath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+    if (isLegacyAdminPath(safePath) || isSecretAdminPath(safePath)) {
+      res.json({ ok: true, skipped: true });
+      return;
+    }
+
+    try {
+      const cols = await getCols();
+      const result = await recordStorefrontEvent(cols, {
+        visitorId: parsed.data.visitorId,
+        sessionId: parsed.data.sessionId,
+        eventType: parsed.data.eventType,
+        path: safePath,
+        category: parsed.data.category,
+      });
+      res.json({ ok: true, ...(result.skipped ? { skipped: true } : {}) });
+    } catch (error) {
+      logError('store.event_track_failed', error);
+      res.status(500).json({
+        code: 'STORE_EVENT_TRACK_ERROR',
+        message: 'Unable to record analytics event.',
+      });
+    }
+  }
+);
 
 router.get('/products', async (_req, res) => {
   try {

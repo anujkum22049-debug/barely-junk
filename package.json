@@ -16,7 +16,8 @@
     "lint": "tsc --noEmit && eslint .",
     "test": "tsx --test backend/src/__tests__/*.test.ts",
     "db:migrate": "tsx backend/src/db/migrate.ts",
-    "db:seed": "tsx backend/src/db/seedCli.ts"
+    "db:seed": "tsx backend/src/db/seedCli.ts",
+    "db:backfill-analytics-ttl": "tsx backend/src/db/backfillAnalyticsTtl.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.3",

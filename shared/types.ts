@@ -398,6 +398,136 @@ export interface AdminOverviewMetrics {
   lowStockAlerts: AdminLowStockAlert[];
 }
 
+export interface AnalyticsTopPageItem {
+  path: string;
+  views: number;
+}
+
+export interface AnalyticsFunnelStage {
+  key:
+    | 'home_visit'
+    | 'category_explore'
+    | 'product_view'
+    | 'add_to_cart'
+    | 'checkout_started'
+    | 'order_completed';
+  label: string;
+  visitors: number;
+  percentOfCohort: number;
+  conversionFromPrevious: number;
+  notProgressedFromStage: number;
+  droppedAtStage: number;
+}
+
+export interface AnalyticsTopProductItem {
+  productId: string;
+  productName: string;
+  unitsSold: number;
+  revenueRupees: number;
+}
+
+export interface AnalyticsDailyRevenuePoint {
+  day: number;
+  dateKey: string;
+  label: string;
+  ordersCount: number;
+  unitsSold: number;
+  grossRupees: number;
+  refundedRupees: number;
+  netRupees: number;
+}
+
+export interface AnalyticsSelectedMonthSummary {
+  monthKey: string;
+  label: string;
+  shortLabel: string;
+  year: number;
+  month: number;
+  isCurrentMonth: boolean;
+  startDateKey: string;
+  endDateKey: string;
+  unitsSold: number;
+  ordersCount: number;
+  refundedOrdersCount: number;
+  grossRevenueRupees: number;
+  refundedRupees: number;
+  netRevenueRupees: number;
+  dailyBreakdown: AnalyticsDailyRevenuePoint[];
+}
+
+export interface AnalyticsTopEndpointItem {
+  endpoint: string;
+  count: number;
+  errors: number;
+  avgResponseMs: number;
+}
+
+export interface AdminAnalysisReport {
+  dateRange: {
+    preset: 'today' | 'yesterday' | '7d' | '30d' | '90d' | 'custom';
+    startDateKey: string;
+    endDateKey: string;
+    label: string;
+    daysCount: number;
+    timezone: 'Asia/Kolkata';
+  };
+  traffic: {
+    totalVisitorsAllTime: number;
+    totalVisitsAllTime: number;
+    periodVisitors: number;
+    monthlyVisitors: number;
+    selectedMonthKey: string;
+    selectedMonthLabel: string;
+    returningVisitorsAllTime: number;
+    returningVisitorsInPeriod: number;
+    repeatCustomersAllTime: number;
+    repeatCustomersInPeriod: number;
+    pageViewsInPeriod: number;
+    topPages: AnalyticsTopPageItem[];
+  };
+  journey: {
+    cohortMonthKey: string;
+    cohortMonthLabel: string;
+    cohortVisitors: number;
+    verifiedCompletedOrdersInMonth: number;
+    stages: AnalyticsFunnelStage[];
+  };
+  business: {
+    totalUnitsSold: number;
+    totalOrdersCount: number;
+    qualifyingPaidOrdersCount: number;
+    pendingOrdersCount: number;
+    placedOrdersCount: number;
+    processingOrdersCount: number;
+    dispatchedOrdersCount: number;
+    completedOrdersCount: number;
+    cancelledOrdersCount: number;
+    refundedOrdersCount: number;
+    grossSalesRupees: number;
+    refundedAmountRupees: number;
+    netCollectedRevenueRupees: number;
+    topSellingProducts: AnalyticsTopProductItem[];
+  };
+  monthlyRevenue: {
+    currentMonthKey: string;
+    earliestMonthKey: string;
+    selectedMonth: AnalyticsSelectedMonthSummary;
+    recentSixMonths: AdminMonthlyRevenuePoint[];
+  };
+  apiHealth: {
+    monitoringSinceDateKey: string | null;
+    totalRequests: number;
+    successRequests: number;
+    error4xxRequests: number;
+    error5xxRequests: number;
+    failedRequests: number;
+    healthCheckRequests: number;
+    avgResponseMs: number;
+    topEndpoints: AnalyticsTopEndpointItem[];
+  };
+}
+
+
 export interface AdminInventoryVariantItem {
   variantId: string;
   productId: string;

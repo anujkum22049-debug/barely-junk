@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { isDatabaseConfigured } from '../db/mongodb.ts';
+import { recordApiRequestMetric } from './apiMetrics.ts';
 
 const SENSITIVE_KEY_PATTERN =
   /password|passcode|secret|token|authorization|cookie|otp|codehash|apikey|api_key|privatekey|private_key|signature|smtp.*pass|session|mongodb_uri/i;
@@ -145,22 +146,30 @@ export function requestLoggingMiddleware(
 
   const startedAt = process.hrtime.bigint();
   res.on('finish', () => {
+    const durationMs =
+      Math.round((Number(process.hrtime.bigint() - startedAt) / 1_000_000) * 100) / 100;
+    const rawFullUrl = req.originalUrl || `${req.baseUrl || ''}${req.path || ''}` || '/';
+    const fullPath = rawFullUrl.split('?')[0].split('#')[0] || '/';
+    recordApiRequestMetric({
+      method: req.method,
+      path: fullPath,
+      statusCode: res.statusCode,
+      durationMs,
+    });
     // Skip noisy health checks and routine 2xx/3xx static/Vite dev module requests
     if (res.statusCode < 400) {
-      if (req.path === '/healthz') {
+      if (fullPath === '/healthz') {
         return;
       }
       if (
-        req.path.startsWith('/src/') ||
-        req.path.startsWith('/@') ||
-        req.path.startsWith('/node_modules/') ||
-        req.path.startsWith('/assets/')
+        fullPath.startsWith('/src/') ||
+        fullPath.startsWith('/@') ||
+        fullPath.startsWith('/node_modules/') ||
+        fullPath.startsWith('/assets/')
       ) {
         return;
       }
     }
-    const durationMs =
-      Math.round((Number(process.hrtime.bigint() - startedAt) / 1_000_000) * 100) / 100;
     const isUnconfiguredHealthProbe =
       req.path === '/api/health' && res.statusCode === 503 && !isDatabaseConfigured();
     const level = isUnconfiguredHealthProbe

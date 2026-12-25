@@ -28,6 +28,9 @@ export const COLLECTION_NAMES = {
   mediaAssets: 'media_assets',
   stockHistory: 'stock_history',
   scheduledEmails: 'scheduled_emails',
+  analyticsDailyVisitors: 'analytics_daily_visitors',
+  analyticsDailySummary: 'analytics_daily_summary',
+  analyticsMetricBatches: 'analytics_metric_batches',
 } as const;
 
 export interface UserDoc {
@@ -130,6 +133,7 @@ export interface OrderDoc {
   paymentMethod: string;
   paymentStatus: string;
   isTestOrder?: boolean;
+  analyticsVisitorId?: string | null;
   subtotalPaise: number;
   deliveryFeePaise: number;
   handlingFeePaise: number;
@@ -364,6 +368,60 @@ export interface StoreVisitDoc {
   lastVisitedAt: string;
   visitCount: number;
   lastPath: string;
+  lastSessionId?: string | null;
+  sessionCount?: number;
+}
+
+export interface AnalyticsDailyVisitorStages {
+  homeVisit: boolean;
+  categoryExplore: boolean;
+  productView: boolean;
+  addToCart: boolean;
+  checkoutStarted: boolean;
+  orderCompleted: boolean;
+}
+
+export interface AnalyticsDailyVisitorDoc {
+  dateIst: string;
+  visitorId: string;
+  sessionIds: string[];
+  stages: AnalyticsDailyVisitorStages;
+  completedOrderIds?: string[];
+  updatedAt: string;
+  /** BSON Date used by MongoDB TTL index for automatic ~400-day cleanup. */
+  ttlExpireAt?: Date;
+}
+
+export interface AnalyticsEndpointCounter {
+  count: number;
+  errors: number;
+  durationSumMs: number;
+}
+
+export interface AnalyticsDailySummaryDoc {
+  dateIst: string;
+  pageViews: number;
+  pages: Record<string, number>;
+  apiTotal: number;
+  apiSuccess: number;
+  apiError4xx: number;
+  apiError5xx: number;
+  apiDurationSumMs: number;
+  apiHealthChecks: number;
+  apiEndpoints: Record<string, AnalyticsEndpointCounter>;
+  updatedAt: string;
+}
+
+/**
+ * Durable idempotency ledger for flushed API metrics batches.
+ * Committed atomically in the same MongoDB transaction as analytics_daily_summary $inc.
+ */
+export interface AnalyticsMetricBatchDoc {
+  batchId: string;
+  dateIst: string;
+  createdAt: string;
+  /** BSON Date TTL expiry (~14 days, strictly exceeding max in-memory retry age of 7 days). */
+  ttlExpireAt: Date;
 }
 
 export interface CategoryDoc {
@@ -447,6 +505,9 @@ export interface MongoCollections {
   mediaAssets: Collection<MediaAssetDoc>;
   stockHistory: Collection<StockHistoryDoc>;
   scheduledEmails: Collection<ScheduledEmailDoc>;
+  analyticsDailyVisitors: Collection<AnalyticsDailyVisitorDoc>;
+  analyticsDailySummary: Collection<AnalyticsDailySummaryDoc>;
+  analyticsMetricBatches: Collection<AnalyticsMetricBatchDoc>;
 }
 
 export function getMongoCollections(db: Db): MongoCollections {
@@ -479,5 +540,14 @@ export function getMongoCollections(db: Db): MongoCollections {
     mediaAssets: db.collection<MediaAssetDoc>(COLLECTION_NAMES.mediaAssets),
     stockHistory: db.collection<StockHistoryDoc>(COLLECTION_NAMES.stockHistory),
     scheduledEmails: db.collection<ScheduledEmailDoc>(COLLECTION_NAMES.scheduledEmails),
+    analyticsDailyVisitors: db.collection<AnalyticsDailyVisitorDoc>(
+      COLLECTION_NAMES.analyticsDailyVisitors
+    ),
+    analyticsDailySummary: db.collection<AnalyticsDailySummaryDoc>(
+      COLLECTION_NAMES.analyticsDailySummary
+    ),
+    analyticsMetricBatches: db.collection<AnalyticsMetricBatchDoc>(
+      COLLECTION_NAMES.analyticsMetricBatches
+    ),
   };
 }

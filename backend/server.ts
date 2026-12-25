@@ -45,6 +45,11 @@ import {
 } from './src/services/logger.ts';
 import { getMaintenanceScheduler } from './src/services/maintenance.ts';
 import {
+  flushPendingApiMetricsNow,
+  startApiMetricsFlushTimer,
+  stopApiMetricsFlushTimer,
+} from './src/services/apiMetrics.ts';
+import {
   runDueDispatchEmailSweepNow,
   waitForActiveDispatchEmailSweep,
 } from './src/services/emailNotifications.ts';
@@ -758,7 +763,8 @@ export function createApp(options: CreateAppOptions = {}) {
       req.path === '/health' ||
       req.path === '/status' ||
       req.path === '/geocode/reverse' ||
-      req.path === '/store/visit'
+      req.path === '/store/visit' ||
+      req.path === '/store/event'
     ) {
       next();
       return;
@@ -952,6 +958,7 @@ export async function startServer() {
     dispatchEmailTimer.unref();
 
     maintenanceScheduler.start();
+    startApiMetricsFlushTimer();
   }
 
   const server = app.listen(port, '0.0.0.0', () => {
@@ -980,6 +987,7 @@ export async function startServer() {
       clearInterval(dispatchEmailTimer);
       dispatchEmailTimer = null;
     }
+    stopApiMetricsFlushTimer();
     const forceTimer = setTimeout(() => {
       process.exit(0);
     }, 10000);
@@ -989,6 +997,7 @@ export async function startServer() {
       void Promise.allSettled([
         waitForActiveOnlineCheckoutExpirySweep(4500),
         waitForActiveDispatchEmailSweep(4500),
+        flushPendingApiMetricsNow({ waitForActive: true }),
         maintenanceScheduler.stop(4500),
       ])
         .then(() => closeDatabasePool())

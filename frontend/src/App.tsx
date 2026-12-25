@@ -13,7 +13,7 @@ import { SeoHead } from './components/SeoHead';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { HomePage } from './pages/HomePage';
-import { buildApiUrl, checkBackendDatabaseReady } from './services/apiClient';
+import { trackStoreEvent, trackStoreVisit } from './services/analyticsClient';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
 const ShopPage = lazyWithRetry(
@@ -209,7 +209,16 @@ const NotFoundView: React.FC<{ onBackHome: () => void }> = ({ onBackHome }) => (
 );
 
 const AppShell: React.FC = () => {
-  const { currentPage, toastMessage, authLoading, isAuthenticated, user, navigate } = useStore();
+  const {
+    currentPage,
+    shopCategory,
+    selectedProductId,
+    toastMessage,
+    authLoading,
+    isAuthenticated,
+    user,
+    navigate,
+  } = useStore();
 
   useEffect(() => {
     const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -267,53 +276,36 @@ const AppShell: React.FC = () => {
 
   useEffect(() => {
     if (currentPage === 'admin') return;
-    let active = true;
     const controller = new AbortController();
+    const pathname = window.location.pathname || '/';
+    const search = window.location.search || '';
+    const fullPath = search ? `${pathname}${search}` : pathname;
 
-    const recordStoreVisit = async () => {
-      try {
-        if (window.sessionStorage.getItem('bj_visit_recorded') === '1') return;
+    void trackStoreVisit(pathname, controller.signal);
 
-        const dbReady = await checkBackendDatabaseReady();
-        if (!active || !dbReady) return;
+    void trackStoreEvent('page_view', {
+      path: fullPath,
+      category:
+        currentPage === 'shop' && shopCategory && shopCategory !== 'All'
+          ? shopCategory
+          : undefined,
+      signal: controller.signal,
+    });
 
-        let visitorId = window.localStorage.getItem('bj_visitor_id') || '';
-        if (!/^[a-zA-Z0-9_-]{12,64}$/.test(visitorId)) {
-          visitorId =
-            typeof window.crypto?.randomUUID === 'function'
-              ? window.crypto.randomUUID()
-              : `bjv_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-          window.localStorage.setItem('bj_visitor_id', visitorId);
-        }
-
-        const path = window.location.pathname || '/';
-        const response = await fetch(buildApiUrl('/api/store/visit'), {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'fetch',
-          },
-          body: JSON.stringify({ visitorId, path }),
-          keepalive: true,
-          signal: controller.signal,
-        });
-
-        if (response.ok) {
-          window.sessionStorage.setItem('bj_visit_recorded', '1');
-        }
-      } catch {
-        // Ignore storage, abort, or telemetry errors cleanly
-      }
-    };
-
-    void recordStoreVisit();
+    if (currentPage === 'shop' && shopCategory && shopCategory !== 'All') {
+      void trackStoreEvent('category_explore', {
+        path: fullPath,
+        category: shopCategory,
+        signal: controller.signal,
+      });
+    } else if (currentPage === 'product' && selectedProductId) {
+      void trackStoreEvent('product_view', { path: pathname, signal: controller.signal });
+    }
 
     return () => {
-      active = false;
       controller.abort();
     };
-  }, [currentPage]);
+  }, [currentPage, shopCategory, selectedProductId]);
 
   const renderPage = () => {
     switch (currentPage) {

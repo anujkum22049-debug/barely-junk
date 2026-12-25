@@ -22,6 +22,7 @@ import {
   readPublicCatalogCache,
   writePublicCatalogCache,
 } from '../services/publicCatalogCache';
+import { trackStoreEvent } from '../services/analyticsClient';
 import {
   authenticateGoogleToken,
   completeOtpRegistration,
@@ -1295,6 +1296,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         persistAuthenticatedCart(nextCart);
         return nextCart;
       });
+      void trackStoreEvent('add_to_cart', { path: window.location.pathname || '/' });
       showToast(`Added ${product.shortName} (${size}) to cart`);
     },
     [findProductById, persistAuthenticatedCart, showToast]

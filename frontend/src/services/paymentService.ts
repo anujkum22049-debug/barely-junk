@@ -58,6 +58,7 @@ export interface CreatePaymentOrderRequest {
   address: Address;
   currency: PaymentCurrency;
   idempotencyKey: string;
+  analyticsVisitorId?: string;
 }
 
 export interface CreatePaymentOrderResponse {

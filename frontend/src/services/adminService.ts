@@ -1,5 +1,6 @@
 import { apiRequest } from './apiClient';
 import {
+  AdminAnalysisReport,
   AdminAuditLogItem,
   AdminBackupRecordItem,
   AdminCategoryItem,
@@ -60,13 +61,39 @@ export interface CreateAdminProductRequest {
   variants: Record<PackSize, CreateAdminProductVariantInput>;
 }
 
+export interface AdminOverviewQueryOptions {
+  range?: 'today' | 'yesterday' | '7d' | '30d' | '90d' | 'custom';
+  startDate?: string;
+  endDate?: string;
+  month?: string;
+}
+
 export function fetchAdminOverview(
-  signal?: AbortSignal
-): Promise<{ metrics: AdminOverviewMetrics }> {
-  return apiRequest<{ metrics: AdminOverviewMetrics }>('/api/admin/overview', {
-    method: 'GET',
-    signal,
-  });
+  optionsOrSignal?: AbortSignal | AdminOverviewQueryOptions,
+  maybeSignal?: AbortSignal
+): Promise<{ metrics: AdminOverviewMetrics; analysis?: AdminAnalysisReport }> {
+  const isSignal =
+    optionsOrSignal &&
+    typeof optionsOrSignal === 'object' &&
+    'aborted' in optionsOrSignal;
+  const opts = isSignal ? undefined : optionsOrSignal;
+  const signal = isSignal ? (optionsOrSignal as AbortSignal) : maybeSignal;
+  const params = new URLSearchParams();
+  if (opts?.range) params.set('range', opts.range);
+  if (opts?.range === 'custom') {
+    if (opts.startDate) params.set('startDate', opts.startDate);
+    if (opts.endDate) params.set('endDate', opts.endDate);
+  }
+  if (opts?.month) params.set('month', opts.month);
+  const qs = params.toString();
+
+  return apiRequest<{ metrics: AdminOverviewMetrics; analysis?: AdminAnalysisReport }>(
+    `/api/admin/overview${qs ? `?${qs}` : ''}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
 }
 
 export function fetchAdminOrders(

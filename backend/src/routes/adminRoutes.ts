@@ -3,6 +3,15 @@ import { Router } from 'express';
 import type { ClientSession } from 'mongodb';
 import { z } from 'zod';
 import { isSafeProductImageValue } from '../../../shared/imageValidation.ts';
+import {
+  buildEnding6IstMonthKeys,
+  formatIstMonthLabel,
+  getCurrentIstMonthKey,
+  isFutureIstMonth,
+  isValidMonthKey,
+  resolveAnalyticsDateRange,
+  toIstMonthKey,
+} from '../../../shared/analyticsDates.ts';
 import { comparePackSizes, normalizePackSizeLabel } from '../../../shared/packSize.ts';
 import {
   getRefundBalanceBreakdown,
@@ -82,6 +91,7 @@ import {
   normalizeSubcategoryList,
 } from '../services/categories.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
+import { buildAdminAnalysisReport } from '../services/analytics.ts';
 import { serializeOrder, serializeProduct, serializeReview } from '../services/serializers.ts';
 import { listRecentStockHistory, recordStockHistoryEntry } from '../services/stockHistory.ts';
 import {
@@ -243,20 +253,11 @@ export function buildCustomerDirectory(
 export function buildLast6MonthSlots(
   referenceDate: Date = new Date()
 ): Array<{ monthKey: string; label: string }> {
-  const slots: Array<{ monthKey: string; label: string }> = [];
-  const baseYear = referenceDate.getUTCFullYear();
-  const baseMonth = referenceDate.getUTCMonth();
-  for (let offset = 5; offset >= 0; offset -= 1) {
-    const d = new Date(Date.UTC(baseYear, baseMonth - offset, 1));
-    const monthKey = d.toISOString().slice(0, 7);
-    const label = d.toLocaleDateString('en-US', {
-      month: 'short',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
-    slots.push({ monthKey, label });
-  }
-  return slots;
+  const endMonthKey = getCurrentIstMonthKey(referenceDate);
+  return buildEnding6IstMonthKeys(endMonthKey).map((monthKey) => ({
+    monthKey,
+    label: formatIstMonthLabel(monthKey, 'short'),
+  }));
 }
 
 export function computeAdminOverviewMetrics(input: {
@@ -339,8 +340,8 @@ export function computeAdminOverviewMetrics(input: {
 
     const refundedPaise = Math.min(o.totalPaise, refundedByOrder.get(o.id) ?? 0);
     const monthKey =
-      typeof o.createdAt === 'string' && /^\d{4}-\d{2}/.test(o.createdAt)
-        ? o.createdAt.slice(0, 7)
+      typeof o.createdAt === 'string' && o.createdAt.trim()
+        ? toIstMonthKey(o.createdAt)
         : '';
     const monthEntry = monthKey
       ? monthBuckets.get(monthKey) ?? {
@@ -1465,8 +1466,44 @@ async function recordAdminAudit(
 // Every route in this router requires BOTH authenticated identity, admin role, and rate limiting
 router.use(requireAuth, requireAdmin, adminLimiter);
 
-router.get('/overview', async (_req, res, next) => {
+router.get('/overview', async (req, res, next) => {
   try {
+    const rawRange = typeof req.query.range === 'string' ? req.query.range.trim() : undefined;
+    const rawStartDate =
+      typeof req.query.startDate === 'string' ? req.query.startDate.trim() : undefined;
+    const rawEndDate =
+      typeof req.query.endDate === 'string' ? req.query.endDate.trim() : undefined;
+    const rawMonth = typeof req.query.month === 'string' ? req.query.month.trim() : undefined;
+
+    const rangeResult = resolveAnalyticsDateRange({
+      preset: rawRange || '30d',
+      startDate: rawStartDate,
+      endDate: rawEndDate,
+    });
+    if (!rangeResult.ok) {
+      res.status(400).json({
+        code: rangeResult.code,
+        message: rangeResult.message,
+      });
+      return;
+    }
+
+    const selectedMonthKey = rawMonth || getCurrentIstMonthKey();
+    if (!isValidMonthKey(selectedMonthKey)) {
+      res.status(400).json({
+        code: 'INVALID_MONTH',
+        message: 'Month must use YYYY-MM format.',
+      });
+      return;
+    }
+    if (isFutureIstMonth(selectedMonthKey)) {
+      res.status(400).json({
+        code: 'FUTURE_MONTH_NOT_ALLOWED',
+        message: 'Future months cannot be selected for revenue analysis.',
+      });
+      return;
+    }
+
     const cols = await getCols();
     const [
       rawOrderAggs,
@@ -1524,7 +1561,28 @@ router.get('/overview', async (_req, res, next) => {
                 paymentStatus: '$paymentStatus',
                 isTestOrder: { $eq: [{ $ifNull: ['$isTestOrder', false] }, true] },
                 monthKey: {
-                  $substrBytes: [{ $ifNull: ['$createdAt', ''] }, 0, 7],
+                  $cond: [
+                    {
+                      $and: [
+                        { $eq: [{ $type: '$createdAt' }, 'string'] },
+                        { $gt: [{ $strLenBytes: '$createdAt' }, 0] },
+                      ],
+                    },
+                    {
+                      $dateToString: {
+                        format: '%Y-%m',
+                        date: {
+                          $dateFromString: {
+                            dateString: '$createdAt',
+                            onError: null,
+                            onNull: null,
+                          },
+                        },
+                        timezone: 'Asia/Kolkata',
+                      },
+                    },
+                    '',
+                  ],
                 },
               },
               count: { $sum: 1 },
@@ -1558,8 +1616,7 @@ router.get('/overview', async (_req, res, next) => {
             },
           },
         ])
-        .toArray()
-        .catch(() => []),
+        .toArray(),
       cols.orders
         .aggregate<{ unitsSold: number }>([
           {
@@ -1584,8 +1641,7 @@ router.get('/overview', async (_req, res, next) => {
             },
           },
         ])
-        .toArray()
-        .catch(() => []),
+        .toArray(),
       cols.products
         .find(
           {},
@@ -1657,7 +1713,12 @@ router.get('/overview', async (_req, res, next) => {
       totalUnitsSold,
     });
 
-    res.json({ metrics });
+    const analysis = await buildAdminAnalysisReport(cols, {
+      dateRange: rangeResult.range,
+      selectedMonthKey,
+    });
+
+    res.json({ metrics, analysis });
   } catch (err) {
     next(err);
   }
