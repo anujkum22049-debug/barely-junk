@@ -13,6 +13,7 @@ export interface ParsedRouteLocation {
   productSlug?: string;
   category?: ProductCategory | 'All';
   search?: string;
+  isNotFound?: boolean;
 }
 
 const STATIC_ROUTE_TO_PATH: Record<Exclude<PageRoute, 'product'>, string> = {
@@ -154,7 +155,7 @@ export function parseLocationToRouteState(
     }
   }
 
-  return { page: 'home' };
+  return { page: 'home', isNotFound: true };
 }
 
 export interface PageSeoDescriptor {
@@ -200,6 +201,48 @@ function truncateDescription(text: string, maxLen = 158): string {
   return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
+export function buildNeutralAdminSeoDescriptor(
+  storeName: string,
+  origin: string,
+  defaultOgImageAsset: string = DEFAULT_PUBLIC_OG_IMAGE_PATH
+): PageSeoDescriptor {
+  const defaultOgImage = toAbsoluteUrl(
+    defaultOgImageAsset,
+    origin,
+    DEFAULT_PUBLIC_OG_IMAGE_PATH
+  );
+  return {
+    title: storeName || 'Barely Junk',
+    description: '',
+    robots: 'noindex, nofollow',
+    canonicalUrl: '',
+    ogType: 'website',
+    ogImageUrl: defaultOgImage,
+    jsonLd: [],
+  };
+}
+
+export function buildNotFoundSeoDescriptor(
+  storeName: string,
+  origin: string,
+  defaultOgImageAsset: string = DEFAULT_PUBLIC_OG_IMAGE_PATH
+): PageSeoDescriptor {
+  const defaultOgImage = toAbsoluteUrl(
+    defaultOgImageAsset,
+    origin,
+    DEFAULT_PUBLIC_OG_IMAGE_PATH
+  );
+  return {
+    title: `Page Not Found | ${storeName || 'Barely Junk'}`,
+    description: '',
+    robots: 'noindex, nofollow',
+    canonicalUrl: '',
+    ogType: 'website',
+    ogImageUrl: defaultOgImage,
+    jsonLd: [],
+  };
+}
+
 export function buildCorePageSeoDescriptor(params: {
   page: PageRoute;
   origin: string;
@@ -212,6 +255,7 @@ export function buildCorePageSeoDescriptor(params: {
   defaultOgImageAsset?: string;
   logoAsset?: string;
   strictProductMatch?: boolean;
+  knownCategories?: readonly string[];
 }): PageSeoDescriptor {
   const {
     page,
@@ -225,6 +269,7 @@ export function buildCorePageSeoDescriptor(params: {
     defaultOgImageAsset = DEFAULT_PUBLIC_OG_IMAGE_PATH,
     logoAsset = DEFAULT_PUBLIC_LOGO_PATH,
     strictProductMatch = false,
+    knownCategories,
   } = params;
 
   const storeName = storeSettings.storeName || 'Barely Junk';
@@ -291,20 +336,45 @@ export function buildCorePageSeoDescriptor(params: {
   if (page === 'shop') {
     const trimmedSearch = searchQuery.trim();
     const hasSearch = trimmedSearch.length > 0;
-    const isFilteredCategory = shopCategory !== 'All';
-    const canonicalPath = isFilteredCategory
-      ? `/shop?category=${encodeURIComponent(shopCategory)}`
+    const rawCategory = shopCategory.trim();
+    const isFilteredCategory = rawCategory.length > 0 && rawCategory !== 'All';
+
+    let matchedCategory: string | null = isFilteredCategory ? rawCategory : null;
+    let isInvalidCategory = false;
+
+    if (isFilteredCategory && knownCategories !== undefined) {
+      const normalizedMap = new Map<string, string>();
+      for (const candidate of knownCategories) {
+        const clean = candidate.trim();
+        if (clean && !normalizedMap.has(clean.toLowerCase())) {
+          normalizedMap.set(clean.toLowerCase(), clean);
+        }
+      }
+      const found = normalizedMap.get(rawCategory.toLowerCase());
+      if (found) {
+        matchedCategory = found;
+      } else {
+        matchedCategory = null;
+        isInvalidCategory = true;
+      }
+    }
+
+    const useCategorySeo = Boolean(matchedCategory);
+    const canonicalPath = useCategorySeo
+      ? `/shop?category=${encodeURIComponent(matchedCategory!)}`
       : '/shop';
 
     const title = hasSearch
       ? `Search: ${trimmedSearch} — ${storeName}`
-      : isFilteredCategory
-        ? `${shopCategory} Snacks Online | Clean Ingredients — ${storeName}`
+      : useCategorySeo
+        ? `${matchedCategory} Snacks Online | Clean Ingredients — ${storeName}`
         : `Shop Healthy Snacks | Roasted Makhana, Namkeen & Chips — ${storeName}`;
 
-    const description = isFilteredCategory
-      ? `Browse ${shopCategory} snacks crafted with clean ingredients at ${storeName}. Available in 50g, 100g, and 200g packs with prepaid online checkout.`
+    const description = useCategorySeo
+      ? `Browse ${matchedCategory} snacks crafted with clean ingredients at ${storeName}. Available in 50g, 100g, and 200g packs with prepaid online checkout.`
       : `Explore ${storeName} roasted makhana chips, fox nuts, chatpata namkeen mix, and classic salted potato chips with clean ingredients and high-protein options.`;
+
+    const shouldNoIndex = hasSearch || isInvalidCategory;
 
     const breadcrumbLd: Record<string, unknown> = {
       '@context': 'https://schema.org',
@@ -312,12 +382,12 @@ export function buildCorePageSeoDescriptor(params: {
       itemListElement: [
         { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
         { '@type': 'ListItem', position: 2, name: 'Shop', item: `${origin}/shop` },
-        ...(isFilteredCategory
+        ...(useCategorySeo
           ? [
               {
                 '@type': 'ListItem',
                 position: 3,
-                name: shopCategory,
+                name: matchedCategory!,
                 item: `${origin}${canonicalPath}`,
               },
             ]
@@ -328,11 +398,11 @@ export function buildCorePageSeoDescriptor(params: {
     return {
       title,
       description: truncateDescription(description),
-      robots: hasSearch ? 'noindex, nofollow' : 'index, follow',
+      robots: shouldNoIndex ? 'noindex, nofollow' : 'index, follow',
       canonicalUrl: `${origin}${canonicalPath}`,
       ogType: 'website',
       ogImageUrl: defaultOgImage,
-      jsonLd: hasSearch ? [] : [organizationLd, websiteLd, breadcrumbLd],
+      jsonLd: shouldNoIndex ? [] : [organizationLd, websiteLd, breadcrumbLd],
     };
   }
 

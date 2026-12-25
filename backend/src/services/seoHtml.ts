@@ -12,11 +12,15 @@ import type {
 } from '../../../shared/types.ts';
 import {
   buildCorePageSeoDescriptor,
+  buildNeutralAdminSeoDescriptor,
+  buildNotFoundSeoDescriptor,
   parseLocationToRouteState,
   type PageSeoDescriptor,
 } from '../../../shared/seoDescriptor.ts';
 import { getCols, isDatabaseConfigured } from '../db/mongodb.ts';
+import { getAdminPanelPath, isLegacyAdminPath, isSecretAdminPath } from './config.ts';
 import { serializeProduct } from './serializers.ts';
+import { FALLBACK_CORE_CATEGORIES } from './sitemap.ts';
 import { DEFAULT_STORE_SETTINGS, getActiveStoreSettings } from './storeSettings.ts';
 
 const SEO_START_MARKER = '<!-- BARELY_JUNK_SEO_HEAD_START -->';
@@ -168,6 +172,51 @@ export interface ResolvedServerSeo {
   origin?: string;
   googleSiteVerification?: string;
   bingSiteVerification?: string;
+  statusCode?: number;
+  omitLlmsAlternate?: boolean;
+}
+
+async function resolveKnownShopCategories(staticProducts: Product[]): Promise<string[]> {
+  if (isDatabaseConfigured()) {
+    try {
+      const cols = await getCols();
+      const rows = await cols.products
+        .find({ isActive: true }, { projection: { _id: 0, category: 1 } })
+        .toArray();
+      const seen = new Set<string>();
+      const categories: string[] = [];
+      for (const row of rows) {
+        const clean = typeof row.category === 'string' ? row.category.trim() : '';
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          categories.push(clean);
+        }
+      }
+      return categories;
+    } catch (err) {
+      console.warn('[seo] Failed loading active categories from MongoDB:', err);
+      return [];
+    }
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const categories: string[] = [];
+  for (const raw of [...FALLBACK_CORE_CATEGORIES, ...staticProducts.map((p) => p.category)]) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      categories.push(clean);
+    }
+  }
+  return categories;
 }
 
 export async function resolveServerRouteSeo(
@@ -175,8 +224,29 @@ export async function resolveServerRouteSeo(
 ): Promise<ResolvedServerSeo> {
   const origin = resolvePublicOrigin(req);
   const { pathname, search } = splitUrlPathAndSearch(req.originalUrl || req.path || '/');
+  const adminPath = getAdminPanelPath();
 
   let settings: StoreSettings = DEFAULT_STORE_SETTINGS;
+  const staticProducts = toStaticSeoProducts();
+  const parsedRoute = parseLocationToRouteState(pathname, search, staticProducts, {
+    strictProductMatch: true,
+    adminPath,
+  });
+
+  if (isSecretAdminPath(pathname) || isLegacyAdminPath(pathname) || parsedRoute.page === 'admin') {
+    const storeName = settings.storeName || 'Barely Junk';
+    return {
+      descriptor: buildNeutralAdminSeoDescriptor(
+        storeName,
+        origin,
+        DEFAULT_PUBLIC_OG_IMAGE_PATH
+      ),
+      storeName,
+      origin,
+      omitLlmsAlternate: true,
+    };
+  }
+
   if (isDatabaseConfigured()) {
     try {
       const record = await getActiveStoreSettings();
@@ -186,14 +256,30 @@ export async function resolveServerRouteSeo(
     }
   }
 
-  const staticProducts = toStaticSeoProducts();
-  const parsedRoute = parseLocationToRouteState(pathname, search, staticProducts, {
-    strictProductMatch: true,
-  });
+  const storeName = settings.storeName || 'Barely Junk';
+
+  if (parsedRoute.isNotFound) {
+    return {
+      descriptor: buildNotFoundSeoDescriptor(
+        storeName,
+        origin,
+        DEFAULT_PUBLIC_OG_IMAGE_PATH
+      ),
+      storeName,
+      origin,
+      statusCode: 404,
+      omitLlmsAlternate: true,
+    };
+  }
 
   let routeProducts: Product[] = staticProducts;
   let selectedProductId = parsedRoute.productId;
   let reviewSummary: ProductReviewSummary | null = null;
+  let knownCategories: string[] | undefined;
+
+  if (parsedRoute.page === 'shop' && parsedRoute.category && parsedRoute.category !== 'All') {
+    knownCategories = await resolveKnownShopCategories(staticProducts);
+  }
 
   if (parsedRoute.page === 'product' && parsedRoute.productSlug) {
     if (isDatabaseConfigured()) {
@@ -221,6 +307,7 @@ export async function resolveServerRouteSeo(
     defaultOgImageAsset: DEFAULT_PUBLIC_OG_IMAGE_PATH,
     logoAsset: DEFAULT_PUBLIC_LOGO_PATH,
     strictProductMatch: true,
+    knownCategories,
   });
 
   const googleSiteVerification =
@@ -232,15 +319,23 @@ export async function resolveServerRouteSeo(
 
   return {
     descriptor,
-    storeName: settings.storeName || 'Barely Junk',
+    storeName,
     origin,
     googleSiteVerification,
     bingSiteVerification,
+    statusCode: 200,
   };
 }
 
 export function renderSeoHeadTags(resolved: ResolvedServerSeo): string {
-  const { descriptor, storeName, origin, googleSiteVerification, bingSiteVerification } = resolved;
+  const {
+    descriptor,
+    storeName,
+    origin,
+    googleSiteVerification,
+    bingSiteVerification,
+    omitLlmsAlternate,
+  } = resolved;
   const resolvedOrigin =
     origin ||
     (() => {
@@ -251,18 +346,27 @@ export function renderSeoHeadTags(resolved: ResolvedServerSeo): string {
       }
     })();
 
+  const hasCanonical = Boolean(descriptor.canonicalUrl && descriptor.canonicalUrl.trim());
   const lines = [
     `<title>${escapeHtml(descriptor.title)}</title>`,
     `<meta name="description" content="${escapeHtml(descriptor.description)}" />`,
     `<meta name="robots" content="${escapeHtml(descriptor.robots)}" />`,
-    `<link rel="canonical" href="${escapeHtml(descriptor.canonicalUrl)}" />`,
-    `<link rel="alternate" type="text/markdown" title="${escapeHtml(storeName)} LLMs Guide" href="${escapeHtml(resolvedOrigin)}/llms.txt" />`,
+    ...(hasCanonical
+      ? [`<link rel="canonical" href="${escapeHtml(descriptor.canonicalUrl)}" />`]
+      : []),
+    ...(!omitLlmsAlternate
+      ? [
+          `<link rel="alternate" type="text/markdown" title="${escapeHtml(storeName)} LLMs Guide" href="${escapeHtml(resolvedOrigin)}/llms.txt" />`,
+        ]
+      : []),
     `<meta property="og:site_name" content="${escapeHtml(storeName)}" />`,
     `<meta property="og:locale" content="en_IN" />`,
     `<meta property="og:type" content="${escapeHtml(descriptor.ogType)}" />`,
     `<meta property="og:title" content="${escapeHtml(descriptor.title)}" />`,
     `<meta property="og:description" content="${escapeHtml(descriptor.description)}" />`,
-    `<meta property="og:url" content="${escapeHtml(descriptor.canonicalUrl)}" />`,
+    ...(hasCanonical
+      ? [`<meta property="og:url" content="${escapeHtml(descriptor.canonicalUrl)}" />`]
+      : []),
     `<meta property="og:image" content="${escapeHtml(descriptor.ogImageUrl)}" />`,
     ...(descriptor.ogImageUrl.endsWith('/assets/products/og-share-card.jpg')
       ? [

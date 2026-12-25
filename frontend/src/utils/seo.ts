@@ -32,6 +32,7 @@ export function buildPageSeoDescriptor(params: {
   searchQuery: string;
   storeSettings: StoreSettings;
   activeProductReviewSummary?: ProductReviewSummary | null;
+  knownCategories?: readonly string[];
 }): PageSeoDescriptor {
   return buildCorePageSeoDescriptor({
     ...params,

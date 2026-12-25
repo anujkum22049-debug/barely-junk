@@ -5,10 +5,7 @@ import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
-import {
-  SEO_STATIC_PRODUCTS,
-  toStaticSeoProducts,
-} from '../shared/seoCatalog.ts';
+import { toStaticSeoProducts } from '../shared/seoCatalog.ts';
 import {
   checkDatabaseHealth,
   closeDatabasePool,
@@ -61,6 +58,11 @@ import {
   resolvePublicOrigin,
   resolveServerRouteSeo,
 } from './src/services/seoHtml.ts';
+import {
+  buildRobotsTxt,
+  generateSitemapResponse,
+  ROBOTS_CACHE_CONTROL,
+} from './src/services/sitemap.ts';
 import { serializeProduct } from './src/services/serializers.ts';
 import {
   DEFAULT_STORE_SETTINGS,
@@ -115,14 +117,6 @@ function hasDangerousPrototypeKeys(value: unknown, depth = 0): boolean {
   return false;
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
 
 const STATIC_ASSET_EXTENSION_RE =
   /\.(?:js|mjs|cjs|ts|tsx|jsx|mts|cts|css|map|png|jpe?g|webp|gif|svg|ico|json|webmanifest|txt|xml|woff2?|ttf|eot|env|pem|key|log|bak|sql|lock|ya?ml|toml|sh)$/i;
@@ -244,11 +238,16 @@ async function sendSeoHtmlResponse(
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
-  if (resolved.descriptor.robots === 'noindex, nofollow' || isSecretAdminPath(req.path)) {
+  const statusCode = resolved.statusCode ?? 200;
+  if (
+    statusCode === 404 ||
+    resolved.descriptor.robots === 'noindex, nofollow' ||
+    isSecretAdminPath(req.path)
+  ) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   }
   const html = injectSeoIntoHtml(rawHtml, resolved);
-  res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
+  res.status(statusCode).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
 }
 
 const MONGO_ERROR_NAMES = new Set([
@@ -475,120 +474,34 @@ export function createApp(options: CreateAppOptions = {}) {
   // Dynamic Search Engine & AI Discovery Endpoints (override static fallback with live domain & DB products)
   app.get('/robots.txt', (req, res) => {
     const baseUrl = resolvePublicOrigin(req);
-    const lines = [
-      'User-agent: *',
-      'Allow: /',
-      'Allow: /shop',
-      'Allow: /product/',
-      'Allow: /support',
-      'Allow: /llms.txt',
-      'Allow: /llms-full.txt',
-      'Disallow: /cart',
-      'Disallow: /auth',
-      'Disallow: /checkout',
-      'Disallow: /order-success',
-      'Disallow: /orders',
-      'Disallow: /reorder',
-      'Disallow: /addresses',
-      'Disallow: /reviews',
-      'Disallow: /account',
-      'Disallow: /api/',
-      '',
-      'User-agent: Googlebot',
-      'Allow: /',
-      '',
-      'User-agent: Bingbot',
-      'Allow: /',
-      '',
-      'User-agent: OAI-SearchBot',
-      'Allow: /',
-      '',
-      'User-agent: GPTBot',
-      'Allow: /',
-      '',
-      'User-agent: Google-Extended',
-      'Allow: /',
-      '',
-      'User-agent: ClaudeBot',
-      'Allow: /',
-      '',
-      'User-agent: PerplexityBot',
-      'Allow: /',
-      '',
-      `Sitemap: ${baseUrl}/sitemap.xml`,
-    ];
-    res.type('text/plain; charset=utf-8').send(`${lines.join('\n')}\n`);
+    res.setHeader('Cache-Control', ROBOTS_CACHE_CONTROL);
+    res.type('text/plain; charset=utf-8').send(buildRobotsTxt({ baseUrl }));
   });
 
   app.get('/sitemap.xml', async (req, res) => {
     const baseUrl = resolvePublicOrigin(req);
-    const entries = new Map<string, { loc: string; changefreq: string; priority: string; lastmod?: string }>();
-    const addEntry = (routePath: string, changefreq: string, priority: string, lastmod?: string) => {
-      const loc = `${baseUrl}${routePath}`;
-      if (!entries.has(loc)) {
-        entries.set(loc, { loc, changefreq, priority, lastmod });
-      }
-    };
-
-    addEntry('/', 'weekly', '1.0');
-    addEntry('/shop', 'daily', '0.9');
-    addEntry('/support', 'monthly', '0.6');
-    addEntry('/privacy-policy', 'monthly', '0.5');
-    addEntry('/terms', 'monthly', '0.5');
-    addEntry('/refund-policy', 'monthly', '0.5');
-    addEntry('/shipping-policy', 'monthly', '0.5');
-
-    for (const coreCategory of ['Makhana', 'Chips', 'Nuts', 'Popcorns', 'Cookies', 'Namkeen']) {
-      addEntry(`/shop?category=${encodeURIComponent(coreCategory)}`, 'weekly', '0.8');
-    }
-
-    let catalogItems: Array<{ slug: string; category: string; updatedAt?: string }> =
-      SEO_STATIC_PRODUCTS.map((p) => ({ slug: p.slug, category: p.category }));
-
-    if (isDatabaseConfigured()) {
-      try {
+    const result = await generateSitemapResponse({
+      baseUrl,
+      dbConfigured: isDatabaseConfigured(),
+      isProduction: isProductionEnv(),
+      fetchActiveProducts: async () => {
         const cols = await getCols();
-        const dbProducts = await cols.products
+        return cols.products
           .find(
             { isActive: true },
             { projection: { _id: 0, slug: 1, category: 1, updatedAt: 1 } }
           )
           .toArray();
-        if (dbProducts.length > 0) {
-          catalogItems = dbProducts;
-        }
-      } catch (err) {
-        logWarn('sitemap.catalog_fallback', {
+      },
+      onDbError: (err) => {
+        logWarn('sitemap.catalog_unavailable', {
           message: err instanceof Error ? err.message : 'Unable to query catalog for sitemap',
         });
-      }
-    }
-
-    for (const item of catalogItems) {
-      if (item.category) {
-        addEntry(`/shop?category=${encodeURIComponent(item.category)}`, 'weekly', '0.75');
-      }
-      if (item.slug) {
-        const lastmodDate = item.updatedAt ? item.updatedAt.slice(0, 10) : undefined;
-        addEntry(
-          `/product/${encodeURIComponent(item.slug)}`,
-          'weekly',
-          '0.8',
-          lastmodDate
-        );
-      }
-    }
-
-    const urlBlocks = Array.from(entries.values())
-      .map((entry) => {
-        const lastmodTag = entry.lastmod ? `\n    <lastmod>${escapeXml(entry.lastmod)}</lastmod>` : '';
-        return `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>${lastmodTag}\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`;
-      })
-      .join('\n');
-
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlBlocks}\n</urlset>\n`;
+      },
+    });
+    res.setHeader('Cache-Control', result.cacheControl);
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.send(xml);
+    res.send(result.xml);
   });
 
   const loadLiveLlmsData = async () => {

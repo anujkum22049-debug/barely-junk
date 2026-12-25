@@ -55,6 +55,13 @@ function upsertCanonicalLink(href: string): void {
   link.setAttribute('href', href);
 }
 
+function removeCanonicalLink(): void {
+  if (typeof document === 'undefined') return;
+  document.head
+    .querySelectorAll<HTMLLinkElement>('link[rel="canonical"]')
+    .forEach((el) => el.remove());
+}
+
 function upsertAlternateLlmsLink(href: string, title: string): void {
   if (typeof document === 'undefined') return;
   const selector = 'link[rel="alternate"][type="text/markdown"]';
@@ -156,6 +163,17 @@ export const SeoHead: React.FC = () => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
     const origin = window.location.origin;
+    const knownCategories =
+      products.length > 0
+        ? Array.from(
+            new Set(
+              products
+                .filter((p) => p.isActive !== false)
+                .map((p) => p.category?.trim())
+                .filter((c): c is string => Boolean(c))
+            )
+          )
+        : undefined;
     const descriptor = buildPageSeoDescriptor({
       page: currentPage,
       origin,
@@ -165,6 +183,7 @@ export const SeoHead: React.FC = () => {
       searchQuery,
       storeSettings,
       activeProductReviewSummary: productReviewSummary,
+      knownCategories,
     });
 
     const storeName = storeSettings.storeName || 'Barely Junk';
@@ -173,27 +192,38 @@ export const SeoHead: React.FC = () => {
     const resolvedTitle = isUnauthorizedAdminPath
       ? `Page Not Found | ${storeName}`
       : descriptor.title;
+    const resolvedDescription = isUnauthorizedAdminPath ? '' : descriptor.description;
     const resolvedRobots = isUnauthorizedAdminPath ? 'noindex, nofollow' : descriptor.robots;
+    const shouldEmitCanonical =
+      !isUnauthorizedAdminPath && Boolean(descriptor.canonicalUrl && descriptor.canonicalUrl.trim());
 
     document.title = resolvedTitle;
-    upsertMetaTag('name', 'description', isUnauthorizedAdminPath ? '' : descriptor.description);
+    upsertMetaTag('name', 'description', resolvedDescription);
     upsertMetaTag('name', 'robots', resolvedRobots);
-    upsertCanonicalLink(descriptor.canonicalUrl);
+    if (shouldEmitCanonical) {
+      upsertCanonicalLink(descriptor.canonicalUrl);
+    } else {
+      removeCanonicalLink();
+    }
     upsertAlternateLlmsLink(`${origin}/llms.txt`, `${storeName} LLMs Guide`);
     upsertMetaTag('property', 'og:site_name', storeName);
     upsertMetaTag('property', 'og:locale', 'en_IN');
     upsertMetaTag('property', 'og:type', descriptor.ogType);
-    upsertMetaTag('property', 'og:title', descriptor.title);
-    upsertMetaTag('property', 'og:description', descriptor.description);
-    upsertMetaTag('property', 'og:url', descriptor.canonicalUrl);
+    upsertMetaTag('property', 'og:title', resolvedTitle);
+    upsertMetaTag('property', 'og:description', resolvedDescription);
+    if (shouldEmitCanonical) {
+      upsertMetaTag('property', 'og:url', descriptor.canonicalUrl);
+    } else {
+      removeMetaTag('property', 'og:url');
+    }
     upsertMetaTag('property', 'og:image', descriptor.ogImageUrl);
-    upsertMetaTag('property', 'og:image:alt', descriptor.title);
+    upsertMetaTag('property', 'og:image:alt', resolvedTitle);
 
     upsertMetaTag('name', 'twitter:card', 'summary_large_image');
-    upsertMetaTag('name', 'twitter:title', descriptor.title);
-    upsertMetaTag('name', 'twitter:description', descriptor.description);
+    upsertMetaTag('name', 'twitter:title', resolvedTitle);
+    upsertMetaTag('name', 'twitter:description', resolvedDescription);
     upsertMetaTag('name', 'twitter:image', descriptor.ogImageUrl);
-    upsertMetaTag('name', 'twitter:image:alt', descriptor.title);
+    upsertMetaTag('name', 'twitter:image:alt', resolvedTitle);
 
     const googleSiteVerification = (
       import.meta.env.VITE_GOOGLE_SITE_VERIFICATION as string | undefined
@@ -213,7 +243,7 @@ export const SeoHead: React.FC = () => {
       removeMetaTag('name', 'msvalidate.01');
     }
 
-    syncJsonLdScript(descriptor.jsonLd);
+    syncJsonLdScript(isUnauthorizedAdminPath ? [] : descriptor.jsonLd);
   }, [
     currentPage,
     products,

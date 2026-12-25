@@ -1,4 +1,11 @@
 User-agent: *
+User-agent: Googlebot
+User-agent: Bingbot
+User-agent: OAI-SearchBot
+User-agent: GPTBot
+User-agent: Google-Extended
+User-agent: ClaudeBot
+User-agent: PerplexityBot
 Allow: /
 Allow: /shop
 Allow: /product/
@@ -10,30 +17,10 @@ Disallow: /auth
 Disallow: /checkout
 Disallow: /order-success
 Disallow: /orders
+Disallow: /reorder
 Disallow: /addresses
 Disallow: /reviews
 Disallow: /account
 Disallow: /api/
-
-User-agent: Googlebot
-Allow: /
-
-User-agent: Bingbot
-Allow: /
-
-User-agent: OAI-SearchBot
-Allow: /
-
-User-agent: GPTBot
-Allow: /
-
-User-agent: Google-Extended
-Allow: /
-
-User-agent: ClaudeBot
-Allow: /
-
-User-agent: PerplexityBot
-Allow: /
 
 Sitemap: https://barelyjunk.tech/sitemap.xml

@@ -2,14 +2,26 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, it } from 'node:test';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { createApp } from '../../server.ts';
 import {
   escapeHtml,
   injectSeoIntoHtml,
   resolvePublicOrigin,
+  resolveServerRouteSeo,
   serializeSafeJsonLd,
   type ResolvedServerSeo,
 } from '../services/seoHtml.ts';
+import {
+  buildRobotsTxt,
+  generateSitemapResponse,
+  ROBOTS_CACHE_CONTROL,
+  SITEMAP_CACHE_CONTROL_FALLBACK,
+  SITEMAP_CACHE_CONTROL_LIVE,
+} from '../services/sitemap.ts';
+
+const WORKSPACE_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 
 const ORIGINAL_ENV = {
   NODE_ENV: process.env.NODE_ENV,
@@ -18,6 +30,7 @@ const ORIGINAL_ENV = {
   VITE_GOOGLE_SITE_VERIFICATION: process.env.VITE_GOOGLE_SITE_VERIFICATION,
   VITE_BING_SITE_VERIFICATION: process.env.VITE_BING_SITE_VERIFICATION,
   INDEXNOW_KEY: process.env.INDEXNOW_KEY,
+  ADMIN_PANEL_PATH: process.env.ADMIN_PANEL_PATH,
 };
 
 afterEach(() => {
@@ -282,8 +295,10 @@ describe('Server-side HTML SEO metadata injection', () => {
 
       const sitemapRes = await fetch(`${baseUrl}/sitemap.xml`);
       assert.equal(sitemapRes.status, 200);
+      assert.equal(sitemapRes.headers.get('cache-control'), SITEMAP_CACHE_CONTROL_FALLBACK);
       const sitemapXml = await sitemapRes.text();
-      assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Popcorns/);
+      assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Popcorn<\/loc>/);
+      assert.equal(sitemapXml.includes('Popcorns'), false);
       assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Cookies/);
       assert.match(sitemapXml, /https:\/\/barelyjunk\.in\/shop\?category=Namkeen/);
 
@@ -346,5 +361,231 @@ describe('HTML and JSON-LD XSS escaping & origin hardening', () => {
       get: () => 'evil.com"><script>alert(1)</script>',
     });
     assert.equal(origin, 'https://barelyjunk.tech');
+  });
+});
+
+describe('SEO audit remediation checks (robots, sitemap, admin SSR, 404, categories, social meta)', () => {
+  it('keeps dynamic and static robots.txt aligned in a single RFC 9309 group with Cache-Control', async () => {
+    delete process.env.MONGODB_URI;
+    process.env.APP_URL = 'https://barelyjunk.tech';
+
+    const staticRobots = await fs.readFile(
+      path.join(WORKSPACE_ROOT, 'frontend', 'public', 'robots.txt'),
+      'utf-8'
+    );
+    const generated = buildRobotsTxt({ baseUrl: 'https://barelyjunk.tech' });
+    assert.equal(staticRobots, generated);
+
+    // Ensure no bot-specific Allow-only block breaks inheritance of Disallow rules
+    const blocks = staticRobots
+      .trim()
+      .split(/\n\s*\n/)
+      .filter((b) => /User-agent:/i.test(b));
+    assert.equal(blocks.length, 1, 'All crawlers must share one RFC 9309 group');
+
+    for (const bot of [
+      '*',
+      'Googlebot',
+      'Bingbot',
+      'OAI-SearchBot',
+      'GPTBot',
+      'Google-Extended',
+      'ClaudeBot',
+      'PerplexityBot',
+    ]) {
+      assert.match(blocks[0], new RegExp(`^User-agent: ${bot.replace('*', '\\*')}$`, 'm'));
+    }
+    for (const disallowed of [
+      '/cart',
+      '/auth',
+      '/checkout',
+      '/order-success',
+      '/orders',
+      '/reorder',
+      '/addresses',
+      '/reviews',
+      '/account',
+      '/api/',
+    ]) {
+      assert.match(blocks[0], new RegExp(`^Disallow: ${disallowed}$`, 'm'));
+    }
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/robots.txt`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('cache-control'), ROBOTS_CACHE_CONTROL);
+      assert.equal(await res.text(), staticRobots);
+    });
+  });
+
+  it('produces strict noindex neutral SSR HTML without canonical or JSON-LD for secret admin paths', async () => {
+    delete process.env.MONGODB_URI;
+    process.env.APP_URL = 'https://barelyjunk.tech';
+    process.env.ADMIN_PANEL_PATH = '/ops-portal-secret-7391';
+
+    for (const adminRoute of ['/ops-portal-secret-7391', '/ops-portal-secret-7391/orders']) {
+      const resolved = await resolveServerRouteSeo({
+        originalUrl: adminRoute,
+        path: adminRoute,
+        protocol: 'https',
+        get: () => 'barelyjunk.tech',
+      });
+      assert.equal(resolved.descriptor.robots, 'noindex, nofollow');
+      assert.equal(resolved.descriptor.canonicalUrl, '');
+      assert.deepEqual(resolved.descriptor.jsonLd, []);
+
+      const html = injectSeoIntoHtml(
+        '<!doctype html><html><head><!-- BARELY_JUNK_SEO_HEAD_START --><meta name="robots" content="index, follow" /><link rel="canonical" href="https://barelyjunk.tech/" /><!-- BARELY_JUNK_SEO_HEAD_END --></head><body></body></html>',
+        resolved
+      );
+      assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/);
+      assert.equal(html.includes('index, follow'), false);
+      assert.equal(/<link\s+rel="canonical"/i.test(html), false);
+      assert.equal(/property="og:url"/i.test(html), false);
+      assert.equal(html.includes('barely-junk-jsonld'), false);
+      assert.equal(/admin console/i.test(html), false);
+      assert.equal(html.includes('ops-portal-secret-7391'), false);
+    }
+  });
+
+  it('returns HTTP 404 with noindex, nofollow, no canonical, and no JSON-LD for unknown frontend routes', async () => {
+    delete process.env.MONGODB_URI;
+    process.env.APP_URL = 'https://barelyjunk.tech';
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/this-page-does-not-exist-987`);
+      assert.equal(res.status, 404);
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+      const html = await res.text();
+      assert.match(html, /<title>Page Not Found \| Barely Junk<\/title>/);
+      assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/);
+      assert.equal(html.includes('index, follow'), false);
+      assert.equal(/<link\s+rel="canonical"/i.test(html), false);
+      assert.equal(/property="og:url"/i.test(html), false);
+      assert.equal(html.includes('barely-junk-jsonld'), false);
+    });
+  });
+
+  it('validates /shop?category=... against known active categories and noindexes invalid categories', async () => {
+    delete process.env.MONGODB_URI;
+    process.env.APP_URL = 'https://barelyjunk.in';
+
+    await withServer(async (baseUrl) => {
+      const validPopcorn = await fetch(`${baseUrl}/shop?category=popcorn`);
+      assert.equal(validPopcorn.status, 200);
+      assert.equal(validPopcorn.headers.get('x-robots-tag'), null);
+      const validHtml = await validPopcorn.text();
+      assert.match(validHtml, /<meta name="robots" content="index, follow" \/>/);
+      assert.match(
+        validHtml,
+        /<link rel="canonical" href="https:\/\/barelyjunk\.in\/shop\?category=Popcorn" \/>/
+      );
+
+      const invalidRes = await fetch(`${baseUrl}/shop?category=FakeSpamCategory999`);
+      assert.equal(invalidRes.status, 200);
+      assert.equal(invalidRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+      const invalidHtml = await invalidRes.text();
+      assert.match(invalidHtml, /<meta name="robots" content="noindex, nofollow" \/>/);
+      assert.match(invalidHtml, /<link rel="canonical" href="https:\/\/barelyjunk\.in\/shop" \/>/);
+      assert.equal(invalidHtml.includes('FakeSpamCategory999'), false);
+      assert.equal(countOccurrences(invalidHtml, /id="barely-junk-jsonld"/gi), 0);
+    });
+  });
+
+  it('handles sitemap active products, zero active products, DB error, and prod unconfigured without stale sample URLs', async () => {
+    // 1. Live active products (including Popcorn deduplication and custom category)
+    const live = await generateSitemapResponse({
+      baseUrl: 'https://barelyjunk.tech',
+      dbConfigured: true,
+      isProduction: true,
+      fetchActiveProducts: async () => [
+        { slug: 'classic-salted-popcorn', category: 'Popcorn', updatedAt: '2026-12-20T10:00:00.000Z' },
+        { slug: 'cheese-popcorn', category: 'popcorn', updatedAt: '2026-12-21T10:00:00.000Z' },
+        { slug: 'roasted-almond-mix', category: 'Nuts', updatedAt: '2026-12-22T10:00:00.000Z' },
+      ],
+    });
+    assert.equal(live.source, 'database');
+    assert.equal(live.cacheControl, SITEMAP_CACHE_CONTROL_LIVE);
+    assert.match(live.xml, /<loc>https:\/\/barelyjunk\.tech\/product\/classic-salted-popcorn<\/loc>/);
+    assert.match(live.xml, /<lastmod>2026-12-20<\/lastmod>/);
+    assert.match(live.xml, /<loc>https:\/\/barelyjunk\.tech\/shop\?category=Popcorn<\/loc>/);
+    assert.equal(live.xml.includes('category=popcorn'), false);
+    assert.equal(live.xml.includes('Popcorns'), false);
+    assert.equal(live.xml.includes('makhana-chips-sour-cream-onion'), false);
+
+    // 2. DB succeeds with zero active products -> NO stale sample products or empty categories
+    const empty = await generateSitemapResponse({
+      baseUrl: 'https://barelyjunk.tech',
+      dbConfigured: true,
+      isProduction: true,
+      fetchActiveProducts: async () => [],
+    });
+    assert.equal(empty.source, 'database');
+    assert.equal(empty.cacheControl, SITEMAP_CACHE_CONTROL_LIVE);
+    assert.match(empty.xml, /<loc>https:\/\/barelyjunk\.tech\/<\/loc>/);
+    assert.match(empty.xml, /<loc>https:\/\/barelyjunk\.tech\/shop<\/loc>/);
+    assert.equal(empty.xml.includes('/product/'), false);
+    assert.equal(empty.xml.includes('?category='), false);
+
+    // 3. DB throws error -> NO stale sample products, no-store cache
+    let loggedError = false;
+    const outage = await generateSitemapResponse({
+      baseUrl: 'https://barelyjunk.tech',
+      dbConfigured: true,
+      isProduction: true,
+      fetchActiveProducts: async () => {
+        throw new Error('Replica set unreachable');
+      },
+      onDbError: () => {
+        loggedError = true;
+      },
+    });
+    assert.equal(loggedError, true);
+    assert.equal(outage.source, 'fallback_static_only');
+    assert.equal(outage.cacheControl, SITEMAP_CACHE_CONTROL_FALLBACK);
+    assert.equal(outage.xml.includes('/product/'), false);
+    assert.equal(outage.xml.includes('?category='), false);
+
+    // 4. Production with DB unconfigured -> NO misleading sample product URLs
+    const prodUnconfigured = await generateSitemapResponse({
+      baseUrl: 'https://barelyjunk.tech',
+      dbConfigured: false,
+      isProduction: true,
+      fetchActiveProducts: async () => [],
+    });
+    assert.equal(prodUnconfigured.source, 'fallback_static_only');
+    assert.equal(prodUnconfigured.cacheControl, SITEMAP_CACHE_CONTROL_FALLBACK);
+    assert.equal(prodUnconfigured.xml.includes('/product/'), false);
+    assert.equal(prodUnconfigured.xml.includes('?category='), false);
+  });
+
+  it('masks og:* and twitter:* metadata in SeoHead.tsx on unauthorized admin paths and uses Popcorn in static SEO files', async () => {
+    const seoHeadSource = await fs.readFile(
+      path.join(WORKSPACE_ROOT, 'frontend', 'src', 'components', 'SeoHead.tsx'),
+      'utf-8'
+    );
+    assert.match(seoHeadSource, /upsertMetaTag\('property', 'og:title', resolvedTitle\)/);
+    assert.match(seoHeadSource, /upsertMetaTag\('property', 'og:description', resolvedDescription\)/);
+    assert.match(seoHeadSource, /upsertMetaTag\('name', 'twitter:title', resolvedTitle\)/);
+    assert.match(seoHeadSource, /upsertMetaTag\('name', 'twitter:description', resolvedDescription\)/);
+    assert.match(seoHeadSource, /upsertMetaTag\('property', 'og:image:alt', resolvedTitle\)/);
+    assert.match(seoHeadSource, /upsertMetaTag\('name', 'twitter:image:alt', resolvedTitle\)/);
+    assert.match(seoHeadSource, /removeCanonicalLink\(\)/);
+    assert.match(seoHeadSource, /removeMetaTag\('property', 'og:url'\)/);
+    assert.match(seoHeadSource, /syncJsonLdScript\(isUnauthorizedAdminPath \? \[\] : descriptor\.jsonLd\)/);
+
+    const staticSitemap = await fs.readFile(
+      path.join(WORKSPACE_ROOT, 'frontend', 'public', 'sitemap.xml'),
+      'utf-8'
+    );
+    assert.match(staticSitemap, /shop\?category=Popcorn<\/loc>/);
+    assert.equal(staticSitemap.includes('Popcorns'), false);
+
+    const staticLlms = await fs.readFile(
+      path.join(WORKSPACE_ROOT, 'frontend', 'public', 'llms.txt'),
+      'utf-8'
+    );
+    assert.match(staticLlms, /shop\?category=Popcorn\)/);
+    assert.equal(staticLlms.includes('shop?category=Popcorns'), false);
   });
 });

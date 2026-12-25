@@ -20,7 +20,7 @@ const MAJOR_CATEGORIES = [
     summary: 'Roasted almonds, cashews, and clean trail blends',
   },
   {
-    name: 'Popcorns',
+    name: 'Popcorn',
     summary: 'Air-popped golden kernels tossed in Himalayan salt and clean spices',
   },
   {
