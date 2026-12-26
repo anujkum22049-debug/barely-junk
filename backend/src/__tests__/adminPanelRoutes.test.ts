@@ -447,12 +447,12 @@ describe('Final Admin Panel — Overview Metrics & Low-Stock Alerts', () => {
     assert.equal(metrics.approvedReviewsCount, 1);
     assert.equal(metrics.totalCustomersCount, 2);
     assert.equal(metrics.lowStockThreshold, 8);
-    assert.equal(metrics.outOfStockVariantsCount, 1);
+    assert.equal(metrics.outOfStockVariantsCount, 2);
     assert.equal(metrics.lowStockVariantsCount, 1);
     assert.equal(metrics.outOfStockProductsCount, 1);
     assert.deepEqual(
-      metrics.lowStockAlerts.map((a) => `${a.variantId}:${a.stockCount}`),
-      ['v_2:0', 'v_1:5']
+      metrics.lowStockAlerts.map((a) => `${a.variantId}:${a.stockCount}`).sort(),
+      ['v_1:5', 'v_2:0', 'v_4:0']
     );
     assert.equal(metrics.pendingOrdersCount, 3);
     assert.equal(metrics.totalSalesCount, 2);

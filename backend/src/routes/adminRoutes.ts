@@ -419,15 +419,16 @@ export function computeAdminOverviewMetrics(input: {
     variantsByProduct.set(v.productId, list);
 
     const parent = productById.get(v.productId);
-    if (!parent || !v.isAvailable || v.pricePaise <= 0) continue;
+    if (!parent) continue;
 
-    if (v.stockCount <= 0) {
+    const isOut = v.stockCount <= 0 || !v.isAvailable;
+    if (isOut) {
       outOfStockVariantsCount += 1;
     } else if (v.stockCount <= input.lowStockThreshold) {
       lowStockVariantsCount += 1;
     }
 
-    if (v.stockCount <= input.lowStockThreshold) {
+    if (isOut || v.stockCount <= input.lowStockThreshold) {
       lowStockAlerts.push({
         variantId: v.id,
         productId: parent.id,
@@ -674,15 +675,16 @@ export function computeAdminOverviewFromAggregates(input: {
     variantsByProduct.set(v.productId, list);
 
     const parent = productById.get(v.productId);
-    if (!parent || !v.isAvailable || v.pricePaise <= 0) continue;
+    if (!parent) continue;
 
-    if (v.stockCount <= 0) {
+    const isOut = v.stockCount <= 0 || !v.isAvailable;
+    if (isOut) {
       outOfStockVariantsCount += 1;
     } else if (v.stockCount <= input.lowStockThreshold) {
       lowStockVariantsCount += 1;
     }
 
-    if (v.stockCount <= input.lowStockThreshold) {
+    if (isOut || v.stockCount <= input.lowStockThreshold) {
       lowStockAlerts.push({
         variantId: v.id,
         productId: parent.id,

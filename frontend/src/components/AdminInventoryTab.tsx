@@ -31,7 +31,7 @@ interface AdminInventoryTabProps {
   showToast: (msg: string) => void;
 }
 
-type InventoryFilter = 'All' | 'InStock' | 'LowStock' | 'OutOfStock';
+type InventoryFilter = 'All' | 'InStock' | 'LowStock' | 'OutOfStock' | 'ManualOrUnpriced';
 type InventorySubTab = 'stock' | 'history';
 
 interface VariantControlDraft {
@@ -108,12 +108,14 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
     let inStock = 0;
     let lowStock = 0;
     let outOfStock = 0;
+    let manualOrUnpriced = 0;
     const categorySet = new Set<string>();
     const subcategorySet = new Set<string>();
 
     for (const v of variants) {
       if (v.category.trim()) categorySet.add(v.category.trim().toLowerCase());
       if (v.subcategory?.trim()) subcategorySet.add(v.subcategory.trim().toLowerCase());
+      if (!v.isAvailable || v.priceRupees <= 0) manualOrUnpriced += 1;
 
       if (v.stockCount <= 0 || !v.isAvailable) {
         outOfStock += 1;
@@ -131,6 +133,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
       inStock,
       lowStock,
       outOfStock,
+      manualOrUnpriced,
     };
   }, [variants, lowStockThreshold]);
 
@@ -144,10 +147,12 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
       const isOut = item.stockCount <= 0 || !item.isAvailable;
       const isLow = !isOut && item.stockCount <= lowStockThreshold;
       const isGoodInStock = !isOut && !isLow;
+      const isManualOrUnpriced = !item.isAvailable || item.priceRupees <= 0;
 
       if (filter === 'InStock' && !isGoodInStock) return false;
       if (filter === 'LowStock' && !isLow) return false;
       if (filter === 'OutOfStock' && !isOut) return false;
+      if (filter === 'ManualOrUnpriced' && !isManualOrUnpriced) return false;
       if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
       return true;
     });
@@ -492,7 +497,9 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
           <p className="mt-1.5 font-display text-2xl font-extrabold text-red-700 dark:text-red-300 tabular-nums">
             {overviewStats.outOfStock}
           </p>
-          <p className="mt-1 text-[11px] text-neutral-500 dark:text-[#9AA3AD]">0 units left</p>
+          <p className="mt-1 text-[11px] text-neutral-500 dark:text-[#9AA3AD]">
+            0 left or marked off
+          </p>
         </button>
 
         <button
@@ -544,6 +551,14 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                   { id: 'InStock', label: 'In stock' },
                   { id: 'LowStock', label: 'Low stock' },
                   { id: 'OutOfStock', label: 'Out of stock' },
+                  ...(overviewStats.manualOrUnpriced > 0 || filter === 'ManualOrUnpriced'
+                    ? [
+                        {
+                          id: 'ManualOrUnpriced' as const,
+                          label: `Marked off / ₹0 (${overviewStats.manualOrUnpriced})`,
+                        },
+                      ]
+                    : []),
                 ] as const
               ).map((tab) => (
                 <button
@@ -756,13 +771,23 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                           {/* Column 3: Status (Out of stock / In stock), Reason & Update */}
                           <div className="lg:col-span-5 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-neutral-600 dark:text-[#B8C0C8]">
+                              <span className="text-xs sm:text-[11px] font-semibold text-neutral-600 dark:text-[#B8C0C8]">
                                 Status
                                 {isLow && (
                                   <span className="ml-2 text-[#92400E] dark:text-amber-300">· Low stock</span>
                                 )}
                                 {variant.stockCount <= 0 && (
                                   <span className="ml-2 text-red-700 dark:text-red-300">· 0 left</span>
+                                )}
+                                {!variant.isAvailable && (
+                                  <span className="ml-2 text-[#92400E] dark:text-amber-300">
+                                    · Manually off
+                                  </span>
+                                )}
+                                {variant.priceRupees <= 0 && (
+                                  <span className="ml-2 text-[#92400E] dark:text-amber-300">
+                                    · ₹0 price
+                                  </span>
                                 )}
                               </span>
 
