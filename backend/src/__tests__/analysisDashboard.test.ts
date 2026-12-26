@@ -35,6 +35,7 @@ import {
   backfillDailyVisitorTtlExpireAt,
   buildAdminAnalysisReport,
   buildJourneyFunnelFromServerSummary,
+  buildRepeatCustomerRankings,
   computeBusinessMetricsForOrders,
   computeJourneyFunnel,
   computeMonthlyRevenueBreakdown,
@@ -1657,4 +1658,84 @@ test('backend storeRoutes excludes authenticated admins from /store/visit and /s
   );
   assert.ok(eventSection.includes("reason: 'admin_excluded'"));
 });
+
+test('buildRepeatCustomerRankings sorts most repeated customers first, subtracts partial refunds, falls back to shipping contact, and preserves global rank on search', () => {
+  const usersById = new Map([
+    ['u_top', { id: 'u_top', name: 'Asha Patel', email: 'asha@example.com', phone: '9876543210' }],
+    ['u_second_high_spend', { id: 'u_second_high_spend', name: 'Rohan Mehta', email: 'rohan@example.com', phone: '' }],
+    ['u_second_low_spend', { id: 'u_second_low_spend', name: 'Meera Nair', email: 'meera@example.com', phone: '9123456789' }],
+    ['u_once', { id: 'u_once', name: 'Single Buyer', email: 'single@example.com', phone: '9000000001' }],
+  ]);
+
+  const orders = [
+    // u_top: 4 paid orders (3 repeats)
+    { id: 'BJ-101', userId: 'u_top', totalPaise: 20000, createdAt: '2026-10-01T10:00:00.000Z' },
+    { id: 'BJ-102', userId: 'u_top', totalPaise: 20000, createdAt: '2026-10-15T10:00:00.000Z' },
+    { id: 'BJ-103', userId: 'u_top', totalPaise: 20000, refundedPaise: 5000, createdAt: '2026-11-01T10:00:00.000Z' },
+    { id: 'BJ-104', userId: 'u_top', totalPaise: 20000, createdAt: '2026-12-01T10:00:00.000Z' },
+    // u_second_high_spend: 2 paid orders, net 90000 paise = ₹900, shipping phone fallback
+    {
+      id: 'BJ-201',
+      userId: 'u_second_high_spend',
+      totalPaise: 50000,
+      createdAt: '2026-11-10T10:00:00.000Z',
+      shippingAddressJson: JSON.stringify({ phone: '9988776655', fullName: 'Rohan M.' }),
+    },
+    {
+      id: 'BJ-202',
+      userId: 'u_second_high_spend',
+      totalPaise: 40000,
+      createdAt: '2026-12-10T10:00:00.000Z',
+      shippingAddressJson: JSON.stringify({ phone: '9988776655', fullName: 'Rohan M.' }),
+    },
+    // u_second_low_spend: 2 paid orders, net 30000 paise = ₹300 (ranks #3 behind Rohan)
+    { id: 'BJ-301', userId: 'u_second_low_spend', totalPaise: 20000, createdAt: '2026-11-05T10:00:00.000Z' },
+    { id: 'BJ-302', userId: 'u_second_low_spend', totalPaise: 15000, refundedPaise: 5000, createdAt: '2026-12-20T10:00:00.000Z' },
+    // u_once: 1 paid order (excluded when minOrders=2)
+    { id: 'BJ-401', userId: 'u_once', totalPaise: 99900, createdAt: '2026-12-23T10:00:00.000Z' },
+  ];
+
+  const repeatOnly = buildRepeatCustomerRankings({ orders, usersById, minOrders: 2 });
+  assert.equal(repeatOnly.summary.repeatCustomersAllTime, 3);
+  assert.equal(repeatOnly.summary.topPaidOrderCount, 4);
+  assert.equal(repeatOnly.summary.totalPaidOrdersCount, 8);
+  assert.deepEqual(
+    repeatOnly.customers.map((c) => [c.rank, c.userId, c.paidOrderCount, c.repeatTimes, c.totalNetSpendRupees]),
+    [
+      [1, 'u_top', 4, 3, 750],
+      [2, 'u_second_high_spend', 2, 1, 900],
+      [3, 'u_second_low_spend', 2, 1, 300],
+    ]
+  );
+  assert.equal(repeatOnly.customers[0].recentOrderIds[0], 'BJ-104');
+  assert.equal(repeatOnly.customers[1].phone, '9988776655');
+  assert.equal(repeatOnly.customers[0].totalRefundedRupees, 50);
+
+  // Search preserves global rank (#3 for Meera)
+  const searched = buildRepeatCustomerRankings({
+    orders,
+    usersById,
+    minOrders: 2,
+    search: 'meera@',
+  });
+  assert.equal(searched.customers.length, 1);
+  assert.equal(searched.customers[0].rank, 3);
+  assert.equal(searched.customers[0].userId, 'u_second_low_spend');
+
+  // minOrders=1 includes single-order buyer ranked at #4
+  const allBuyers = buildRepeatCustomerRankings({ orders, usersById, minOrders: 1 });
+  assert.equal(allBuyers.customers.length, 4);
+  assert.equal(allBuyers.customers[3].userId, 'u_once');
+  assert.equal(allBuyers.customers[3].repeatTimes, 0);
+});
+
+test('adminRoutes exposes GET /repeat-customers behind requireAuth and requireAdmin', () => {
+  const adminRoutesPath = path.resolve(process.cwd(), 'backend/src/routes/adminRoutes.ts');
+  const source = fs.readFileSync(adminRoutesPath, 'utf8');
+  const authGuardIdx = source.indexOf('router.use(requireAuth, requireAdmin');
+  const routeIdx = source.indexOf("router.get('/repeat-customers'");
+  assert.ok(authGuardIdx > 0 && routeIdx > authGuardIdx);
+  assert.ok(source.slice(routeIdx, routeIdx + 500).includes('fetchRepeatCustomersRanked('));
+});
+
 

@@ -25,6 +25,7 @@ import {
   ProductRatingSnapshot,
   ProductReview,
   ProductReviewSummary,
+  RepeatCustomersResponse,
   ReviewStatus,
   StoreSettings,
 } from '../types';
@@ -652,3 +653,23 @@ export function recordAdminBackupCheckpoint(payload: {
   });
 }
 
+export function fetchAdminRepeatCustomers(
+  options: {
+    page?: number;
+    limit?: number;
+    minOrders?: 1 | 2;
+    search?: string;
+  } = {},
+  signal?: AbortSignal
+): Promise<RepeatCustomersResponse> {
+  const params = new URLSearchParams();
+  if (options.page) params.set('page', String(options.page));
+  if (options.limit) params.set('limit', String(options.limit));
+  if (options.minOrders) params.set('minOrders', String(options.minOrders));
+  if (options.search?.trim()) params.set('search', options.search.trim());
+  const qs = params.toString();
+  return apiRequest<RepeatCustomersResponse>(
+    `/api/admin/repeat-customers${qs ? `?${qs}` : ''}`,
+    { method: 'GET', signal }
+  );
+}

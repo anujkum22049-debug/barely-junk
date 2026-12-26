@@ -91,7 +91,10 @@ import {
   normalizeSubcategoryList,
 } from '../services/categories.ts';
 import { computeLiveProductRatingSummary } from '../services/reviewStats.ts';
-import { buildAdminAnalysisReport } from '../services/analytics.ts';
+import {
+  buildAdminAnalysisReport,
+  fetchRepeatCustomersRanked,
+} from '../services/analytics.ts';
 import { serializeOrder, serializeProduct, serializeReview } from '../services/serializers.ts';
 import { listRecentStockHistory, recordStockHistoryEntry } from '../services/stockHistory.ts';
 import {
@@ -6083,6 +6086,28 @@ router.get('/customers', async (req, res, next) => {
       customers: customersList,
       pagination,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/repeat-customers', async (req, res, next) => {
+  try {
+    const cols = await getCols();
+    const { page, limit } = parsePaginationQuery(req.query as Record<string, unknown>, 50, 100);
+    const minOrdersRaw = Number(req.query.minOrders);
+    const minOrders = minOrdersRaw === 1 ? 1 : 2;
+    const search =
+      typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
+
+    const data = await fetchRepeatCustomersRanked(cols, {
+      minOrders,
+      search,
+      page,
+      limit,
+    });
+
+    res.json(data);
   } catch (err) {
     next(err);
   }

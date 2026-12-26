@@ -611,6 +611,33 @@ export interface AdminCustomerDetail {
   orders: Order[];
 }
 
+export interface RepeatCustomerRankingItem {
+  rank: number;
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  paidOrderCount: number;
+  repeatTimes: number;
+  totalNetSpendRupees: number;
+  totalRefundedRupees: number;
+  firstOrderAt: string;
+  lastOrderAt: string;
+  recentOrderIds: string[];
+}
+
+export interface RepeatCustomersResponse {
+  customers: RepeatCustomerRankingItem[];
+  pagination: AdminPaginationMeta;
+  summary: {
+    matchingCustomersCount: number;
+    repeatCustomersAllTime: number;
+    totalPaidOrdersCount: number;
+    topPaidOrderCount: number;
+  };
+  minOrders: number;
+}
+
 export interface AdminRefundLogEntry {
   id: string;
   orderId: string;

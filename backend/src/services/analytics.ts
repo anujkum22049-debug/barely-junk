@@ -18,6 +18,8 @@ import type {
   AnalyticsTopEndpointItem,
   AnalyticsTopPageItem,
   AnalyticsTopProductItem,
+  RepeatCustomerRankingItem,
+  RepeatCustomersResponse,
 } from '../../../shared/types.ts';
 import type {
   AnalyticsDailySummaryDoc,
@@ -1976,3 +1978,371 @@ export async function buildAdminAnalysisReport(
     apiHealth: summaryStats.apiHealth,
   };
 }
+
+export interface RepeatCustomerRawOrderRow {
+  id: string;
+  userId: string;
+  totalPaise: number;
+  refundedPaise?: number;
+  createdAt: string;
+  shippingAddressJson?: string | null;
+}
+
+export interface RepeatCustomerRawUserRow {
+  id: string;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}
+
+function parseShippingContactFallback(shippingAddressJson?: string | null): {
+  fullName: string;
+  phone: string;
+  email: string;
+} {
+  if (!shippingAddressJson) return { fullName: '', phone: '', email: '' };
+  try {
+    const parsed = JSON.parse(shippingAddressJson) as {
+      fullName?: string;
+      phone?: string;
+      email?: string;
+    };
+    return {
+      fullName: typeof parsed.fullName === 'string' ? parsed.fullName.trim() : '',
+      phone: typeof parsed.phone === 'string' ? parsed.phone.trim() : '',
+      email: typeof parsed.email === 'string' ? parsed.email.trim() : '',
+    };
+  } catch {
+    return { fullName: '', phone: '', email: '' };
+  }
+}
+
+/**
+ * Pure ranking helper for repeat customers.
+ * Sorted strictly by highest paid order count first, then net spend, then most recent order.
+ */
+export function buildRepeatCustomerRankings(params: {
+  orders: RepeatCustomerRawOrderRow[];
+  usersById: Map<string, RepeatCustomerRawUserRow>;
+  minOrders: number;
+  search?: string;
+  page?: number;
+  limit?: number;
+}): RepeatCustomersResponse {
+  const safeMinOrders = params.minOrders <= 1 ? 1 : 2;
+  const safePage = Math.max(1, Math.floor(params.page ?? 1));
+  const safeLimit = Math.min(100, Math.max(1, Math.floor(params.limit ?? 50)));
+  const searchNorm = (params.search ?? '').trim().toLowerCase();
+
+  interface Acc {
+    userId: string;
+    paidOrderCount: number;
+    totalNetSpendPaise: number;
+    totalRefundedPaise: number;
+    firstOrderAt: string;
+    lastOrderAt: string;
+    recentOrders: Array<{ id: string; createdAt: string }>;
+    fallbackName: string;
+    fallbackPhone: string;
+    fallbackEmail: string;
+  }
+
+  const byUser = new Map<string, Acc>();
+  for (const order of params.orders) {
+    if (!order.userId) continue;
+    const totalPaise = Math.max(0, Number(order.totalPaise || 0));
+    const refundedPaise = Math.min(totalPaise, Math.max(0, Number(order.refundedPaise || 0)));
+    const netPaise = Math.max(0, totalPaise - refundedPaise);
+    const createdAt = order.createdAt || '';
+    const fb = parseShippingContactFallback(order.shippingAddressJson);
+
+    const existing = byUser.get(order.userId);
+    if (!existing) {
+      byUser.set(order.userId, {
+        userId: order.userId,
+        paidOrderCount: 1,
+        totalNetSpendPaise: netPaise,
+        totalRefundedPaise: refundedPaise,
+        firstOrderAt: createdAt,
+        lastOrderAt: createdAt,
+        recentOrders: [{ id: order.id, createdAt }],
+        fallbackName: fb.fullName,
+        fallbackPhone: fb.phone,
+        fallbackEmail: fb.email,
+      });
+    } else {
+      existing.paidOrderCount += 1;
+      existing.totalNetSpendPaise += netPaise;
+      existing.totalRefundedPaise += refundedPaise;
+      if (createdAt && (!existing.firstOrderAt || createdAt < existing.firstOrderAt)) {
+        existing.firstOrderAt = createdAt;
+      }
+      if (createdAt && (!existing.lastOrderAt || createdAt > existing.lastOrderAt)) {
+        existing.lastOrderAt = createdAt;
+        if (fb.fullName) existing.fallbackName = fb.fullName;
+        if (fb.phone) existing.fallbackPhone = fb.phone;
+        if (fb.email) existing.fallbackEmail = fb.email;
+      } else {
+        if (!existing.fallbackName && fb.fullName) existing.fallbackName = fb.fullName;
+        if (!existing.fallbackPhone && fb.phone) existing.fallbackPhone = fb.phone;
+        if (!existing.fallbackEmail && fb.email) existing.fallbackEmail = fb.email;
+      }
+      existing.recentOrders.push({ id: order.id, createdAt });
+    }
+  }
+
+  let repeatCustomersAllTime = 0;
+  let topPaidOrderCount = 0;
+  const allRanked: RepeatCustomerRankingItem[] = [];
+
+  for (const acc of byUser.values()) {
+    if (acc.paidOrderCount > 1) repeatCustomersAllTime += 1;
+    if (acc.paidOrderCount > topPaidOrderCount) topPaidOrderCount = acc.paidOrderCount;
+    if (acc.paidOrderCount < safeMinOrders) continue;
+
+    const user = params.usersById.get(acc.userId);
+    const name = (user?.name?.trim() || acc.fallbackName || 'Customer').slice(0, 120);
+    const email = (user?.email?.trim() || acc.fallbackEmail || '').slice(0, 160);
+    const phone = (user?.phone?.trim() || acc.fallbackPhone || '').slice(0, 40);
+    const recentOrderIds = acc.recentOrders
+      .sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0))
+      .slice(0, 3)
+      .map((o) => o.id);
+
+    allRanked.push({
+      rank: 0,
+      userId: acc.userId,
+      name,
+      email,
+      phone,
+      paidOrderCount: acc.paidOrderCount,
+      repeatTimes: Math.max(0, acc.paidOrderCount - 1),
+      totalNetSpendRupees: paiseToRupees(acc.totalNetSpendPaise),
+      totalRefundedRupees: paiseToRupees(acc.totalRefundedPaise),
+      firstOrderAt: acc.firstOrderAt,
+      lastOrderAt: acc.lastOrderAt,
+      recentOrderIds,
+    });
+  }
+
+  allRanked.sort((a, b) => {
+    if (b.paidOrderCount !== a.paidOrderCount) return b.paidOrderCount - a.paidOrderCount;
+    if (b.totalNetSpendRupees !== a.totalNetSpendRupees) {
+      return b.totalNetSpendRupees - a.totalNetSpendRupees;
+    }
+    return b.lastOrderAt > a.lastOrderAt ? 1 : b.lastOrderAt < a.lastOrderAt ? -1 : 0;
+  });
+
+  // Assign global rank before search filter so a searched customer still displays their true rank
+  for (let i = 0; i < allRanked.length; i += 1) {
+    allRanked[i].rank = i + 1;
+  }
+
+  const filtered = searchNorm
+    ? allRanked.filter((c) => {
+        if (c.name.toLowerCase().includes(searchNorm)) return true;
+        if (c.email.toLowerCase().includes(searchNorm)) return true;
+        if (c.phone.toLowerCase().includes(searchNorm)) return true;
+        if (c.recentOrderIds.some((id) => id.toLowerCase().includes(searchNorm))) return true;
+        return false;
+      })
+    : allRanked;
+
+  const totalCount = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / safeLimit));
+  const clampedPage = Math.min(safePage, totalPages);
+  const offset = (clampedPage - 1) * safeLimit;
+  const pageItems = filtered.slice(offset, offset + safeLimit);
+  const totalPaidOrdersCount = filtered.reduce((sum, c) => sum + c.paidOrderCount, 0);
+
+  return {
+    customers: pageItems,
+    pagination: {
+      page: clampedPage,
+      limit: safeLimit,
+      totalCount,
+      totalPages,
+    },
+    summary: {
+      matchingCustomersCount: totalCount,
+      repeatCustomersAllTime,
+      totalPaidOrdersCount,
+      topPaidOrderCount,
+    },
+    minOrders: safeMinOrders,
+  };
+}
+
+/**
+ * Fetches ranked repeat (or all paying) customers directly from MongoDB using the
+ * exact same paid non-test order definition as the Repeat Customers KPI card.
+ */
+export async function fetchRepeatCustomersRanked(
+  cols: Pick<MongoCollections, 'orders' | 'users'>,
+  params: {
+    minOrders?: number;
+    search?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+): Promise<RepeatCustomersResponse> {
+  const safeMinOrders = (params.minOrders ?? 2) <= 1 ? 1 : 2;
+  const safePage = Math.max(1, Math.floor(params.page ?? 1));
+  const safeLimit = Math.min(100, Math.max(1, Math.floor(params.limit ?? 50)));
+  const searchRaw = (params.search ?? '').trim();
+
+  const groupedRows = await cols.orders
+    .aggregate<{
+      _id: string;
+      paidOrderCount: number;
+      totalNetSpendPaise: number;
+      totalRefundedPaise: number;
+      firstOrderAt: string;
+      lastOrderAt: string;
+      recentOrders: Array<{ id: string; createdAt: string }>;
+      latestShippingAddressJson?: string | null;
+    }>([
+      {
+        $match: {
+          isTestOrder: { $ne: true },
+          paymentStatus: { $in: ['Paid', 'Partially Refunded'] },
+        },
+      },
+      {
+        $lookup: {
+          from: 'payments',
+          localField: 'id',
+          foreignField: 'orderId',
+          as: 'pay',
+        },
+      },
+      {
+        $addFields: {
+          refundedPaiseClamped: {
+            $min: [
+              '$totalPaise',
+              { $max: [0, { $ifNull: [{ $first: '$pay.refundedAmountPaise' }, 0] }] },
+            ],
+          },
+        },
+      },
+      {
+        $addFields: {
+          netPaise: { $max: [0, { $subtract: ['$totalPaise', '$refundedPaiseClamped'] }] },
+        },
+      },
+      { $sort: { createdAt: -1 } },
+      {
+        $group: {
+          _id: '$userId',
+          paidOrderCount: { $sum: 1 },
+          totalNetSpendPaise: { $sum: '$netPaise' },
+          totalRefundedPaise: { $sum: '$refundedPaiseClamped' },
+          firstOrderAt: { $min: '$createdAt' },
+          lastOrderAt: { $max: '$createdAt' },
+          recentOrders: { $push: { id: '$id', createdAt: '$createdAt' } },
+          latestShippingAddressJson: { $first: '$shippingAddressJson' },
+        },
+      },
+      {
+        $project: {
+          _id: 1,
+          paidOrderCount: 1,
+          totalNetSpendPaise: 1,
+          totalRefundedPaise: 1,
+          firstOrderAt: 1,
+          lastOrderAt: 1,
+          recentOrders: { $slice: ['$recentOrders', 3] },
+          latestShippingAddressJson: 1,
+        },
+      },
+      { $sort: { paidOrderCount: -1, totalNetSpendPaise: -1, lastOrderAt: -1 } },
+    ])
+    .toArray();
+
+  let repeatCustomersAllTime = 0;
+  let topPaidOrderCount = 0;
+  for (const row of groupedRows) {
+    if (row.paidOrderCount > 1) repeatCustomersAllTime += 1;
+    if (row.paidOrderCount > topPaidOrderCount) topPaidOrderCount = row.paidOrderCount;
+  }
+
+  const eligibleRows = groupedRows.filter((row) => row.paidOrderCount >= safeMinOrders);
+  if (eligibleRows.length === 0) {
+    return {
+      customers: [],
+      pagination: { page: 1, limit: safeLimit, totalCount: 0, totalPages: 1 },
+      summary: {
+        matchingCustomersCount: 0,
+        repeatCustomersAllTime,
+        totalPaidOrdersCount: 0,
+        topPaidOrderCount,
+      },
+      minOrders: safeMinOrders,
+    };
+  }
+
+  const userIds = eligibleRows.map((row) => row._id).filter(Boolean);
+  const userDocs = await cols.users
+    .find(
+      { id: { $in: userIds } },
+      { projection: { _id: 0, id: 1, name: 1, email: 1, phone: 1 } }
+    )
+    .toArray();
+  const usersById = new Map(userDocs.map((u) => [u.id, u]));
+
+  const rankedAll: RepeatCustomerRankingItem[] = eligibleRows.map((row, idx) => {
+    const user = usersById.get(row._id);
+    const fb = parseShippingContactFallback(row.latestShippingAddressJson);
+    return {
+      rank: idx + 1,
+      userId: row._id,
+      name: (user?.name?.trim() || fb.fullName || 'Customer').slice(0, 120),
+      email: (user?.email?.trim() || fb.email || '').slice(0, 160),
+      phone: (user?.phone?.trim() || fb.phone || '').slice(0, 40),
+      paidOrderCount: Math.max(0, Number(row.paidOrderCount || 0)),
+      repeatTimes: Math.max(0, Number(row.paidOrderCount || 0) - 1),
+      totalNetSpendRupees: paiseToRupees(Math.max(0, Number(row.totalNetSpendPaise || 0))),
+      totalRefundedRupees: paiseToRupees(Math.max(0, Number(row.totalRefundedPaise || 0))),
+      firstOrderAt: row.firstOrderAt || '',
+      lastOrderAt: row.lastOrderAt || '',
+      recentOrderIds: (row.recentOrders ?? []).map((o) => o.id).filter(Boolean),
+    };
+  });
+
+  const searchNorm = searchRaw.toLowerCase();
+  const filtered = searchNorm
+    ? rankedAll.filter(
+        (c) =>
+          c.name.toLowerCase().includes(searchNorm) ||
+          c.email.toLowerCase().includes(searchNorm) ||
+          c.phone.toLowerCase().includes(searchNorm) ||
+          c.recentOrderIds.some((id) => id.toLowerCase().includes(searchNorm))
+      )
+    : rankedAll;
+
+  const totalCount = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / safeLimit));
+  const clampedPage = Math.min(safePage, totalPages);
+  const offset = (clampedPage - 1) * safeLimit;
+  const customers = filtered.slice(offset, offset + safeLimit);
+  const totalPaidOrdersCount = filtered.reduce((sum, c) => sum + c.paidOrderCount, 0);
+
+  return {
+    customers,
+    pagination: {
+      page: clampedPage,
+      limit: safeLimit,
+      totalCount,
+      totalPages,
+    },
+    summary: {
+      matchingCustomersCount: totalCount,
+      repeatCustomersAllTime,
+      totalPaidOrdersCount,
+      topPaidOrderCount,
+    },
+    minOrders: safeMinOrders,
+  };
+}
+

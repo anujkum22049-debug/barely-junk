@@ -20,6 +20,7 @@ import type {
   OrderStatus,
 } from '../types';
 import { getOrderStatusMeta, getPaymentStatusMeta } from '../utils/orderStatus';
+import { RepeatCustomersModal } from './RepeatCustomersModal';
 
 const MONTH_SHORT = [
   'Jan',
@@ -257,6 +258,7 @@ export const AdminAnalysisSection: React.FC<AdminAnalysisSectionProps> = ({
   const selectedYear = Number(selectedMonthKey.split('-')[0]) || currentIstYear;
 
   const [calendarYear, setCalendarYear] = useState<number>(selectedYear);
+  const [repeatModalOpen, setRepeatModalOpen] = useState(false);
   const [showCalendarGrid, setShowCalendarGrid] = useState<boolean>(false);
   const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null);
 
@@ -514,6 +516,8 @@ export const AdminAnalysisSection: React.FC<AdminAnalysisSectionProps> = ({
               scope="All-time"
               value={isBusy ? '—' : formatCount(traffic?.repeatCustomersAllTime ?? 0)}
               detail={`${formatCount(traffic?.repeatCustomersInPeriod ?? 0)} in period · 2+ paid orders`}
+              onClick={() => setRepeatModalOpen(true)}
+              actionLabel="Details"
             />
             <MetricCell
               label="Page Views"
@@ -1428,6 +1432,11 @@ export const AdminAnalysisSection: React.FC<AdminAnalysisSectionProps> = ({
           </div>
         </div>
       </section>
+
+      <RepeatCustomersModal
+        open={repeatModalOpen}
+        onClose={() => setRepeatModalOpen(false)}
+      />
     </div>
   );
 };
