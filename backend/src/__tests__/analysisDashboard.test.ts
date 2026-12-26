@@ -11,10 +11,14 @@ import {
   toIstMonthKey,
 } from '../../../shared/analyticsDates.ts';
 import {
+  isAnalyticsTrackingAllowed,
   resolveOrRotateSession,
   resolveOrRotateSessionLocked,
   SESSION_TIMEOUT_MS,
+  setAnalyticsAuthState,
   type StorageLike,
+  trackStoreEvent,
+  trackStoreVisit,
   type WebLocksLike,
 } from '../../../frontend/src/services/analyticsClient.ts';
 import { createApp } from '../../server.ts';
@@ -1542,3 +1546,115 @@ test('resolveOrRotateSessionLocked serializes simultaneous cross-tab startup und
   const fbTab2 = await resolveOrRotateSessionLocked(fallbackStorage, t0 + 500, fbMakeId, null);
   assert.equal(fbTab1.id, fbTab2.id);
 });
+
+test('frontend analytics client pauses during auth loading, suppresses signed-in admins, and skips marking admin_excluded responses', async () => {
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  const originalFetch = globalThis.fetch;
+  const localMem = createMemoryStorage();
+  const sessionMem = createMemoryStorage();
+
+  const recordedUrls: string[] = [];
+  let responseBody: Record<string, unknown> = { ok: true };
+
+  (globalThis as { window?: unknown }).window = {
+    location: { pathname: '/shop', search: '', origin: 'http://localhost:3000' },
+    localStorage: localMem,
+    sessionStorage: sessionMem,
+    crypto: { randomUUID: () => '12345678-1234-4123-8123-1234567890ab' },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    recordedUrls.push(url);
+    if (url.includes('/api/status') || url.includes('/api/health')) {
+      return new Response(JSON.stringify({ ok: true, databaseConfigured: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify(responseBody), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    // 1. Auth loading pauses tracking
+    setAnalyticsAuthState({ loading: true, isAdmin: false });
+    assert.equal(isAnalyticsTrackingAllowed(), false);
+    await trackStoreVisit('/shop');
+    await trackStoreEvent('page_view', { path: '/shop' });
+    await trackStoreEvent('add_to_cart', { path: '/shop' });
+    assert.equal(recordedUrls.length, 0, 'No telemetry should fire while auth is loading');
+
+    // 2. Signed-in admin is completely excluded
+    setAnalyticsAuthState({ loading: false, isAdmin: true });
+    assert.equal(isAnalyticsTrackingAllowed(), false);
+    await trackStoreVisit('/shop');
+    await trackStoreEvent('page_view', { path: '/shop' });
+    await trackStoreEvent('product_view', { path: '/product/makhana' });
+    await trackStoreEvent('add_to_cart', { path: '/shop' });
+    await trackStoreEvent('checkout_started', { path: '/checkout' });
+    assert.equal(recordedUrls.length, 0, 'No telemetry should fire for a signed-in admin');
+
+    // 3. Server-side admin_excluded response does not mark visitRecorded or stagesSent
+    setAnalyticsAuthState({ loading: false, isAdmin: false });
+    assert.equal(isAnalyticsTrackingAllowed(), true);
+    responseBody = { ok: true, skipped: true, reason: 'admin_excluded' };
+    await trackStoreVisit('/shop');
+    await trackStoreEvent('category_explore', { path: '/shop', category: 'Makhana' });
+    const rawStateAfterSkip = localMem.getItem('bj_session_state');
+    const parsedAfterSkip = rawStateAfterSkip
+      ? (JSON.parse(rawStateAfterSkip) as { visitRecorded?: boolean; stagesSent?: Record<string, 1> })
+      : {};
+    assert.equal(Boolean(parsedAfterSkip.visitRecorded), false);
+    assert.equal(parsedAfterSkip.stagesSent?.category_explore, undefined);
+
+    // 4. Normal customer tracking succeeds and records markers
+    responseBody = { ok: true };
+    recordedUrls.length = 0;
+    await trackStoreVisit('/shop');
+    await trackStoreEvent('category_explore', { path: '/shop', category: 'Makhana' });
+    assert.ok(recordedUrls.some((u) => u.includes('/api/store/visit')));
+    assert.ok(recordedUrls.some((u) => u.includes('/api/store/event')));
+    const rawStateAfterCustomer = localMem.getItem('bj_session_state');
+    const parsedAfterCustomer = rawStateAfterCustomer
+      ? (JSON.parse(rawStateAfterCustomer) as { visitRecorded?: boolean; stagesSent?: Record<string, 1> })
+      : {};
+    assert.equal(parsedAfterCustomer.visitRecorded, true);
+    assert.equal(parsedAfterCustomer.stagesSent?.category_explore, 1);
+  } finally {
+    setAnalyticsAuthState({ loading: false, isAdmin: false });
+    (globalThis as { window?: unknown }).window = originalWindow;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('backend storeRoutes excludes authenticated admins from /store/visit and /store/event before recording analytics', () => {
+  const storeRoutesPath = path.resolve(process.cwd(), 'backend/src/routes/storeRoutes.ts');
+  const source = fs.readFileSync(storeRoutesPath, 'utf8');
+
+  const visitIdx = source.indexOf("'/store/visit'");
+  const eventIdx = source.indexOf("'/store/event'");
+  assert.ok(visitIdx > 0 && eventIdx > visitIdx);
+
+  const visitSection = source.slice(visitIdx, eventIdx);
+  const visitAdminCheck = visitSection.indexOf('resolveAuthenticatedAdminFromRequest(req)');
+  const visitRecordCall = visitSection.indexOf('recordVisitorSession(');
+  assert.ok(
+    visitAdminCheck > 0 && visitRecordCall > visitAdminCheck,
+    '/store/visit must check resolveAuthenticatedAdminFromRequest(req) before recordVisitorSession'
+  );
+  assert.ok(visitSection.includes("reason: 'admin_excluded'"));
+
+  const eventSection = source.slice(eventIdx, eventIdx + 1600);
+  const eventAdminCheck = eventSection.indexOf('resolveAuthenticatedAdminFromRequest(req)');
+  const eventRecordCall = eventSection.indexOf('recordStorefrontEvent(');
+  assert.ok(
+    eventAdminCheck > 0 && eventRecordCall > eventAdminCheck,
+    '/store/event must check resolveAuthenticatedAdminFromRequest(req) before recordStorefrontEvent'
+  );
+  assert.ok(eventSection.includes("reason: 'admin_excluded'"));
+});
+

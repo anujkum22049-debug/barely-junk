@@ -165,21 +165,20 @@ const MetricCell: React.FC<MetricCellProps> = ({
 
   const content = (
     <>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-[#3C463D] dark:text-[#D5DCE2] truncate">
-          {label}
+      <div className="flex items-center justify-between gap-2 min-h-[16px]">
+        <span className="text-[11px] font-medium text-[#6B756C] dark:text-[#8A949E] leading-none">
+          {scope}
         </span>
         {onClick && actionLabel ? (
-          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#3a6b35] dark:text-[#8FE09F] whitespace-nowrap shrink-0">
+          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#3a6b35] dark:text-[#8FE09F] whitespace-nowrap shrink-0 leading-none">
             {actionLabel}
             <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
           </span>
-        ) : (
-          <span className="text-[11px] text-[#6B756C] dark:text-[#8A949E] whitespace-nowrap shrink-0">
-            {scope}
-          </span>
-        )}
+        ) : null}
       </div>
+      <p className="mt-1.5 text-xs font-semibold text-[#3C463D] dark:text-[#D5DCE2] leading-snug">
+        {label}
+      </p>
       <p
         className={`mt-2 font-display font-bold tracking-tight tabular-nums leading-none ${
           large ? 'text-[28px]' : 'text-2xl'
@@ -482,7 +481,7 @@ export const AdminAnalysisSection: React.FC<AdminAnalysisSectionProps> = ({
         <div id="analysis-traffic-heading">
           <SectionHeader
             title="Visitors & Traffic"
-            description="Public storefront visits only. Admin console pages are never counted."
+            description="Customer storefront visits only. Admin console pages and signed-in admin activity are excluded."
           />
         </div>
 

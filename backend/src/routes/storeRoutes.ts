@@ -5,7 +5,11 @@ import { sortProductsInStockFirst } from '../../../shared/catalogInterleave.ts';
 import { aggregateApprovedReviewStatsByProduct } from '../../../shared/reviewLogic.ts';
 import type { CartItem, PackSize } from '../../../shared/types.ts';
 import { getCols, isDatabaseConfigured, runMongoTransaction } from '../db/mongodb.ts';
-import { type AuthRequest, requireAuth } from '../middleware/auth.ts';
+import {
+  type AuthRequest,
+  requireAuth,
+  resolveAuthenticatedAdminFromRequest,
+} from '../middleware/auth.ts';
 import {
   getCashfreeServerConfig,
   isLegacyAdminPath,
@@ -354,6 +358,10 @@ router.post(
   }
 
   try {
+    if (await resolveAuthenticatedAdminFromRequest(req)) {
+      res.json({ ok: true, skipped: true, reason: 'admin_excluded' });
+      return;
+    }
     const cols = await getCols();
     const result = await recordVisitorSession(cols, {
       visitorId: parsed.data.visitorId,
@@ -398,6 +406,10 @@ router.post(
     }
 
     try {
+      if (await resolveAuthenticatedAdminFromRequest(req)) {
+        res.json({ ok: true, skipped: true, reason: 'admin_excluded' });
+        return;
+      }
       const cols = await getCols();
       const result = await recordStorefrontEvent(cols, {
         visitorId: parsed.data.visitorId,

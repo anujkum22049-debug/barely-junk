@@ -257,21 +257,59 @@ async function markStageSentThisSessionLocked(
   }
 }
 
+let analyticsAuthLoading = false;
+let analyticsExcludedForAdmin = false;
+
+/**
+ * Updates whether storefront visitor/traffic telemetry is permitted for the
+ * current auth state. Tracking is paused while auth is still resolving and
+ * suppressed entirely when an admin is signed in.
+ */
+export function setAnalyticsAuthState(state: {
+  loading: boolean;
+  isAdmin: boolean;
+}): void {
+  analyticsAuthLoading = Boolean(state.loading);
+  analyticsExcludedForAdmin = Boolean(state.isAdmin);
+}
+
+export function isAnalyticsTrackingAllowed(): boolean {
+  return !analyticsAuthLoading && !analyticsExcludedForAdmin;
+}
+
+async function isResponseSkippedAsAdmin(response: Response): Promise<boolean> {
+  try {
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (!contentType.includes('application/json')) return false;
+    const payload = (await response.json()) as { skipped?: boolean; reason?: string };
+    return Boolean(payload?.skipped && payload?.reason === 'admin_excluded');
+  } catch {
+    return false;
+  }
+}
+
 export async function trackStoreVisit(
   path: string,
   signal?: AbortSignal
 ): Promise<void> {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isAnalyticsTrackingAllowed()) return;
   try {
     const initialState = await getAnalyticsSessionStateLocked();
-    if (initialState?.visitRecorded) return;
+    if (initialState?.visitRecorded || !isAnalyticsTrackingAllowed()) return;
 
     const dbReady = await checkBackendDatabaseReady();
-    if (!dbReady || signal?.aborted) return;
+    if (!dbReady || signal?.aborted || !isAnalyticsTrackingAllowed()) return;
 
     const visitorId = getAnalyticsVisitorId();
     const settledState = await getAnalyticsSessionStateLocked();
-    if (!visitorId || !settledState || settledState.visitRecorded) return;
+    if (
+      !visitorId ||
+      !settledState ||
+      settledState.visitRecorded ||
+      !isAnalyticsTrackingAllowed()
+    ) {
+      return;
+    }
 
     const response = await fetch(buildApiUrl('/api/store/visit'), {
       method: 'POST',
@@ -289,7 +327,7 @@ export async function trackStoreVisit(
       signal,
     });
 
-    if (response.ok) {
+    if (response.ok && !(await isResponseSkippedAsAdmin(response))) {
       await markVisitRecordedThisSessionLocked(settledState.id);
     }
   } catch {
@@ -305,19 +343,21 @@ export async function trackStoreEvent(
     signal?: AbortSignal;
   } = {}
 ): Promise<void> {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isAnalyticsTrackingAllowed()) return;
   try {
     if (eventType !== 'page_view') {
       const initialState = await getAnalyticsSessionStateLocked();
-      if (initialState?.stagesSent?.[eventType] === 1) return;
+      if (initialState?.stagesSent?.[eventType] === 1 || !isAnalyticsTrackingAllowed()) {
+        return;
+      }
     }
 
     const dbReady = await checkBackendDatabaseReady();
-    if (!dbReady || options.signal?.aborted) return;
+    if (!dbReady || options.signal?.aborted || !isAnalyticsTrackingAllowed()) return;
 
     const visitorId = getAnalyticsVisitorId();
     const settledState = await getAnalyticsSessionStateLocked();
-    if (!visitorId || !settledState) return;
+    if (!visitorId || !settledState || !isAnalyticsTrackingAllowed()) return;
     if (eventType !== 'page_view' && settledState.stagesSent?.[eventType] === 1) return;
 
     const currentPath =
@@ -342,7 +382,7 @@ export async function trackStoreEvent(
       signal: options.signal,
     });
 
-    if (response.ok) {
+    if (response.ok && !(await isResponseSkippedAsAdmin(response))) {
       await markStageSentThisSessionLocked(settledState.id, eventType);
     }
   } catch {

@@ -80,6 +80,7 @@ export const CheckoutPage: React.FC = () => {
     deliveryFee,
     handlingFee,
     total,
+    authLoading,
     isAuthenticated,
     user,
     addresses,
@@ -119,11 +120,13 @@ export const CheckoutPage: React.FC = () => {
   );
   const hasValidSelectedAddress = isValidAddress(selectedAddress);
 
+  const isAdminUser = isAuthenticated && user.role === 'admin';
+
   useEffect(() => {
-    if (cart.length > 0) {
+    if (cart.length > 0 && !authLoading && !isAdminUser) {
       void trackStoreEvent('checkout_started', { path: '/checkout' });
     }
-  }, [cart.length]);
+  }, [authLoading, cart.length, isAdminUser]);
 
   const checkoutRequestSignature = useMemo(() => {
     const cartSig = cart

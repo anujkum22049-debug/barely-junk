@@ -13,7 +13,11 @@ import { SeoHead } from './components/SeoHead';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { HomePage } from './pages/HomePage';
-import { trackStoreEvent, trackStoreVisit } from './services/analyticsClient';
+import {
+  setAnalyticsAuthState,
+  trackStoreEvent,
+  trackStoreVisit,
+} from './services/analyticsClient';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
 const ShopPage = lazyWithRetry(
@@ -274,8 +278,15 @@ const AppShell: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isAuthenticated, user.role]);
 
+  const isAdminUser = isAuthenticated && user.role === 'admin';
+
   useEffect(() => {
-    if (currentPage === 'admin') return;
+    setAnalyticsAuthState({ loading: authLoading, isAdmin: isAdminUser });
+  }, [authLoading, isAdminUser]);
+
+  useEffect(() => {
+    setAnalyticsAuthState({ loading: authLoading, isAdmin: isAdminUser });
+    if (currentPage === 'admin' || authLoading || isAdminUser) return;
     const controller = new AbortController();
     const pathname = window.location.pathname || '/';
     const search = window.location.search || '';
@@ -305,7 +316,7 @@ const AppShell: React.FC = () => {
     return () => {
       controller.abort();
     };
-  }, [currentPage, shopCategory, selectedProductId]);
+  }, [authLoading, currentPage, isAdminUser, selectedProductId, shopCategory]);
 
   const renderPage = () => {
     switch (currentPage) {
