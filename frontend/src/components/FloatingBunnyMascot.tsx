@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { areMascotHeadAssetsReady, preloadMascotHeadAssets } from '../utils/mascotAssets';
 
 /**
  * Matches desktop breakpoint (`min-width: 768px`) so AuthPage mounts
@@ -76,6 +77,23 @@ export const FloatingBunnyMascot: React.FC<FloatingBunnyMascotProps> = ({
   const lidLeftRef = useRef<HTMLDivElement>(null);
   const lidRightRef = useRef<HTMLDivElement>(null);
   const shadowRef = useRef<HTMLDivElement>(null);
+  const [assetsReady, setAssetsReady] = useState<boolean>(() => areMascotHeadAssetsReady());
+
+  useEffect(() => {
+    if (assetsReady) return;
+    let cancelled = false;
+    let rafId = 0;
+    void preloadMascotHeadAssets().then(() => {
+      if (cancelled) return;
+      rafId = window.requestAnimationFrame(() => {
+        if (!cancelled) setAssetsReady(true);
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [assetsReady]);
 
   useEffect(() => {
     const stageEl = stageRef.current;
@@ -433,7 +451,10 @@ export const FloatingBunnyMascot: React.FC<FloatingBunnyMascotProps> = ({
       role="img"
       aria-label="Barely Junk 3D mascot bunny head"
     >
-      <div ref={rigRef} className="bj-fhead-rig">
+      <div
+        ref={rigRef}
+        className={`bj-fhead-rig${assetsReady ? '' : ' bj-fhead-rig--loading'}`}
+      >
         {/* Layer 1: Dedicated flat stacking context keeps ears & root tabs strictly behind skull */}
         <div className="bj-fhead-ears-layer" aria-hidden="true">
           <img
@@ -499,7 +520,11 @@ export const FloatingBunnyMascot: React.FC<FloatingBunnyMascotProps> = ({
       </div>
 
       {showChinShadow && (
-        <div ref={shadowRef} className="bj-fhead-shadow" aria-hidden="true" />
+        <div
+          ref={shadowRef}
+          className={`bj-fhead-shadow${assetsReady ? '' : ' bj-fhead-shadow--loading'}`}
+          aria-hidden="true"
+        />
       )}
     </div>
   );

@@ -17,6 +17,7 @@ import { BRAND_IMAGES } from '../data/products';
 import { PageRoute, Product } from '../types';
 import { searchProductsByIdentity } from '../../../shared/productSearch.ts';
 import { getPackPricing, sortProductsInStockFirst } from '../utils/catalog';
+import { preloadMascotAssets } from '../utils/mascotAssets';
 import { ProductImage } from './ProductImage';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggle } from './ThemeToggle';
@@ -451,6 +452,8 @@ export const Navbar: React.FC = () => {
         <button
           type="button"
           onClick={() => handleNavClick('auth')}
+          onPointerEnter={() => void preloadMascotAssets(false)}
+          onFocus={() => void preloadMascotAssets(false)}
           aria-label="Sign in"
           className={`relative hidden md:inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
             currentPage === 'auth'
@@ -673,6 +676,8 @@ export const Navbar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => handleNavClick('auth')}
+                onPointerEnter={() => void preloadMascotAssets(false)}
+                onFocus={() => void preloadMascotAssets(false)}
                 aria-label="Sign in"
                 className={`relative hidden md:inline-flex items-center gap-1.5 py-1.5 px-1 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#08482D] dark:focus-visible:outline-[#6DD184] ${
                   currentPage === 'auth'

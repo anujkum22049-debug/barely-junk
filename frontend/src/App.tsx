@@ -20,6 +20,7 @@ import {
   trackStoreVisit,
 } from './services/analyticsClient';
 import { lazyWithRetry } from './utils/lazyWithRetry';
+import { preloadMascotAssets } from './utils/mascotAssets';
 
 const ShopPage = lazyWithRetry(
   () => import('./pages/ShopPage').then((m) => ({ default: m.ShopPage })),
@@ -275,24 +276,13 @@ const AppShell: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isAuthenticated, user.role]);
 
-  // Warm the 3D bunny mascot assets in the background for signed-out visitors
-  // so opening Sign In renders instantaneously with zero visual flash.
+  // Warm & decode the 3D bunny mascot bitmaps in the background for signed-out visitors
+  // so opening Sign In renders all layers simultaneously with zero tearing or flash.
   useEffect(() => {
     if (authLoading || isAuthenticated || typeof window === 'undefined') return;
     const preloadAssets = () => {
-      const assets = [
-        '/assets/mascot/bunny_fhead_ear_left.png',
-        '/assets/mascot/bunny_fhead_ear_right.png',
-        '/assets/mascot/bunny_fhead_core.png',
-      ];
-      if (!window.matchMedia?.('(min-width: 768px)').matches) {
-        assets.push('/assets/mascot/bunny_peek_paw.png');
-      }
-      for (const src of assets) {
-        const img = new Image();
-        img.decoding = 'async';
-        img.src = src;
-      }
+      const includePaw = !window.matchMedia?.('(min-width: 768px)').matches;
+      void preloadMascotAssets(includePaw);
     };
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
