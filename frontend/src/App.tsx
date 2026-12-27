@@ -12,6 +12,7 @@ import { ReviewReminderBanner } from './components/ReviewReminderBanner';
 import { SeoHead } from './components/SeoHead';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { AuthPage } from './pages/AuthPage';
 import { HomePage } from './pages/HomePage';
 import {
   setAnalyticsAuthState,
@@ -35,10 +36,6 @@ const CartPage = lazyWithRetry(
 const SupportPage = lazyWithRetry(
   () => import('./pages/SupportPage').then((m) => ({ default: m.SupportPage })),
   'Support'
-);
-const AuthPage = lazyWithRetry(
-  () => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })),
-  'Account Sign In'
 );
 const CheckoutPage = lazyWithRetry(
   () => import('./pages/CheckoutPage').then((m) => ({ default: m.CheckoutPage })),
@@ -277,6 +274,37 @@ const AppShell: React.FC = () => {
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [isAuthenticated, user.role]);
+
+  // Warm the 3D bunny mascot assets in the background for signed-out visitors
+  // so opening Sign In renders instantaneously with zero visual flash.
+  useEffect(() => {
+    if (authLoading || isAuthenticated || typeof window === 'undefined') return;
+    const preloadAssets = () => {
+      const assets = [
+        '/assets/mascot/bunny_fhead_ear_left.png',
+        '/assets/mascot/bunny_fhead_ear_right.png',
+        '/assets/mascot/bunny_fhead_core.png',
+      ];
+      if (!window.matchMedia?.('(min-width: 768px)').matches) {
+        assets.push('/assets/mascot/bunny_peek_paw.png');
+      }
+      for (const src of assets) {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = src;
+      }
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const idleId = w.requestIdleCallback(preloadAssets, { timeout: 2000 });
+      return () => w.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(preloadAssets, 900);
+    return () => window.clearTimeout(timer);
+  }, [authLoading, isAuthenticated]);
 
   const isAdminUser = isAuthenticated && user.role === 'admin';
 

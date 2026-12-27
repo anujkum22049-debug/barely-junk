@@ -178,12 +178,42 @@ const SECONDARY_CRUMB_TRAIL_SVG = `
 </svg>
 `.trim();
 
-const PRIMARY_DATA_URI = `url("data:image/svg+xml,${encodeURIComponent(
+export const SNACK_DOODLE_PRIMARY_URI = `url("data:image/svg+xml,${encodeURIComponent(
   SNACK_DOODLE_TILE_SVG
 )}")`;
-const SECONDARY_DATA_URI = `url("data:image/svg+xml,${encodeURIComponent(
+export const SNACK_DOODLE_SECONDARY_URI = `url("data:image/svg+xml,${encodeURIComponent(
   SECONDARY_CRUMB_TRAIL_SVG
 )}")`;
+
+/**
+ * Container-scoped authentic Barely Junk snack doodle layers (makhana, chips,
+ * wafers, cookies, chakli, nuts, sev, and dotted crumb trails).
+ */
+export const BarelyJunkSnackDoodles: React.FC<{ className?: string }> = ({
+  className = '',
+}) => (
+  <div
+    aria-hidden="true"
+    className={`bj-showcase-doodles ${className}`.trim()}
+  >
+    <div
+      className="bj-doodle-layer-primary absolute top-0 left-0 w-[calc(100%+460px)] h-[calc(100%+460px)]"
+      style={{
+        backgroundImage: SNACK_DOODLE_PRIMARY_URI,
+        backgroundRepeat: 'repeat',
+        backgroundSize: '460px 460px',
+      }}
+    />
+    <div
+      className="bj-doodle-layer-secondary absolute top-0 left-0 w-[calc(100%+460px)] h-[calc(100%+460px)]"
+      style={{
+        backgroundImage: SNACK_DOODLE_SECONDARY_URI,
+        backgroundRepeat: 'repeat',
+        backgroundSize: '460px 460px',
+      }}
+    />
+  </div>
+);
 
 export const AmbientIngredientBackdrop: React.FC = () => {
   const parallaxRef = useRef<HTMLDivElement>(null);
@@ -251,7 +281,7 @@ export const AmbientIngredientBackdrop: React.FC = () => {
         <div
           className="bj-doodle-layer-primary absolute top-0 left-0 w-[calc(100vw+460px)] h-[calc(100vh+460px)]"
           style={{
-            backgroundImage: PRIMARY_DATA_URI,
+            backgroundImage: SNACK_DOODLE_PRIMARY_URI,
             backgroundRepeat: 'repeat',
             backgroundSize: '460px 460px',
           }}
@@ -260,7 +290,7 @@ export const AmbientIngredientBackdrop: React.FC = () => {
         <div
           className="bj-doodle-layer-secondary absolute top-0 left-0 w-[calc(100vw+460px)] h-[calc(100vh+460px)]"
           style={{
-            backgroundImage: SECONDARY_DATA_URI,
+            backgroundImage: SNACK_DOODLE_SECONDARY_URI,
             backgroundRepeat: 'repeat',
             backgroundSize: '460px 460px',
           }}

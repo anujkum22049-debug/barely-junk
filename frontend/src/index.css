@@ -560,3 +560,627 @@ html.bj-celestial-fallback .bj-celestial-orb {
     display: none !important;
   }
 }
+
+/* ============================================================================
+ * Barely Junk — 3D Floating Bunny Head & Mobile Peeking Mascot Auth Layout
+ * Pure DOM/CSS + direct-ref rAF loop (zero Three.js/WebGL).
+ * ============================================================================ */
+
+.bj-auth-shell {
+  --bj-sage-top: #d2dac8;
+  --bj-sage-mid: #d1dac8;
+  --bj-sage-bot: #cfd8c6;
+  --bj-cream: #f8f9f5;
+  --bj-input-bg: #ffffff;
+  --bj-green-deep: #1f3c1a;
+  --bj-green-primary: #284c22;
+  --bj-green-accent: #33612b;
+  --bj-green-soft: #eaf2e4;
+  --bj-ink: #1e241c;
+  --bj-muted: #5c6658;
+  --bj-border: #d8dfd2;
+  --bj-border-strong: #c2ccba;
+  --mb-bunny-w: clamp(296px, 90vw, 376px);
+  --mb-bunny-h: calc(var(--mb-bunny-w) * 896 / 1200);
+
+  position: relative;
+  width: 100%;
+  min-height: calc(100svh - 4rem - 58px - env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 1.25rem 0.9rem 2rem;
+  background:
+    radial-gradient(ellipse 72% 42% at 50% 10%, rgba(255, 255, 255, 0.22) 0%, transparent 66%),
+    linear-gradient(180deg, var(--bj-sage-top) 0%, var(--bj-sage-mid) 52%, var(--bj-sage-bot) 100%);
+  overflow-x: clip;
+  font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+.dark .bj-auth-shell {
+  background:
+    radial-gradient(ellipse 76% 42% at 50% 14%, rgba(164, 210, 166, 0.14) 0%, rgba(110, 150, 114, 0.05) 48%, transparent 78%),
+    linear-gradient(180deg, #1b221a 0%, #171d17 56%, #141914 100%);
+}
+
+/* Subtle cotton-matte studio paper grain across the entire login backdrop */
+.bj-auth-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.24;
+  mix-blend-mode: soft-light;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)' opacity='0.65'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 220px 220px;
+}
+
+.dark .bj-auth-shell::before {
+  opacity: 0.14;
+  mix-blend-mode: overlay;
+}
+
+@media (max-width: 359px) {
+  .bj-auth-shell {
+    --mb-bunny-w: 292px;
+    padding: 0.9rem 0.65rem 1.75rem;
+  }
+}
+
+.bj-auth-font-display {
+  font-family: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Mobile-only peeking bunny behind card */
+.bj-mobile-peek-scene {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.bj-mobile-bunny-wrap {
+  position: relative;
+  z-index: 1;
+  width: var(--mb-bunny-w);
+  max-width: 100%;
+  /* Center skull horizontally (skull center is 48.56% inside 1200px canvas) */
+  transform: translateX(1.44%);
+  pointer-events: none;
+}
+
+.bj-auth-box {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  background: var(--bj-cream);
+  border: 1px solid rgba(31, 60, 26, 0.14);
+  border-radius: 28px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 24px 52px -22px rgba(24, 42, 20, 0.24),
+    0 8px 18px -12px rgba(24, 42, 20, 0.12);
+  /* Overlap bunny's lower chin (stops right below smile & fang tip at ~72.8% of rig height) */
+  margin-top: calc(var(--mb-bunny-h) * -0.272);
+  /* Clear breathing room below the overhanging curled fingertips (~0.046 * --mb-bunny-w) */
+  padding: calc(var(--mb-bunny-w) * 0.052 + 1.25rem) 1.35rem 1.55rem;
+}
+
+.dark .bj-auth-box {
+  background: #262a2f;
+  border-color: #353a41;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 56px -22px rgba(0, 0, 0, 0.65);
+}
+
+/* Tactile fine cotton-card stock texture mapped onto the authentication card */
+.bj-auth-box::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.065;
+  mix-blend-mode: multiply;
+  background-image:
+    radial-gradient(ellipse 85% 65% at 22% 0%, rgba(255, 255, 255, 0.55) 0%, transparent 62%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='c'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23c)' opacity='0.8'/%3E%3C/svg%3E");
+  background-repeat: no-repeat, repeat;
+  background-size: 100% 100%, 180px 180px;
+}
+
+.dark .bj-auth-box::before {
+  opacity: 0.085;
+  mix-blend-mode: screen;
+}
+
+@media (max-width: 359px) {
+  .bj-auth-box {
+    border-radius: 24px;
+    padding: calc(var(--mb-bunny-w) * 0.052 + 1.1rem) 1.1rem 1.35rem;
+  }
+}
+
+/* Overhanging curled cream bunny paws gripping flush over the top border of the mobile card */
+.bj-peek-paws {
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  width: var(--mb-bunny-w);
+  height: 0;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+}
+
+.bj-peek-paw {
+  position: absolute;
+  top: 0;
+  width: 15.6%;
+  height: auto;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 3px 4px rgba(24, 42, 20, 0.2));
+}
+
+.dark .bj-peek-paw {
+  filter:
+    brightness(0.84)
+    contrast(1.06)
+    saturate(0.82)
+    drop-shadow(0 4px 7px rgba(0, 0, 0, 0.55));
+}
+
+.bj-peek-paw--left {
+  left: 18.4%;
+  transform: translateY(-62.16%);
+}
+
+.bj-peek-paw--right {
+  right: 18.4%;
+  transform: translateY(-62.16%) scaleX(-1);
+}
+
+/* Desktop 2-column split (>= 768px) over one continuous background */
+@media (min-width: 768px) {
+  .bj-auth-shell {
+    min-height: calc(100svh - 4rem);
+    display: grid;
+    grid-template-columns: 50% 50%;
+    align-items: stretch;
+    justify-content: stretch;
+    padding: 0;
+    background:
+      radial-gradient(ellipse 34% 48% at 26.5% 46%, rgba(255, 255, 255, 0.22) 0%, transparent 72%),
+      linear-gradient(180deg, var(--bj-sage-top) 0%, var(--bj-sage-mid) 52%, var(--bj-sage-bot) 100%);
+    overflow: hidden;
+  }
+
+  .dark .bj-auth-shell {
+    background:
+      radial-gradient(ellipse 38% 54% at 26.5% 44%, rgba(164, 210, 166, 0.14) 0%, rgba(110, 150, 114, 0.05) 48%, transparent 78%),
+      linear-gradient(180deg, #1b221a 0%, #171d17 56%, #141914 100%);
+  }
+
+  .bj-auth-showcase {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 2.5rem 2rem;
+    background: transparent;
+  }
+
+  .dark .bj-auth-showcase {
+    background: transparent;
+  }
+
+  .bj-desktop-bunny-wrap {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    max-width: min(560px, 72svh);
+    transform: translateX(1.4%);
+  }
+
+  .bj-auth-form-pane {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2.5rem 2.25rem;
+    background: transparent;
+  }
+
+  .dark .bj-auth-form-pane {
+    background: transparent;
+  }
+
+  .bj-auth-box {
+    margin-top: 0;
+    max-width: 440px;
+    padding: 2.25rem 2.25rem 2rem;
+    border-radius: 26px;
+    border: 1px solid rgba(31, 60, 26, 0.14);
+    box-shadow: 0 22px 54px -26px rgba(31, 60, 26, 0.2);
+    transition:
+      scale 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      translate 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 260ms ease;
+    will-change: scale, translate, box-shadow;
+  }
+
+  .dark .bj-auth-box {
+    border-color: #353a41;
+    box-shadow: 0 24px 56px -24px rgba(0, 0, 0, 0.65);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .bj-auth-box:hover {
+      scale: 1.012;
+      translate: 0 -2px;
+      border-color: var(--bj-border-strong);
+      box-shadow:
+        0 30px 66px -24px rgba(31, 60, 26, 0.22),
+        0 10px 22px -14px rgba(31, 60, 26, 0.12);
+    }
+
+    .dark .bj-auth-box:hover {
+      border-color: #464d56;
+      box-shadow:
+        0 32px 68px -22px rgba(0, 0, 0, 0.78),
+        0 12px 24px -14px rgba(0, 0, 0, 0.45);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bj-auth-box {
+      transition: border-color 180ms ease, box-shadow 180ms ease;
+      will-change: auto;
+    }
+
+    .bj-auth-box:hover {
+      scale: 1;
+      translate: 0 0;
+    }
+  }
+}
+
+@media (min-width: 1024px) {
+  .bj-auth-shell {
+    grid-template-columns: 53% 47%;
+  }
+
+  .bj-desktop-bunny-wrap {
+    max-width: min(680px, 80svh);
+  }
+
+  .bj-auth-form-pane {
+    padding: 3rem 3.5rem;
+  }
+
+  .bj-auth-box {
+    padding: 2.65rem 2.6rem 2.35rem;
+  }
+}
+
+/* Authentic Barely Junk drifting snack doodle backdrop (reused from AmbientIngredientBackdrop) */
+.bj-showcase-doodles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+  opacity: 0.24;
+  -webkit-mask-image: radial-gradient(ellipse 24% 42% at 26.5% 46%, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.6) 58%, black 100%);
+  mask-image: radial-gradient(ellipse 24% 42% at 26.5% 46%, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.6) 58%, black 100%);
+}
+
+.bj-showcase-doodles--mobile {
+  opacity: 0.2;
+  -webkit-mask-image: radial-gradient(ellipse 56% 24% at 50% 18%, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.65) 65%, black 100%);
+  mask-image: radial-gradient(ellipse 56% 24% at 50% 18%, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.65) 65%, black 100%);
+}
+
+.dark .bj-showcase-doodles {
+  opacity: 0.13;
+  filter: invert(1) grayscale(1);
+}
+
+.bj-auth-tagline {
+  position: relative;
+  z-index: 2;
+  margin-top: -0.65rem;
+  font-family: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(1rem, 1.3vw, 1.2rem);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--bj-green-deep);
+  text-align: center;
+}
+
+.dark .bj-auth-tagline {
+  color: rgba(218, 232, 214, 0.88);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* ============================================================================
+ * Layered 3D Floating Bunny Head Rig (1200x896 exact measured pixel coordinates)
+ * ============================================================================ */
+
+.bj-fhead-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1200 / 896;
+  user-select: none;
+  pointer-events: none;
+}
+
+.bj-fhead-rig {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  /* Measured skull center (582.7, 518.0) on 1200x896; keep flat stacking so z-index strictly hides ear root tabs behind skull */
+  transform-origin: 48.56% 57.81%;
+  isolation: isolate;
+  will-change: transform;
+}
+
+.dark .bj-fhead-rig {
+  filter:
+    drop-shadow(0 18px 34px rgba(0, 0, 0, 0.55))
+    drop-shadow(0 0 30px rgba(154, 214, 158, 0.09));
+}
+
+.bj-fhead-ears-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.bj-fhead-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.dark .bj-fhead-layer {
+  filter: brightness(0.84) contrast(1.06) saturate(0.82);
+}
+
+.bj-fhead-ear-left {
+  z-index: 1;
+  /* Measured root-tab hinge (488, 400) */
+  transform-origin: 40.67% 44.64%;
+  will-change: transform;
+}
+
+.bj-fhead-ear-right {
+  z-index: 1;
+  /* Measured root-tab hinge (678, 400) */
+  transform-origin: 56.5% 44.64%;
+  will-change: transform;
+}
+
+.bj-fhead-core {
+  z-index: 3;
+}
+
+/* Silhouette-masked flocked plush micro-fiber texture strictly over the bunny skull */
+.bj-fhead-core-texture {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0.2;
+  mix-blend-mode: soft-light;
+  background-image:
+    radial-gradient(ellipse 30% 38% at 48.6% 56%, rgba(255, 255, 255, 0.25) 0%, transparent 74%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.65' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)' opacity='0.78'/%3E%3C/svg%3E");
+  background-repeat: no-repeat, repeat;
+  background-size: 100% 100%, 140px 140px;
+  -webkit-mask-image: url('/assets/mascot/bunny_fhead_core.png');
+  mask-image: url('/assets/mascot/bunny_fhead_core.png');
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+
+.dark .bj-fhead-core-texture {
+  opacity: 0.16;
+  mix-blend-mode: overlay;
+}
+
+.bj-fhead-shading {
+  position: absolute;
+  z-index: 4;
+  /* Aligned precisely over skull sphere (cx=582.7, cy=518, rx=173, ry=172) */
+  left: 34.14%;
+  top: 38.62%;
+  width: 28.83%;
+  height: 38.39%;
+  border-radius: 50%;
+  mix-blend-mode: soft-light;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 68% 68% at 46% 36%,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0) 58%,
+    rgba(26, 38, 24, 0.12) 100%
+  );
+}
+
+.dark .bj-fhead-shading {
+  opacity: 0.72;
+}
+
+.bj-fhead-eyes {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.bj-fhead-socket {
+  position: absolute;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Measured native sclera opening ovals */
+.bj-fhead-socket--left {
+  left: 38%;
+  top: 52.12%;
+  width: 7.33%;
+  height: 8.82%;
+}
+
+.bj-fhead-socket--right {
+  left: 50.83%;
+  top: 52.01%;
+  width: 7.5%;
+  height: 8.82%;
+}
+
+/* Subtle top-eyelid ambient occlusion rim */
+.bj-fhead-socket-ao {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 6px 8px -4px rgba(42, 46, 40, 0.24);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.bj-fhead-pupil {
+  position: relative;
+  width: 53%;
+  height: 60%;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse 78% 78% at 38% 36%,
+    #3f433d 0%,
+    #262924 58%,
+    #171916 100%
+  );
+  box-shadow:
+    inset 0 -2px 4px rgba(0, 0, 0, 0.4),
+    0 1px 2px rgba(24, 28, 22, 0.22);
+  will-change: transform;
+  z-index: 1;
+}
+
+/* Upper-right primary corneal catchlight */
+.bj-fhead-catchlight-main {
+  position: absolute;
+  top: 16%;
+  right: 17%;
+  width: 28%;
+  height: 28%;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse 100% 100% at 50% 50%,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 255, 255, 0.7) 58%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+.dark .bj-fhead-catchlight-main {
+  opacity: 0.86;
+}
+
+/* Lower-left soft ambient glint */
+.bj-fhead-catchlight-ambient {
+  position: absolute;
+  bottom: 18%;
+  left: 19%;
+  width: 14%;
+  height: 14%;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.34);
+}
+
+/* Warm stone-cream blinking upper eyelid */
+.bj-fhead-lid {
+  position: absolute;
+  inset: -4% -4% -2% -4%;
+  border-radius: 0 0 46% 46%;
+  background: linear-gradient(180deg, #dbd8d0 0%, #d4cfc5 62%, #b5afa3 100%);
+  box-shadow: 0 2px 3px rgba(34, 32, 28, 0.2);
+  transform: translate3d(0px, -104%, 0px);
+  will-change: transform;
+  z-index: 3;
+}
+
+.dark .bj-fhead-lid {
+  background: linear-gradient(180deg, #b8b6af 0%, #aba79e 62%, #8e8980 100%);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.36);
+}
+
+/* Soft floating chin shadow on desktop showcase only */
+.bj-fhead-shadow {
+  position: absolute;
+  left: 48.56%;
+  bottom: 11%;
+  width: 30%;
+  height: 5.2%;
+  border-radius: 50%;
+  transform: translate3d(-50%, 0px, 0px);
+  background: radial-gradient(
+    ellipse 50% 50% at 50% 50%,
+    rgba(36, 52, 32, 0.16) 0%,
+    rgba(36, 52, 32, 0.06) 52%,
+    rgba(36, 52, 32, 0) 100%
+  );
+  filter: blur(4px);
+  pointer-events: none;
+  will-change: transform, opacity;
+  z-index: 0;
+}
+
+.dark .bj-fhead-shadow {
+  background: radial-gradient(
+    ellipse 50% 50% at 50% 50%,
+    rgba(0, 0, 0, 0.56) 0%,
+    rgba(0, 0, 0, 0.22) 52%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bj-fhead-rig,
+  .bj-fhead-ear-left,
+  .bj-fhead-ear-right,
+  .bj-fhead-pupil,
+  .bj-fhead-lid,
+  .bj-fhead-shadow {
+    will-change: auto;
+  }
+}
+
